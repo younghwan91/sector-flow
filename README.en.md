@@ -15,7 +15,7 @@ KOSPI and KOSDAQ sector flows in a terminal and a browser. Same-period observati
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
-[Live demo](https://younghwan91.github.io/sector-flow/) · [Maps by date](https://younghwan91.github.io/sector-flow/d/) · [Guide (Korean)](docs/guide.md) · [Bring your own key](docs/byo/quickstart.md) · [한국어](README.md)
+[Live demo](https://younghwan91.github.io/sector-flow/) · [Maps by date](https://younghwan91.github.io/sector-flow/d/) · [Guide (Korean)](docs/guide.md) · [Glossary](docs/glossary.en.md) · [Bring your own key](docs/byo/quickstart.md) · [한국어](README.md)
 
 </div>
 
