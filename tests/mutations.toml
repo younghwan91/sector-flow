@@ -13208,8 +13208,8 @@ id = "offline-detector-namespace-takes-any-path"
 why = "네임스페이스 이름 뒤에 경로가 붙어도 빼면 http://www.w3.org/2000/svg/… 같은 진짜 요청이 빌드를 지난다(#130)"
 guards = ["tests/test_packaging.py::test_remote_urls_finds_every_auto_fetch_form"]
 file = "src/sectorflow/offline_templates.py"
-find = '''_NAMESPACE = re.compile(r"http://www\.w3\.org/(?:2000/svg|1999/xlink|1999/xhtml)(?=[\"'])")'''
-replace = '''_NAMESPACE = re.compile(r"http://www\.w3\.org/(?:2000/svg|1999/xlink|1999/xhtml)")'''
+find = '''_NAMESPACE = re.compile(r"http:/{2}www\.w3\.org/(?:2000/svg|1999/xlink|1999/xhtml)(?=[\"'])")'''
+replace = '''_NAMESPACE = re.compile(r"http:/{2}www\.w3\.org/(?:2000/svg|1999/xlink|1999/xhtml)")'''
 
 [[mutation]]
 id = "offline-detector-flags-namespaces"

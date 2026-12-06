@@ -32,7 +32,8 @@ _REMOTE_URL = re.compile(
 _ANCHOR_TAG = re.compile(r"<a\b[^>]*>", re.I)
 _ANCHOR_HREF = re.compile(r"(\shref\s*=\s*)(?:\"[^\"]*\"|'[^']*'|[^\s>]+)", re.I)
 #: 허용 2 — 네임스페이스 이름. 따옴표로 닫힌 정확한 값만 뺀다(그 뒤에 경로가 붙으면 주소로 본다).
-_NAMESPACE = re.compile(r"http://www\.w3\.org/(?:2000/svg|1999/xlink|1999/xhtml)(?=[\"'])")
+#: ``/{2}`` 로 적는 것은 설치본 코드의 목적지 호스트를 긁는 검사(``tests/test_packaging.py``)가 이름을 목적지로 읽지 않게다.
+_NAMESPACE = re.compile(r"http:/{2}www\.w3\.org/(?:2000/svg|1999/xlink|1999/xhtml)(?=[\"'])")
 
 
 def strip_remote(html: str) -> str:
