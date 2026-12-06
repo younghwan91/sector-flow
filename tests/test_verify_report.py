@@ -424,6 +424,32 @@ def test_m_layer_runs_only_when_the_map_exists_unless_asked(tmp_path, capsys):
     assert "건너뜀" in capsys.readouterr().out and not vr.FAILS
 
 
+def test_partial_runs_keep_the_full_runs_claims_file(tmp_path, monkeypatch, capsys):
+    """배치는 같은 짓는 폴더에서 전 층 → ``--layers M`` → ``--layers X`` 를 돈다. M·X 는 CLAIM 을 안 내 목록이 늘 비어,
+    끝의 ``write_claims`` 가 전 층이 쓴 ``CLAIMS.txt`` 를 게시 전에 지웠다(#131). 부분 실행은 그 파일을 안 건드리고,
+    전 층 실행은 지금처럼 CLAIM 이 없으면 옛 파일을 지운다(다시 지은 폴더에 낡은 목록이 남지 않게)."""
+    import json as _json
+    import sys
+
+    (tmp_path / "payload.json").write_text(_json.dumps(_map_payload(), ensure_ascii=False), "utf-8")
+    (tmp_path / "numbers.html").write_text('const D = {"blocks": {}};\n', "utf-8")
+    claims = tmp_path / "CLAIMS.txt"
+    claims.write_text("문서 주장 어긋남\n\n- F/한계 §7\n", "utf-8")
+
+    def main(*args: str) -> None:
+        vr = _load()
+        monkeypatch.setattr(vr, "run_layer", lambda *a, **k: None)   # 층은 안 돌린다 — 끝의 파일 처리만 본다
+        monkeypatch.setattr(sys, "argv", ["verify_report.py", "--dir", str(tmp_path), *args])
+        vr.main()
+
+    for layers in ("M", "X", "M,X"):
+        main("--layers", layers)
+        assert claims.read_text("utf-8").endswith("- F/한계 §7\n"), layers
+    main()
+    assert not claims.exists()
+    capsys.readouterr()
+
+
 def test_m_layer_checks_the_time_flow_bands():
     """두 번째 보기(시간 흐름)의 띠 — 하루 값·'기타' 합을 일별 배열에서 다시 센다. 띠에 잇는 칸이 생기면 구조 위반."""
     vr = _load()

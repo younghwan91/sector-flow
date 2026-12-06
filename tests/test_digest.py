@@ -612,6 +612,32 @@ def test_digest_refuses_to_rewrite_a_published_folder(tmp_path):
     assert (out / "digest.md").exists() and keep.read_text("utf-8") == "어제 판"
 
 
+def test_digest_out_cannot_point_into_a_published_folder(tmp_path):
+    """확인이 ``--out`` 없을 때 ``--dir`` 이름만 봤다 — ``--out reports/latest`` 는 게시본 글을 고쳐 쓰고, 그 폴더가
+    검증에 걸렸으면(VERIFY_FAILED.txt) 실패 경로의 ``clear()`` 가 게시본 다이제스트 넷을 **지웠다**(#128)."""
+    src = tmp_path / "src"
+    src.mkdir()
+    (src / "payload.json").write_text(json.dumps(fixture_payload()), "utf-8")
+    pub = tmp_path / "reports" / "2026-11-06"
+    pub.mkdir(parents=True)
+    (pub / "payload.json").write_text(json.dumps(fixture_payload()), "utf-8")
+    olds = {n: f"게시본 {n}" for n in dg.OUTPUTS}
+    for n, body in olds.items():
+        (pub / n).write_text(body, "utf-8")
+    (tmp_path / "reports" / "latest").symlink_to(pub)
+    for target in (pub, tmp_path / "reports" / "latest", pub / "안쪽"):
+        for d in (src, pub):
+            assert dg.main(["--dir", str(d), "--out", str(target), "--png", "skip"]) == 2, (d, target)
+        (pub / "VERIFY_FAILED.txt").write_text("걸림", "utf-8")
+        assert dg.main(["--dir", str(pub), "--out", str(target), "--png", "skip"]) == 2, target
+        (pub / "VERIFY_FAILED.txt").unlink()
+        assert {n: (pub / n).read_text("utf-8") for n in dg.OUTPUTS} == olds, target
+    assert not (pub / "안쪽").exists()
+    building = tmp_path / "reports" / "2026-11-06.building.123"   # 배치의 짓는 폴더는 된다
+    assert dg.main(["--dir", str(src), "--out", str(building), "--png", "skip"]) == 0
+    assert (building / "digest.md").exists()
+
+
 # ── 카드 높이 — 브라우저 없이 어림한다(CI·변이 하네스에는 Chromium 이 없다) ─────────────────────────────
 #
 # 2026-11-13 잠정 리포트의 카드는 사다리 끝까지 줄여도 1350px 을 넘쳐 PNG 가 안 나왔다(main 에서도). 원인은 사다리의 마지막

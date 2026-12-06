@@ -20,7 +20,27 @@ ENV_FILE="$REPO/.env"
 # 워크트리(~/orca/workspaces/...)에는 옆자리 quant-airflow 가 없다.
 [ -f "$ENV_FILE" ] || ENV_FILE="$HOME/git/quant-airflow/.env"
 if [ -f "$ENV_FILE" ]; then
+  # **부르는 쪽 값이 이긴다.** `set -a; . .env` 는 파일 안의 대입을 그대로 실행해, 명령 앞에 붙인 같은 이름(크론 줄의
+  # KR_QUANT_FINAL=1, 시험 DB 를 가리킨 KR_QUANT_DB=…)을 경고 없이 덮었다(#127). 그래서 .env 가 대입하는 이름 가운데 이미
+  # 값이 있던 것을 적어 두고, 불러온 뒤 달라졌으면 되돌린다. .env 에만 있는 변수는 그대로 들어온다. 빈 값은 정하지 않은
+  # 것으로 본다(이 배치는 변수를 늘 `${X:-}` 로 읽는다). 되돌린 이름만 stderr 에 적는다 — 값은 접속 문자열일 수 있어 안 찍는다.
+  _sf_keep=()
+  for _sf_k in $(sed -nE 's/^[[:space:]]*(export[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*)=.*/\2/p' "$ENV_FILE" | sort -u); do
+    if [ -n "${!_sf_k:-}" ]; then _sf_keep+=("$_sf_k=${!_sf_k}"); fi
+  done
   set -a; . "$ENV_FILE"; set +a
+  _sf_kept=""
+  for _sf_kv in ${_sf_keep[@]+"${_sf_keep[@]}"}; do
+    _sf_k="${_sf_kv%%=*}"
+    if [ "${!_sf_k-}" != "${_sf_kv#*=}" ]; then
+      export "$_sf_kv"
+      _sf_kept+=" $_sf_k"
+    fi
+  done
+  if [ -n "$_sf_kept" ]; then
+    echo "[$(date '+%F %T')] 명령 앞에 붙인 값을 쓴다 — $ENV_FILE 의 같은 이름은 무시했다:$_sf_kept" >&2
+  fi
+  unset _sf_keep _sf_kept _sf_k _sf_kv
 elif [ -z "${KR_QUANT_DB:-}" ]; then
   echo "[$(date '+%F %T')] DB 접속정보가 없다 — .env 도 quant-airflow/.env 도 KR_QUANT_DB 도 없다." >&2
   echo "    cp .env.example .env 뒤 KR_QUANT_DB 를 채워라. 화면만 볼 때는 이 배치가 필요 없다 — 합성 데이터는 uv run sw-flow --demo, 받은 폴더는 --dir <폴더>(docs/guide.md §4.3)." >&2

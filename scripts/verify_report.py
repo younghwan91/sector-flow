@@ -6837,6 +6837,9 @@ def write_claims(d: str) -> None:
     VERIFY_FAILED 와 따로 두는 이유는 :func:`claim` 머리말. 이 파일이 있다는 것은 "숫자는 맞고
     도움말·한계 절의 실측 인용이 오늘 데이터와 어긋났다 — 글을 고쳐라" 이다.
 
+    :func:`main` 은 전 층 실행에서만 부른다. 부분 실행(``--layers``)은 이 파일을 건드리지 않는다 — 배치의
+    ``--layers M``·``X`` 는 CLAIM 을 내지 않아, 부르면 전 층 실행이 쓴 파일을 게시 전에 지운다.
+
     Args:
         d: 리포트 폴더.
     """
@@ -6925,7 +6928,10 @@ def main() -> int:
     print(f"\n검사 {CHECKS}건 · 실패 {len(FAILS)}건 · 문서 주장 어긋남 {len(CLAIMS)}건")
     if WARNS:
         print(f"경고 {len(WARNS)}건(실패 아님): " + ", ".join(WARNS))
-    write_claims(d)
+    # CLAIMS.txt 는 전 층 실행만 쓰고 지운다 — 배치는 같은 짓는 폴더에서 전 층 뒤 --layers M·X 를 돌리고, 그 둘은
+    # CLAIM 을 안 내 늘 비어 있어 전 층이 쓴 파일을 지웠다(#131).
+    if not want:
+        write_claims(d)
     if FAILS:
         print("실패 목록: " + ", ".join(FAILS))
         return 1

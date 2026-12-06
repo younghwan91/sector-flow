@@ -39,6 +39,7 @@ MESSAGES: list[tuple[str, str, str]] = [
     ("scripts/_env.sh", "uv 를 찾지 못했다", "uv 를 찾지 못했다"),
     ("scripts/_env.sh", "exit 127", "rc=127"),
     ("scripts/_env.sh", "DB 접속정보가 없다", "DB 접속정보가 없다"),
+    ("scripts/_env.sh", "명령 앞에 붙인 값을 쓴다", "명령 앞에 붙인 값을 쓴다"),
     # daily_report.sh
     ("scripts/daily_report.sh", "다른 리포트 실행이 돌고 있다", "다른 리포트 실행이 돌고 있다"),
     ("scripts/daily_report.sh", "임시 파일을 못 만들었다", "임시 파일을 못 만들었다"),
@@ -355,6 +356,22 @@ def test_kill_streak_only_quiets_kills(sandbox):
     counter.write_text("5")
     p = _cron_run(r, {**env, "SECTOR_FLOW_KILL_STREAK": str(counter)}, "sh", "-c", "exit 1", name="web")
     assert p.returncode == 1 and log.read_text().startswith("error|web 실패 (rc=1)")
+
+
+def test_cron_run_masks_secrets_in_the_log_and_the_alert(sandbox):
+    """libpq 는 접속 오류에 접속 문자열을 되읊는다 — 꼬리 30줄은 레포 밖 웹훅으로 나가 못 지운다(#125).
+    daily_report.sh 는 첫 DB 조회만 가렸다. 래퍼가 크론 로그(stdout)와 알림 본문 둘 다 가리고, 종료코드는 그대로 낸다."""
+    r, log, env = sandbox
+    p = _cron_run(r, env, "sh", "-c",
+                  "echo 'connect to postgresql://u:secret@h/db failed'; "
+                  "echo 'dsn: host=h password=secret dbname=x' >&2; "
+                  "echo \"PASSWORD = 'se cret'\"; exit 1")
+    assert p.returncode == 1, p.stdout + p.stderr
+    alert = log.read_text()
+    assert alert.startswith("error|rpt 실패 (rc=1)"), alert
+    for body in (alert, p.stdout):
+        assert "secret" not in body and "se cret" not in body, body
+        assert "postgresql://***@h/db" in body and "password=*** dbname=x" in body, body
 
 
 def test_kill_streak_matches_serve_sh_and_the_web_cron_line():
