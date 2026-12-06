@@ -112,7 +112,8 @@ def code_rev(allow_unmerged: bool = False) -> str:
     head = git("rev-parse", "HEAD")
     if head.returncode != 0:
         if allow_unmerged:
-            return os.environ.get("KR_QUANT_CODE_REV") or "?"
+            from sectorflow.settings import ReportSettings  # noqa: PLC0415 — 모듈 머리는 표준 라이브러리만 둔다
+            return ReportSettings.from_env().code_rev or "?"
         raise SystemExit(f"{REPO} 는 git 체크아웃이 아니다 — 재구성은 origin/main 체크아웃에서 돌린다"
                          "(사본으로 리허설하려면 --allow-unmerged).")
     sha = head.stdout.strip()

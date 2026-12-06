@@ -754,7 +754,7 @@ def main(argv: list[str] | None = None) -> int:
     else:
         try:
             from sectorflow.storage import db_default  # noqa: PLC0415
-            n, db_prev, market_open = db_facts(a.db or os.environ.get("KR_QUANT_DB") or str(db_default()), today)
+            n, db_prev, market_open = db_facts(a.db or db_default(), today)
         except Exception as e:  # noqa: BLE001 — 무엇이든 접속·조회 실패다
             # libpq 가 접속 문자열을 되읊을 수 있어 비밀번호 자리는 가린다.
             msg = re.sub(r"://[^@ ]*@", "://***@", f"{type(e).__name__}: {e}".strip())
@@ -766,7 +766,7 @@ def main(argv: list[str] | None = None) -> int:
             fill_now, fill_note = None, []
             if fill_recorded(root, today):
                 try:
-                    fill_now = fill_now_line(a.db or os.environ.get("KR_QUANT_DB") or str(db_default()), today)
+                    fill_now = fill_now_line(a.db or db_default(), today)
                 except Exception as e:  # noqa: BLE001 — 재지 못하면 이 점검만 빠진다(위 DB 점검은 이미 했다)
                     fill_note = [f"[수집] 오늘 수집 행 수를 못 쟀다({type(e).__name__}) — 게시 뒤 수집 점검을 건너뛴다"]
             lines += fill_note

@@ -308,7 +308,7 @@ $P^{adj}$ 는 `daily_bars_adjusted.close`, "직전" 은 그 종목의 바로 앞
 
 **(13)** $\quad \text{pct} = 100\times\dfrac{\#\{j: S_j<S_{\text{last}}\} + \tfrac12\big(\#\{j:S_j=S_{\text{last}}\}-1\big)}{|S|-1}$
 
-`rolling_pct` `scripts/sector_numbers.py:99-130` · `PCT_LOOKBACK = 260` `scripts/sector_numbers.py:73` · 주체별로 따로 싣는다
+`rolling_pct` `scripts/sector_numbers.py:99-130` · `PCT_LOOKBACK = LOOKBACK_DAYS` `scripts/sector_numbers.py:73`(260, `sectorflow.basis`) · 주체별로 따로 싣는다
 `scripts/sector_numbers.py:442-450` · 열 `src/sectorflow/tui/flow_view.py:2186-2187`. 동률은 중간순위다. $W>n$ 이거나 $|S|<2$ 면 결측.
 z-점수를 안 쓰는 이유: 창이 겹쳐 자기상관이 크고 260일 안의 비겹침 20일 창은 13개뿐이다.
 
@@ -440,7 +440,7 @@ G 열 `_TABLE_COLS` (`src/sectorflow/tui/flow_view.py`). 열 이름은 2026-11-0
 
 **(32)** $\quad n_s=\#\{c:\ \text{sector}(c)=s\ \wedge\ \text{market}(c)\in M\ \wedge\ \nu^{W}_c\ne\varnothing\},\qquad \text{thin}_s=[\,n_s<10\,]$ → `~` 마커
 
-`names_count` `scripts/sector_numbers.py:369-400` · `MIN_NAMES = 10` `scripts/sector_numbers.py:366` · 창별로 다시 셈
+`names_count` `scripts/sector_numbers.py:369-400` · `MIN_NAMES = THIN_MIN_MEMBERS` `scripts/sector_numbers.py:366`(10, `sectorflow.basis`) · 창별로 다시 셈
 `scripts/sector_numbers.py:436-438` · 열 `src/sectorflow/tui/flow_view.py:2209` · 마커 `src/sectorflow/tui/flow_view.py:2180-2182`.
 
 「상장 종목 수」가 아니라 「그 구간에 거래된 종목 수」다. `Enter` 로 여는 목록의 길이와 정확히 같다. `thin` 은 k 적합(§2.7)과

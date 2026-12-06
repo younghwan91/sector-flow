@@ -9,11 +9,12 @@ DB 는 읽기만 한다. 수집·스키마 변경은 quant-airflow 소관이고 
 
 from __future__ import annotations
 
-import os
 import re
 import sqlite3
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+
+from sectorflow.settings import ReportSettings
 
 if TYPE_CHECKING:
     import pandas
@@ -26,14 +27,13 @@ _ISO_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 def db_default() -> str:
     """CLI ``--db`` flag default: ``KR_QUANT_DB`` env var if set, else local sqlite.
 
-    Lets an analysis-only checkout point at the shared TimescaleDB once (via
-    ``.env``/``export KR_QUANT_DB=postgresql://...``) instead of passing
-    ``--db`` on every command. ``.env`` 을 스스로 읽지는 않는다.
+    Lets an analysis-only checkout point at the shared TimescaleDB once (via ``.env``/``export KR_QUANT_DB=postgresql://...``)
+    instead of passing ``--db`` on every command. ``.env`` 을 스스로 읽지는 않는다. 해석은 :class:`sectorflow.settings.ReportSettings`.
 
     Returns:
         ``KR_QUANT_DB`` 값(Postgres DSN 등), 없으면 :func:`default_db_path` 의 문자열.
     """
-    return os.environ.get("KR_QUANT_DB") or str(default_db_path())
+    return ReportSettings.from_env().db or str(default_db_path())
 
 
 # ka10059 (투자자기관별종목별) net-buy fields → DB columns.

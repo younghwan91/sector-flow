@@ -18,10 +18,11 @@ import subprocess
 import sys
 from pathlib import Path
 
+from sectorflow.basis import REPORT_DAYS
 from sectorflow.report_cli import script_path
 
-#: 지도 페이로드의 기본 거래일 수 — ``sector_flow.py`` 기본과 같다. 저장된 날이 적으면 있는 만큼만 싣는다.
-DEFAULT_DAYS = 260
+#: 지도 페이로드의 기본 거래일 수 — ``sector_flow.py`` 기본과 같은 :data:`sectorflow.basis.REPORT_DAYS`. 저장된 날이 적으면 있는 만큼만 싣는다.
+DEFAULT_DAYS = REPORT_DAYS
 #: 공유 카드 생성기(설계 Task 27, ``map_card.py --dir <폴더>`` → ``map.png``). 아직 없는 설치본도 있다.
 CARD_SCRIPT = "map_card.py"
 

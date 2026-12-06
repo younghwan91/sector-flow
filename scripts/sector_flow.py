@@ -35,11 +35,11 @@ from typing import TYPE_CHECKING, Any
 
 import pandas as pd
 
-from sectorflow.basis import BASIS_SLOT, BROKER_LABEL, DATA_BASIS, PCT_HI, PCT_LO, pct_side
+from sectorflow.basis import BASIS_SLOT, BROKER_LABEL, DATA_BASIS, LOOKBACK_DAYS, PCT_HI, PCT_LO, REPORT_DAYS, THIN_MIN_MEMBERS, pct_side
 from sectorflow.sector_override import SECTOR_OVERRIDE, SOURCE as OVERRIDE_SOURCE, UNCLASSIFIED, fingerprint
-from sectorflow.storage import (
-    _is_pg,
-    connect, db_default, market_cap_asof_bulk, read_supply_demand, recent_dates, rights_pending)
+from sectorflow.schema import FlowsOnlyPayload, Payload, TodayBlock
+from sectorflow.settings import ReportSettings
+from sectorflow.storage import _is_pg, connect, db_default, market_cap_asof_bulk, read_supply_demand, recent_dates, rights_pending
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -52,7 +52,7 @@ EOK = 1e8                 # 원 → 억원
 INDEX_RET: dict = {}
 #: 이번 실행에서 실제로 덮은 (코드 → 섹터) — ``load`` 가 채우고 ``main`` 이 페이로드 ``sector_override`` 에 싣는다.
 OVERRIDE_APPLIED: dict = {}
-DEFAULT_DAYS = 260        # 거래일 ≈ 1년
+DEFAULT_DAYS = REPORT_DAYS  # 거래일 ≈ 1년
 #: 종목 집계를 낼 구간(거래일). 수치표·TUI 의 프리셋과 같아야 한다. 1 은 "오늘" — 뷰어의 1일 프리셋이
 #: 종목을 비워 내던 칸이다. 1일 창에는 사실(순매수·거래대금·수익률)만 있다 — x·G·가속 같은 파생값은
 #: 원래 종목 집계에 없고, 섹터 쪽 1일(``today``)에도 싣지 않는다.
@@ -633,7 +633,7 @@ FLOWS_ONLY_KEYS = ("dates", "sectors", "markets", "n_by_sector", "flows", "detai
 
 
 def build_flows_payload(df: pd.DataFrame, dates: list[str], venue: "str | None" = None,
-                        con: Any = None) -> dict[str, Any]:
+                        con: Any = None) -> FlowsOnlyPayload:
     """수급만 페이로드 — 지도 전용 수집(ka10099·ka10059) sqlite 로 선다. ``flows``·``detail`` 은 :func:`build_payload` 와 같다.
 
     BYO sqlite(``con``)면 ``capability``(:func:`byo_capability`)를 싣고 주지 않는 주체를 뺀다(:func:`apply_capability`).
@@ -659,7 +659,7 @@ def build_flows_payload(df: pd.DataFrame, dates: list[str], venue: "str | None" 
 
 
 def build_payload(df: pd.DataFrame, dates: list[str], caps: pd.DataFrame,
-                  cap_monthly: dict[str, dict[str, dict[str, float]]] | None = None) -> dict[str, Any]:
+                  cap_monthly: dict[str, dict[str, dict[str, float]]] | None = None) -> Payload:
     """리포트 페이로드 — 수급(:func:`flow_blocks`), 섹터 수익률·시총, 종목 집계, 오늘 블록을 묶는다.
 
     Args:
@@ -736,7 +736,7 @@ def build_payload(df: pd.DataFrame, dates: list[str], caps: pd.DataFrame,
 # 판정·점수는 없다(CLAUDE.md 화면·리포트 규칙).
 
 #: 오늘 이상도를 재는 되돌아보기(거래일, 오늘 포함). 수치표의 `1년[%ile]`(``sector_numbers.PCT_LOOKBACK``)과 같다.
-TODAY_LOOKBACK = 260
+TODAY_LOOKBACK = LOOKBACK_DAYS
 #: 값이 있는(0 이 아닌) 날이 되돌아보기의 이 몫 미만이면 백분위를 안 낸다(분모 게이트). 0 은 "0 또는
 #: 미보고"라, 거의 다 0 인 줄의 midrank 백분위는 "1년 중 몇 등" 이 아니라 결측의 모양을 말한다.
 TODAY_MIN_LIVE = 0.25
@@ -923,7 +923,7 @@ def _market_daily(df: pd.DataFrame, dates: list[str], markets: list[str]) -> dic
     return out
 
 
-def today_block(P: dict[str, Any], mkt: dict[str, dict[str, Any]]) -> dict[str, Any]:
+def today_block(P: dict[str, Any], mkt: dict[str, dict[str, Any]]) -> TodayBlock:
     """``payload["today"]`` — 기준일 하루의 섹터×주체 순매수와 그 1년 백분위, 시장 합계·시장 수익률.
 
     섹터 값은 페이로드의 일별 배열(``flows``·``detail``) 마지막 칸 그대로다. 1일 창에는 x·G·가속을
@@ -1016,7 +1016,7 @@ STREAK_MARKET_ACTORS = ("inst", "invpen", "forgn", "indiv")
 STREAK_EPS_SHARE = 0.01
 #: 섹터 연속에서 빼는 얇은 섹터 — 종목 수가 이보다 적으면 한두 종목이 부호를 정한다(수치표 ``MIN_NAMES`` 와
 #: 같은 값). ``(미분류)`` 는 섹터가 아니라 뺀다.
-STREAK_MIN_MEMBERS = 10
+STREAK_MIN_MEMBERS = THIN_MIN_MEMBERS
 
 
 def _members(P: dict[str, Any], mks: list[str], sec: str) -> int:
@@ -1361,7 +1361,7 @@ def _override_mismatch(P: dict[str, Any], old: dict[str, Any]) -> "str | None":
     return None if a == b else f"섹터 덮어쓰기가 달라졌다(지문 {a}→{b}) — 같은 섹터가 다른 종목 집합이라 견주지 않는다"
 
 
-def change_block(P: dict[str, Any], root: "str | None") -> "tuple[dict[str, Any] | None, str | None]":
+def change_block(P: Payload, root: "str | None") -> "tuple[dict[str, Any] | None, str | None]":
     """``payload["change"]`` — **직전 거래일 리포트**(``<root>/<dates[-2]>/payload.json``) 대비.
 
     섹터의 ``CHANGE_WINDOW`` 일 순매수 순위(기관·투신+연기금)의 이동과 상위 ``CHANGE_TOP`` 의 들고 남.
@@ -1409,7 +1409,7 @@ def change_block(P: dict[str, Any], root: "str | None") -> "tuple[dict[str, Any]
     return out, None
 
 
-def final_diff_block(P: dict[str, Any], root: "str | None") -> "tuple[dict[str, Any] | None, str | None]":
+def final_diff_block(P: Payload, root: "str | None") -> "tuple[dict[str, Any] | None, str | None]":
     """``payload["final_diff"]`` — 같은 기준일의 **바꿔 끼워질** 리포트(보통 잠정) 대비 확정치의 차이.
 
     머리 숫자만 본다: (시장, 섹터, 주체) 의 1일·5일 순매수와 시장 합계. 반올림(``FINAL_DIFF_TOL``)을
@@ -2278,7 +2278,7 @@ def revision_top3(cells: list[list[Any]], n: int = REV_TOP_N) -> tuple[int, int]
     return kept, total
 
 
-def revision_stats(P: dict[str, Any], root: "str | None") -> dict[str, Any]:
+def revision_stats(P: Payload, root: "str | None") -> dict[str, Any]:
     """``payload["revision_stats"]`` — 최근 :data:`REV_DAYS` 개 확정 기준일의 잠정→확정 수정 폭.
 
     섹터 1일 순매수 칸(시장 × 섹터 × 기관·투신·연기금·외국인·개인·기타법인)의 |확정 − 잠정| ÷ |확정| 중앙값과
@@ -2370,7 +2370,7 @@ def revision_stats(P: dict[str, Any], root: "str | None") -> dict[str, Any]:
     return out
 
 
-def final_diff_text(P: dict[str, Any], top: int = 15) -> str:
+def final_diff_text(P: Payload, top: int = 15) -> str:
     """``final_diff.txt`` — ``FINAL.txt`` 뒤에 붙일 사람이 읽는 요약.
 
     Args:
@@ -2647,7 +2647,7 @@ def block_suspects(con: Any, df: pd.DataFrame, asof: str, markets: list[str]) ->
     return {"status": "ok", "off_min": BLOCK_OFF_MIN, "share_min": BLOCK_SHARE_MIN, "unjudged": unjudged, "markets": out}
 
 
-def market_context(con: Any, df: pd.DataFrame, P: dict[str, Any]) -> None:
+def market_context(con: Any, df: pd.DataFrame, P: Payload) -> None:
     """``today`` 에 KRX 지수(정규장)·시장별 금액 근사 오차·분봉 밖 거래 큼을 붙인다 — 제자리 수정.
 
     Args:
@@ -2668,7 +2668,7 @@ def market_context(con: Any, df: pd.DataFrame, P: dict[str, Any]) -> None:
 KRX_TRUTH_SCRIPT = "krx_truth.py"
 
 
-def _attach_krx_truth(payload: dict[str, Any], build_dir: "str | None", root: "str | None",
+def _attach_krx_truth(payload: Payload, build_dir: "str | None", root: "str | None",
                       path: "str | None" = None) -> None:
     """네이버 시장값 대조(선택 기능) — 어떤 실패도 리포트를 깨지 않는다.
 
@@ -2683,7 +2683,7 @@ def _attach_krx_truth(payload: dict[str, Any], build_dir: "str | None", root: "s
     """
     p = path or os.path.join(os.path.dirname(os.path.abspath(__file__)), KRX_TRUTH_SCRIPT)
     if not os.path.isfile(p):
-        if os.environ.get("KR_QUANT_KRX_TRUTH") == "1":
+        if ReportSettings.from_env().krx_truth:
             print(f"⚠️ [네이버 대조] {KRX_TRUTH_SCRIPT} 가 없는 설치본이라 건너뛴다", file=sys.stderr)
         return
     import importlib.util  # noqa: PLC0415
@@ -2719,7 +2719,7 @@ def main() -> None:
             수급의 거래소 기준이 섞였을 때(:func:`byo_venue`).
     """
     ap = argparse.ArgumentParser()
-    ap.add_argument("--db", default=os.environ.get("KR_QUANT_DB") or db_default())
+    ap.add_argument("--db", default=db_default())
     ap.add_argument("--days", type=int, default=DEFAULT_DAYS)
     ap.add_argument("--json")
     ap.add_argument("--html")

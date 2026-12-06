@@ -191,9 +191,11 @@ def main(argv: list[str] | None = None) -> int:
     Raises:
         SystemExit: 인자가 잘못되면 ``argparse`` 가 낸다.
     """
+    from sectorflow.settings import ReportSettings  # noqa: PLC0415 — 모듈 머리는 표준 라이브러리만 둔다
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--asof", required=True, help="기준일 YYYY-MM-DD")
-    ap.add_argument("--logs", default=os.environ.get("KR_QUANT_AIRFLOW_LOGS", DEFAULT_LOGS),
+    logs = ReportSettings.from_env().airflow_logs   # 빈 값은 빈 값 그대로 — 정의 안 됐을 때만 기본
+    ap.add_argument("--logs", default=DEFAULT_LOGS if logs is None else logs,
                     help="quant-airflow 의 Airflow 로그 폴더")
     a = ap.parse_args(argv)
     ok, why = finalize_done(a.logs, a.asof)

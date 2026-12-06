@@ -12,7 +12,7 @@ from __future__ import annotations
 from collections.abc import Collection
 from typing import Any
 
-from sectorflow.basis import PCT_HI, PCT_LO, pct_int, pct_side, rhu
+from sectorflow.basis import PCT_HI, PCT_LO, THIN_MIN_MEMBERS, pct_int, pct_side, rhu
 
 #: 시장 4주체 — 합 ≈ 0. '가장 큰 주체' 는 이 넷에서 고른다(``flow_view.DOMINANT_FROM`` 과 같은 넷).
 ACT4 = (("inst", "기관"), ("forgn", "외국인"), ("indiv", "개인"), ("etc", "기타법인"))
@@ -22,8 +22,8 @@ HEAT_ACTORS = (("inst", "기관"), ("invpen", "투신+연기금"), ("forgn", "�
 STREAK_ORDER = (("inst", "기관"), ("invpen", "투신+연기금"), ("forgn", "외국인"), ("indiv", "개인"))
 #: 평소 범위 — 1년 %ile 의 **보이는 정수**가 이 안(5 초과 95 미만)이면 '평소 범위 안'. 말로 옮길 뿐 판정이 아니다.
 #: 문턱과 판정은 ``sectorflow.basis.PCT_HI``·``PCT_LO``·``pct_side`` 한 곳이다(극단 목록·며칠째 표지와 같은 규칙).
-#: 얇은 섹터 — 종목 수가 이보다 적으면 칸 수에서 뺀다(``sector_flow.STREAK_MIN_MEMBERS`` 와 같은 값).
-MIN_MEMBERS = 10
+#: 얇은 섹터 — 종목 수가 이보다 적으면 칸 수에서 뺀다(``basis.THIN_MIN_MEMBERS`` — ``sector_flow.STREAK_MIN_MEMBERS`` 와 한 값).
+MIN_MEMBERS = THIN_MIN_MEMBERS
 UNCLASSIFIED = "(미분류)"
 #: 목록 문장에 이름을 적는 개수 — 나머지는 `외 N`.
 TOP_K = 3
