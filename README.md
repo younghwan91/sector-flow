@@ -96,6 +96,7 @@ BYO 수집기 코드는 `src/sectorflow/collect/`(`sector-flow-collect`) 에 있
 | [BYO](docs/byo/) | 증권사 키 수집기 안내·증권사 비교·실측 |
 | [변경 기록](CHANGELOG.md) | 판마다 바뀐 것 |
 | [구조](ARCHITECTURE.md) | 데이터 흐름, 모듈 의존성, 외부 API·DB·파일·환경변수 명세 |
+| [로드맵](ROADMAP.md) | 남은 개선점과 우선순위, 구조를 넓히는 방향 |
 
 ## 디렉토리
 
