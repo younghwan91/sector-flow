@@ -1,6 +1,6 @@
 # src/sectorflow/offline_templates.py
 
-설치본(wheel)에 싣는 웹 템플릿이 열릴 때 밖으로 나가는 요청을 하지 않게 하는 규칙 모음이다(BYO 설계 §4.2 "텔레메트리·제3자 네트워크 금지"). 저장소의 `scripts/templates/*.html` 은 서버에서 보는 페이지라 원격 글꼴(`<link>`)을 그대로 두고, wheel 빌드 훅(저장소 루트 `hatch_build.py` 의 `OfflineTemplates`)이 이 모듈의 `strip_remote` 로 그 `<link>`·CSS `@import url(http…)` 를 뗀 사본을 만들어 싣는다. 떼고 난 뒤 `AUTO_FETCH` 가 남은 원격 자원을 찾으면 빌드를 실패시킨다. 어느 템플릿을 싣고(`TEMPLATES`) 어느 것을 싣지 않는지(`WEB_ONLY_TEMPLATES`)도 여기서 정한다. 표준 라이브러리(`re`)만 쓴다.
+설치본(wheel)에 싣는 웹 템플릿이 열릴 때 밖으로 나가는 요청을 하지 않게 하는 규칙 모음이다(BYO 설계 §4.2 "텔레메트리·제3자 네트워크 금지"). 저장소의 `scripts/templates/*.html` 은 서버에서 보는 페이지라 원격 글꼴(`<link>`)을 그대로 두고, wheel 빌드 훅(저장소 루트 `hatch_build.py` 의 `OfflineTemplates`)이 이 모듈의 `strip_remote` 로 그 `<link>`·CSS `@import url(http…)` 를 뗀 사본을 만들어 싣는다. 떼고 난 뒤 `remote_urls` 가 남은 원격 주소를 찾으면 빌드를 실패시킨다(#130 전에는 꼴을 나열한 `AUTO_FETCH` 정규식이었다 — 아래 리뷰는 그때 기준이다). 어느 템플릿을 싣고(`TEMPLATES`) 어느 것을 싣지 않는지(`WEB_ONLY_TEMPLATES`)도 여기서 정한다. 표준 라이브러리(`re`)만 쓴다.
 
 ## 공개 인터페이스
 
@@ -8,10 +8,10 @@
 |---|---|
 | `TEMPLATES` | wheel 에 싣는 템플릿 파일 이름 — `sector_flow.html`, `sector_numbers.html`, `sector_map.html`. |
 | `WEB_ONLY_TEMPLATES` | wheel 에 싣지 않는 운영 서버 웹 전용 템플릿 — `digest_card.html`, `trust.html`(그리는 `scripts/digest.py`·`scripts/trust_page.py` 가 설치본에 없다). |
-| `AUTO_FETCH` | 자동으로 불러오는 원격 자원 정규식 — `<link|script|img|iframe|source|audio|video|embed … href|src="http(s)://`, `@import url(http(s)://`, `url(http(s)://`. 대소문자 무시. |
+| `remote_urls(html: str) -> list[str]` | 원격 주소(스킴 붙은 주소 전부, 점 든 호스트의 `//host`)를 모두 찾고 `<a>` 태그의 `href` 값과 W3C 네임스페이스 이름만 뺀 목록. 비었으면 오프라인이다(#130 에서 `AUTO_FETCH` 를 대신했다). |
 | `strip_remote(html: str) -> str` | 원격 `<link …href="http(s)://…">`(뒤 공백·줄바꿈 하나 포함)와 CSS `@import url(http(s)://…);` 를 지운 문자열. |
 
-내부: `_REMOTE_LINK`, `_CSS_IMPORT`(정규식). CLI 는 없다.
+내부: `_REMOTE_LINK`, `_CSS_IMPORT`, `_REMOTE_URL`, `_ANCHOR_TAG`·`_ANCHOR_HREF`, `_NAMESPACE`(정규식). CLI 는 없다.
 
 ## 데이터 흐름
 

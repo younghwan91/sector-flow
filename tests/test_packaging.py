@@ -71,7 +71,7 @@ def test_hook_ships_offline_templates(tmp_path):
         f"sectorflow/_scripts/templates/{n}" for n in T.TEMPLATES)
     for src in data["force_include"]:
         html = Path(src).read_text("utf-8")
-        assert not T.AUTO_FETCH.search(html), src
+        assert not T.remote_urls(html), src
         assert "googleapis" not in html and "gstatic" not in html
     editable: dict = {"force_include": {}}
     hook.initialize("editable", editable)
@@ -88,8 +88,63 @@ def test_strip_remote_keeps_clickable_links():
             '<style>@import url("https://x.example/a.css");</style>'
             '<a href="https://github.com/x">문서</a><svg xmlns="http://www.w3.org/2000/svg"></svg>')
     out = T.strip_remote(html)
-    assert not T.AUTO_FETCH.search(out)
+    assert not T.remote_urls(out)
     assert '<a href="https://github.com/x">' in out and "w3.org/2000/svg" in out
+
+
+#: 옛 꼴 나열 정규식(``AUTO_FETCH``)이 놓치던 자동 요청 꼴들(#130) — 하나씩 넣은 작은 HTML 이 모두 걸려야 한다.
+FETCHING = {
+    "css-import-string": '<style>@import "https://fonts.example.com/a.css";</style>',
+    "protocol-relative-src": '<script src="//cdn.example.com/x.js"></script>',
+    "protocol-relative-css-url": "<style>body{background:url(//cdn.example.com/b.png)}</style>",
+    "unquoted-src": "<script src=https://cdn.example.com/x.js></script>",
+    "scheme-with-a-bare-host": '<script src="http://intranet/x.js"></script>',
+    "object-data": '<object data="https://x.example.com/a.svg"></object>',
+    "svg-image-href": '<svg><image href="https://x.example.com/a.png"/></svg>',
+    "svg-use-href": '<svg><use href="https://x.example.com/s.svg#i"/></svg>',
+    "srcset": '<img srcset="a.png 1x, //cdn.example.com/b.png 2x">',
+    "meta-refresh": '<meta http-equiv="refresh" content="0;url=https://x.example.com/">',
+    "js-fetch": '<script>fetch("https://api.example.com/t")</script>',
+    "js-image-src": '<script>new Image().src = "https://t.example.com/p.gif"</script>',
+    "js-dynamic-import": '<script>import("https://cdn.example.com/m.js")</script>',
+    "js-websocket": '<script>new WebSocket("wss://t.example.com/s")</script>',
+    "anchor-style-url": '<a href="https://github.com/x" style="background:url(https://t.example.com/p.png)">문서</a>',
+    "namespace-with-a-path": '<img src="http://www.w3.org/2000/svg/p.png">',
+}
+
+
+@pytest.mark.parametrize("html", list(FETCHING.values()), ids=list(FETCHING))
+def test_remote_urls_finds_every_auto_fetch_form(html):
+    assert T.remote_urls(T.strip_remote(html)), html
+
+
+def test_remote_urls_allows_only_clickable_links_and_namespaces():
+    html = ('<a href="https://github.com/x">문서</a> <a class="d" href=https://github.com/y>y</a>'
+            '<a href="../latest/trust.html">검증</a>'
+            '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"></svg>'
+            "<link rel=\"icon\" href=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'%3E\">"
+            '<script>const NS="http://www.w3.org/2000/svg"; // see notes\n'
+            '//todo: tidy\n//설명\ndocument.createElementNS("http://www.w3.org/2000/svg","g");</script>')
+    assert T.remote_urls(html) == []
+
+
+def test_hook_refuses_a_template_that_still_fetches(tmp_path):
+    """떼고도 원격 주소가 남은 템플릿이면 빌드 훅이 wheel 을 짓지 않는다 — 훅도 같은 탐지기를 쓴다."""
+    from tests.hatch_stub import load_hatch_build
+    mod = load_hatch_build()
+    pkg = tmp_path / "src" / "sectorflow"
+    pkg.mkdir(parents=True)
+    (pkg / "offline_templates.py").write_text(
+        (REPO / "src/sectorflow/offline_templates.py").read_text("utf-8"), "utf-8")
+    tpl = tmp_path / "scripts" / "templates"
+    tpl.mkdir(parents=True)
+    for name in T.TEMPLATES:
+        (tpl / name).write_text("<script src=//cdn.example.com/x.js></script>", "utf-8")
+    hook = mod.OfflineTemplates.__new__(mod.OfflineTemplates)
+    hook.root, hook.target_name = str(tmp_path), "wheel"
+    with pytest.raises(RuntimeError, match="cdn.example.com"):
+        hook.initialize("standard", {"force_include": {}})
+    hook.finalize("standard", {}, "x.whl")
 
 
 def test_shipped_code_talks_only_to_kiwoom_and_dart():
@@ -249,8 +304,8 @@ def test_built_wheel_makes_a_report_from_its_own_copy(wheel_site, tmp_path):
     payload = json.loads((out / "payload.json").read_text("utf-8"))
     assert "krx_truth" not in payload["today"]
     html = (out / "numbers.html").read_text("utf-8")
-    assert not T.AUTO_FETCH.search(html), "설치본 페이지가 원격 자원을 부른다"
-    assert not T.AUTO_FETCH.search((out / "viewer.html").read_text("utf-8"))
+    assert not T.remote_urls(html), "설치본 페이지가 원격 자원을 부른다"
+    assert not T.remote_urls((out / "viewer.html").read_text("utf-8"))
     run("gate", "--asof", payload["dates"][-1], "--db", str(db))
     run("verify", "--dir", str(out), "--db-check", "--db", str(db), "--layers", "A")
 
@@ -274,4 +329,4 @@ def test_built_wheel_draws_a_byo_map_from_its_own_copy(wheel_site, tmp_path):
                        cwd=tmp_path, env=env, capture_output=True, text=True, timeout=300)
     assert p.returncode == 0, p.stdout[-1500:] + p.stderr[-3000:]
     html = (out / "map.html").read_text("utf-8")
-    assert "const D = {" in html and not T.AUTO_FETCH.search(html), "설치본 지도가 원격 자원을 부른다"
+    assert "const D = {" in html and not T.remote_urls(html), "설치본 지도가 원격 자원을 부른다"

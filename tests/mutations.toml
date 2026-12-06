@@ -13154,6 +13154,81 @@ find = "TEMPLATES = (\"sector_flow.html\", \"sector_numbers.html\", \"sector_map
 replace = "TEMPLATES = (\"sector_flow.html\", \"sector_numbers.html\")"
 
 [[mutation]]
+id = "offline-detector-misses-protocol-relative"
+why = "프로토콜 상대 주소(//cdn…)를 주소로 안 세면 src=\"//…\"·url(//…)·srcset 이 빌드를 지나 설치본이 열 때마다 제3자 호스트로 나간다(#130)"
+guards = ["tests/test_packaging.py::test_remote_urls_finds_every_auto_fetch_form"]
+file = "src/sectorflow/offline_templates.py"
+find = '''    r"|//[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+", re.I)'''
+replace = '''    r"", re.I)'''
+
+[[mutation]]
+id = "offline-detector-misses-a-bare-host"
+why = "스킴이 붙은 주소를 점 든 호스트일 때만 세면 http://intranet/… 같은 주소가 빌드를 지난다(#130)"
+guards = ["tests/test_packaging.py::test_remote_urls_finds_every_auto_fetch_form"]
+file = "src/sectorflow/offline_templates.py"
+find = '''    r"(?:https?|wss?)://[^\s\"'<>()`]*"'''
+replace = '''    r"(?!)"'''
+
+[[mutation]]
+id = "offline-detector-needs-a-quote"
+why = "주소 앞에 따옴표·괄호를 요구하면(옛 AUTO_FETCH 의 꼴) 따옴표 없는 src=https://…·srcset·meta refresh 가 빌드를 지난다(#130)"
+guards = ["tests/test_packaging.py::test_remote_urls_finds_every_auto_fetch_form"]
+file = "src/sectorflow/offline_templates.py"
+find = '''    r"(?:https?|wss?)://[^\s\"'<>()`]*"
+    r"|//[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+", re.I)'''
+replace = '''    r"[\"'(](?:https?|wss?)://[^\s\"'<>()`]*"
+    r"|[\"'(]//[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+", re.I)'''
+
+[[mutation]]
+id = "offline-detector-allows-every-href"
+why = "<a> 가 아닌 태그의 href 까지 허용하면 SVG <image href>·<use href> 가 자동 요청인데도 빌드를 지난다(#130)"
+guards = ["tests/test_packaging.py::test_remote_urls_finds_every_auto_fetch_form"]
+file = "src/sectorflow/offline_templates.py"
+find = '''_ANCHOR_TAG = re.compile(r"<a\b[^>]*>", re.I)'''
+replace = '''_ANCHOR_TAG = re.compile(r"<[a-z]+\b[^>]*>", re.I)'''
+
+[[mutation]]
+id = "offline-detector-allows-whole-anchor-tag"
+why = "<a> 태그를 통째로 빼면 같은 태그의 style=url(https://…) 처럼 열 때 바로 나가는 요청이 빌드를 지난다(#130)"
+guards = ["tests/test_packaging.py::test_remote_urls_finds_every_auto_fetch_form"]
+file = "src/sectorflow/offline_templates.py"
+find = '''    masked = _ANCHOR_TAG.sub(lambda m: _ANCHOR_HREF.sub(r'\1""', m.group(0)), html)'''
+replace = '''    masked = _ANCHOR_TAG.sub("", html)'''
+
+[[mutation]]
+id = "offline-detector-flags-clickable-links"
+why = "눌러야 열리는 <a href> 문서 링크를 위반으로 세면 링크 하나 단 템플릿이 빌드를 못 지난다(#130)"
+guards = ["tests/test_packaging.py::test_remote_urls_allows_only_clickable_links_and_namespaces"]
+file = "src/sectorflow/offline_templates.py"
+find = '''    masked = _ANCHOR_TAG.sub(lambda m: _ANCHOR_HREF.sub(r'\1""', m.group(0)), html)'''
+replace = '''    masked = html'''
+
+[[mutation]]
+id = "offline-detector-namespace-takes-any-path"
+why = "네임스페이스 이름 뒤에 경로가 붙어도 빼면 http://www.w3.org/2000/svg/… 같은 진짜 요청이 빌드를 지난다(#130)"
+guards = ["tests/test_packaging.py::test_remote_urls_finds_every_auto_fetch_form"]
+file = "src/sectorflow/offline_templates.py"
+find = '''_NAMESPACE = re.compile(r"http://www\.w3\.org/(?:2000/svg|1999/xlink|1999/xhtml)(?=[\"'])")'''
+replace = '''_NAMESPACE = re.compile(r"http://www\.w3\.org/(?:2000/svg|1999/xlink|1999/xhtml)")'''
+
+[[mutation]]
+id = "offline-detector-flags-namespaces"
+why = "SVG 네임스페이스 이름(xmlns·createElementNS)을 주소로 세면 지금 싣는 템플릿 셋이 빌드를 못 지난다(#130)"
+guards = ["tests/test_packaging.py::test_remote_urls_allows_only_clickable_links_and_namespaces",
+          "tests/test_packaging.py::test_hook_ships_offline_templates"]
+file = "src/sectorflow/offline_templates.py"
+find = '''    masked = _NAMESPACE.sub("", masked)'''
+replace = '''    masked = masked'''
+
+[[mutation]]
+id = "offline-detector-counts-js-comments"
+why = "프로토콜 상대 갈래가 점 든 호스트를 요구하지 않으면 JS 주석 //todo 가 주소로 잡혀 깨끗한 템플릿이 빌드를 못 지난다(#130)"
+guards = ["tests/test_packaging.py::test_remote_urls_allows_only_clickable_links_and_namespaces"]
+file = "src/sectorflow/offline_templates.py"
+find = '''(?:\.[A-Za-z0-9-]+)+", re.I)'''
+replace = '''(?:\.[A-Za-z0-9-]+)*", re.I)'''
+
+[[mutation]]
 id = "wheel-map-script-not-shipped"
 why = "설치본에 sector_map.py 가 없어 sector-flow-byo map 이 지도를 못 짓는다"
 guards = ["tests/test_packaging.py::test_built_wheel_draws_a_byo_map_from_its_own_copy"]
@@ -13656,6 +13731,14 @@ guards = ["tests/test_release.py::test_pypi_readme_has_no_relative_links"]
 file = "hatch_build.py"
 find = "    return _REL.sub(sub, md)"
 replace = "    return md"
+
+[[mutation]]
+id = "hatch-hook-skips-the-offline-check"
+why = "빌드 훅이 떼고 남은 원격 주소를 보지 않으면 원격 자원을 부르는 템플릿이 그대로 wheel 에 실린다(#130)"
+guards = ["tests/test_packaging.py::test_hook_refuses_a_template_that_still_fetches"]
+file = "hatch_build.py"
+find = "            if left := off.remote_urls(out):"
+replace = "            if left := off.remote_urls(\"\"):"
 
 [[mutation]]
 id = "sector-flow-command-points-elsewhere"
