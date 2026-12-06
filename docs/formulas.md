@@ -285,7 +285,7 @@ $P^{adj}$ 는 `daily_bars_adjusted.close`, "직전" 은 그 종목의 바로 앞
 
 **(10)** $\quad F^A_s = \sum_{m\in M}\sum_{i=i_0}^{i_1} f^A_{m,s,i}$ [억원]
 
-블록 생성 `scripts/sector_numbers.py:192-206`(`agg` 의 `s()`) · 주체 투영 `src/sectorflow/tui/flow_view.py:518-521` · 열 `src/sectorflow/tui/flow_view.py:2184`.
+블록 생성 `scripts/sector_numbers.py:178-206`(`agg` 의 `s()`) · 주체 투영 `src/sectorflow/tui/flow_view.py:518-521` · 열 `src/sectorflow/tui/flow_view.py:2184`.
 부호를 명시하고 천단위 구분을 넣은 정수로 적는다(`def fmt_amt` `src/sectorflow/tui/flow_view.py:248-251`).
 
 ### 2.3 가속[%p]
