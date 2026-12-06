@@ -65,22 +65,55 @@ PROVISIONAL = frozenset({2027})
 
 
 def _d(day: "str | date") -> date:
+    """날짜 인자를 ``date`` 로 맞춘다. ``date`` 는 그대로 넘기고 문자열은 ISO 로 읽는다.
+
+    Args:
+        day: ``date`` 또는 ISO 날짜 문자열(YYYY-MM-DD).
+
+    Returns:
+        그 날의 ``date``.
+
+    Raises:
+        ValueError: 문자열이 ISO 날짜가 아닐 때(``date.fromisoformat``).
+        TypeError: 문자열도 ``date`` 도 아닐 때(``date.fromisoformat``).
+    """
     return day if isinstance(day, date) else date.fromisoformat(day)
 
 
 def covers(day: "str | date") -> bool:
-    """이 달력이 그 해를 다루나 — 다루지 않는 해의 평일은 거래일인지 모른다."""
+    """이 달력이 그 해를 다루나 — 다루지 않는 해의 평일은 거래일인지 모른다.
+
+    Args:
+        day: ``date`` 또는 ISO 날짜 문자열(YYYY-MM-DD).
+
+    Returns:
+        그 해가 :data:`HOLIDAYS` 에 있으면 True.
+    """
     return _d(day).year in HOLIDAYS
 
 
 def holiday_name(day: "str | date") -> "str | None":
-    """평일 휴장의 이름. 거래일·주말·달력 밖은 None."""
+    """평일 휴장의 이름. 거래일·주말·달력 밖은 None.
+
+    Args:
+        day: ``date`` 또는 ISO 날짜 문자열(YYYY-MM-DD).
+
+    Returns:
+        휴장 이름(예: ``"한글날"``), 휴장이 아니면 None.
+    """
     d = _d(day)
     return HOLIDAYS.get(d.year, {}).get(d.isoformat())
 
 
 def is_trading_day(day: "str | date") -> "bool | None":
-    """거래일인가. 달력 밖의 평일은 None(모른다). 주말은 달력과 무관하게 False."""
+    """거래일인가. 달력 밖의 평일은 None(모른다). 주말은 달력과 무관하게 False.
+
+    Args:
+        day: ``date`` 또는 ISO 날짜 문자열(YYYY-MM-DD).
+
+    Returns:
+        거래일이면 True, 주말·휴장이면 False, 달력 밖의 평일이면 None.
+    """
     d = _d(day)
     if d.weekday() >= 5:
         return False
@@ -90,7 +123,14 @@ def is_trading_day(day: "str | date") -> "bool | None":
 
 
 def prev_trading_day(day: "str | date") -> "str | None":
-    """그날 **앞의** 마지막 거래일. 달력 밖으로 나가면 None."""
+    """그날 **앞의** 마지막 거래일. 달력 밖으로 나가면 None.
+
+    Args:
+        day: ``date`` 또는 ISO 날짜 문자열(YYYY-MM-DD). 그날 자체는 세지 않는다.
+
+    Returns:
+        직전 거래일의 ISO 날짜 문자열. 달력 밖에 닿거나 31일 안에 못 찾으면 None.
+    """
     d = _d(day) - timedelta(days=1)
     for _ in range(31):
         known = is_trading_day(d)
@@ -103,7 +143,15 @@ def prev_trading_day(day: "str | date") -> "str | None":
 
 
 def trading_days(start: "str | date", end: "str | date") -> tuple[list[str], list[str]]:
-    """(구간 안 거래일, 달력 밖이라 모르는 평일) — 양 끝 포함."""
+    """(구간 안 거래일, 달력 밖이라 모르는 평일) — 양 끝 포함.
+
+    Args:
+        start: 구간 첫날. ``date`` 또는 ISO 날짜 문자열.
+        end: 구간 끝날. ``date`` 또는 ISO 날짜 문자열. ``start`` 보다 앞이면 빈 구간이다.
+
+    Returns:
+        (거래일 ISO 문자열 목록, 달력 밖이라 모르는 평일 ISO 문자열 목록) — 둘 다 날짜 순.
+    """
     days: list[str] = []
     unknown: list[str] = []
     d, last = _d(start), _d(end)

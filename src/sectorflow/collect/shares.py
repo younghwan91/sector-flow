@@ -19,11 +19,24 @@ DART 행이 있으면 시드는 그 행이 덮지 못한 앞 구간에만 남고
 from __future__ import annotations
 
 import math
+from typing import TYPE_CHECKING
 
 from sectorflow.storage import SHARE_EVENTS
 
+if TYPE_CHECKING:
+    import sqlite3
+
 
 def _share_event(tp: str, rt: "float | None") -> bool:
+    """주식수를 바꾸는 수정주가 이벤트(분할·병합·감자)인가.
+
+    Args:
+        tp: 키움 ``upd_stkpc_tp`` 비트 문자열(정수로 읽는다).
+        rt: 수정비율 ``upd_rt``(%). ``None``·0·-100 이하는 이벤트로 보지 않는다.
+
+    Returns:
+        ``SHARE_EVENTS`` 비트가 서고 비율이 쓸 만하면 참. ``tp`` 가 정수가 아니면 거짓.
+    """
     try:
         bits = int(str(tp).strip())
     except ValueError:
@@ -32,7 +45,15 @@ def _share_event(tp: str, rt: "float | None") -> bool:
 
 
 def _c_at(events: list[tuple[str, str, "float | None"]], day: str) -> float:
-    """``C(day)`` — ``day`` 이하 이벤트의 −ln(1+upd_rt/100) 합. ``events`` = (date, tp, upd_rt)."""
+    """``C(day)`` — ``day`` 이하 이벤트의 −ln(1+upd_rt/100) 합. ``events`` = (date, tp, upd_rt).
+
+    Args:
+        events: ``(date, upd_stkpc_tp, upd_rt)`` 목록. 날짜는 ISO 문자열.
+        day: 기준일(ISO 문자열). 이 날 이하의 이벤트만 센다.
+
+    Returns:
+        누적 로그 합 ``C(day)``.
+    """
     return sum(-math.log1p(rt / 100.0) for d, tp, rt in events
                if d <= day and _share_event(tp, rt))
 
@@ -42,6 +63,16 @@ def seed_rows(code: str, current: int, snapshot_date: str, seed_date: str,
     """``[(code, seed_date, 시드 주식수), (code, snapshot_date, 현재 주식수)]``.
 
     시드일이 스냅숏일 이상이면 현재 행 하나만 돌려준다.
+
+    Args:
+        code: 종목코드.
+        current: 스냅숏일의 상장주식수(주).
+        snapshot_date: 현재 주식수의 기준일(ISO 문자열).
+        seed_date: 시드 행을 둘 날(ISO 문자열, 보통 첫 수급일).
+        events: ``(date, upd_stkpc_tp, upd_rt)`` 수정주가 이벤트 목록.
+
+    Returns:
+        ``(code, date, 주식수)`` 행 목록. 시드 행이 있으면 앞에 온다.
     """
     rows = [(code, snapshot_date, int(current))]
     if seed_date >= snapshot_date:
@@ -50,13 +81,17 @@ def seed_rows(code: str, current: int, snapshot_date: str, seed_date: str,
     return [(code, seed_date, int(round(seed)))] + rows
 
 
-def reseed(con, codes: "list[str] | None" = None) -> int:
+def reseed(con: sqlite3.Connection, codes: "list[str] | None" = None) -> int:
     """저장된 실측 행·``corporate_actions``·첫 수급일로 시드 행을 다시 만든다(키움 호출 없음).
 
     기준(anchor)은 시드가 아닌 행(``kiwoom`` 스냅숏·``dart`` 분기값) 가운데 **가장 이른 것**이다 — 시드일에서
     가까울수록 그 사이 못 보는 유상증자·소각이 적다. 그 행이 이미 첫 수급일 이하이면 시드를 쓰지 않는다
     (실측 행이 덮는 구간을 시드가 가로채면 안 된다). 옛 시드 행은 지우고 새로 쓴다(멱등).
     Returns: 쓴 시드 행 수.
+
+    Args:
+        con: BYO sqlite 연결. 끝에 커밋한다.
+        codes: 다시 만들 종목코드. ``None`` 이면 시드가 아닌 주식수 행이 있는 전 종목.
     """
     from . import write
 

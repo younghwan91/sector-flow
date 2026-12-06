@@ -46,11 +46,27 @@ EXHAUSTED_RE = re.compile(r"(?:^(?:E\s+|(?:FAILED|ERROR) \S+ - )?|\\n)(?:\w+\.)*
 
 
 def limit_bytes() -> int:
+    """프로세스 하나의 메모리 상한.
+
+    Returns:
+        상한(바이트). :data:`LIMIT_ENV` 가 양수 MB 면 그 값, 아니면 :data:`MEM_LIMIT`.
+
+    Raises:
+        ValueError: :data:`LIMIT_ENV` 가 정수가 아니면.
+    """
     mb = int(os.environ.get(LIMIT_ENV) or 0)
     return mb * 1024 ** 2 if mb > 0 else MEM_LIMIT
 
 
 def tree_limit_bytes() -> int:
+    """프로세스 트리 합의 메모리 상한.
+
+    Returns:
+        상한(바이트). :data:`TREE_ENV` 가 양수 MB 면 그 값, 아니면 프로세스 상한의 두 배.
+
+    Raises:
+        ValueError: :data:`TREE_ENV` 나 :data:`LIMIT_ENV` 가 정수가 아니면.
+    """
     mb = int(os.environ.get(TREE_ENV) or 0)
     return mb * 1024 ** 2 if mb > 0 else 2 * limit_bytes()
 
@@ -77,12 +93,21 @@ def cap_memory() -> None:
 
 
 def describe() -> str:
+    """지금 걸린 상한과 트리 감시자가 죽인 수를 한 줄로 적는다.
+
+    Returns:
+        사람이 읽을 한 줄(MB 단위).
+    """
     return (f"메모리 상한: 프로세스 {limit_bytes() // 1024 ** 2}MB · 트리 {tree_limit_bytes() // 1024 ** 2}MB · "
             f"oom_score_adj {OOM_SCORE_ADJ} · 트리 상한이 죽인 프로세스 {tree_kills()}개")
 
 
 def _proc_table() -> dict[int, tuple[int, int, str]]:
-    """pid → (부모, RssAnon 바이트, 이름). 표본 사이에 사라진 프로세스는 빠진다."""
+    """pid → (부모, RssAnon 바이트, 이름). 표본 사이에 사라진 프로세스는 빠진다.
+
+    Returns:
+        ``/proc`` 에서 읽은 pid → (부모 pid, RssAnon 바이트, 이름) 표.
+    """
     out: dict[int, tuple[int, int, str]] = {}
     for name in os.listdir("/proc"):
         if not name.isdigit():
@@ -101,7 +126,15 @@ def _proc_table() -> dict[int, tuple[int, int, str]]:
 
 
 def tree_of(root: int, table: dict[int, tuple[int, int, str]]) -> set[int]:
-    """``root`` 와 그 자손."""
+    """``root`` 와 그 자손.
+
+    Args:
+        root: 트리 뿌리 pid.
+        table: :func:`_proc_table` 의 표.
+
+    Returns:
+        표에 있는 ``root`` 와 자손 pid 집합. ``root`` 가 표에 없으면 빈 집합.
+    """
     kids: dict[int, list[int]] = {}
     for pid, (ppid, _rss, _name) in table.items():
         kids.setdefault(ppid, []).append(pid)
@@ -115,7 +148,17 @@ def tree_of(root: int, table: dict[int, tuple[int, int, str]]) -> set[int]:
 
 
 def pick_victim(root: int, tree: set[int], table: dict[int, tuple[int, int, str]], limit: int) -> "tuple[int, int] | None":
-    """합이 상한을 넘으면 (죽일 pid, 합). 가장 큰 자손을 고르고, 자손이 없을 때만 뿌리다."""
+    """합이 상한을 넘으면 (죽일 pid, 합). 가장 큰 자손을 고르고, 자손이 없을 때만 뿌리다.
+
+    Args:
+        root: 트리 뿌리 pid.
+        tree: 트리의 pid 집합(:func:`tree_of`).
+        table: :func:`_proc_table` 의 표.
+        limit: 트리 합 상한(바이트).
+
+    Returns:
+        (죽일 pid, 트리 RssAnon 합 바이트), 상한 안이면 None.
+    """
     total = sum(table[p][1] for p in tree)
     if total <= limit:
         return None
@@ -124,7 +167,14 @@ def pick_victim(root: int, tree: set[int], table: dict[int, tuple[int, int, str]
 
 
 def _alive(pid: int) -> bool:
-    """좀비는 끝난 것이다 — 부모가 감시자가 쥔 stderr 파이프가 닫히길 기다리며 아직 거두지 않았을 수 있다(그러면 서로를 기다린다)."""
+    """좀비는 끝난 것이다 — 부모가 감시자가 쥔 stderr 파이프가 닫히길 기다리며 아직 거두지 않았을 수 있다(그러면 서로를 기다린다).
+
+    Args:
+        pid: 볼 프로세스 id.
+
+    Returns:
+        살아 있고 좀비가 아니면 True.
+    """
     try:
         with open(f"/proc/{pid}/stat", encoding="utf-8", errors="replace") as f:
             return f.read().rsplit(")", 1)[1].split()[0] != "Z"
@@ -133,7 +183,14 @@ def _alive(pid: int) -> bool:
 
 
 def watch(root: int, limit: int, log_path: str, poll: float = TREE_POLL_S) -> None:
-    """``root`` 트리가 끝날 때까지 잰다. 자기 자신은 뺀다(부모 트리 안에 있다)."""
+    """``root`` 트리가 끝날 때까지 잰다. 자기 자신은 뺀다(부모 트리 안에 있다).
+
+    Args:
+        root: 잴 트리의 뿌리 pid.
+        limit: 트리 합 상한(바이트).
+        log_path: 죽인 기록을 한 줄씩 덧붙일 파일. 뿌리가 끝나면 지운다.
+        poll: 표본 간격(초).
+    """
     me = os.getpid()
     while _alive(root):
         table = _proc_table()
@@ -170,7 +227,11 @@ def watch_tree() -> None:
 
 
 def tree_kills() -> int:
-    """감시자가 지금까지 죽인 수 — 하네스가 '이 변이 도는 동안 죽었나' 를 본다."""
+    """감시자가 지금까지 죽인 수 — 하네스가 '이 변이 도는 동안 죽었나' 를 본다.
+
+    Returns:
+        기록 파일의 줄 수. 감시자가 없거나 파일을 못 읽으면 0.
+    """
     path = os.environ.get(TREE_LOG_ENV)
     if not path:
         return 0
@@ -182,7 +243,15 @@ def tree_kills() -> int:
 
 
 def hit_cap(returncode: int, output: str) -> bool:
-    """이 실패가 메모리 때문인가. 성공(0)은 아니다. 자식의 트레이스백을 검사가 삼키면 출력만으로는 못 가린다."""
+    """이 실패가 메모리 때문인가. 성공(0)은 아니다. 자식의 트레이스백을 검사가 삼키면 출력만으로는 못 가린다.
+
+    Args:
+        returncode: 프로세스 종료코드.
+        output: 프로세스의 stdout·stderr 를 합친 글.
+
+    Returns:
+        커널에 죽었거나 메모리 고갈 흔적이 있으면 True.
+    """
     return returncode != 0 and (returncode in KILLED or bool(EXHAUSTED_RE.search(output)))
 
 

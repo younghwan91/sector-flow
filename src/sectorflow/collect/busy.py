@@ -38,18 +38,46 @@ SHARED_KEY_WARNING = (
 
 @dataclass(frozen=True)
 class Window:
+    """같은 키를 쓰는 다른 프로그램의 운영 창 하나.
+
+    Attributes:
+        days: 요일 번호 집합(월 0 ~ 일 6, ``datetime.weekday()`` 와 같다).
+        start: 시작 시각, KST 0시부터의 분. 포함.
+        end: 끝 시각, KST 0시부터의 분. 미포함.
+        why: 창의 사유(사람이 읽는 설명).
+    """
+
     days: frozenset[int]
     start: int  # 분(KST 0시 기준), 포함
     end: int    # 분, 미포함
     why: str = ""
 
     def contains(self, now: datetime) -> bool:
+        """``now`` 가 이 창 안인가. 시간대가 있으면 KST 로 바꾸고, 없으면 KST 로 본다.
+
+        Args:
+            now: 검사할 시각.
+
+        Returns:
+            요일이 ``days`` 에 들고 분이 ``[start, end)`` 안이면 참.
+        """
         now = now.astimezone(KST) if now.tzinfo else now
         m = now.hour * 60 + now.minute
         return now.weekday() in self.days and self.start <= m < self.end
 
 
 def _minutes(hhmm: str) -> int:
+    """``"HH:MM"`` → 0시부터의 분.
+
+    Args:
+        hhmm: ``"HH:MM"`` 꼴 시각. ``str()`` 로 바꿔 읽는다.
+
+    Returns:
+        0 ~ 1440 사이의 분.
+
+    Raises:
+        ValueError: 꼴이 틀리거나 0 ~ 24:00 밖일 때.
+    """
     h, m = str(hhmm).split(":")
     v = int(h) * 60 + int(m)
     if not 0 <= v <= 24 * 60:
@@ -58,7 +86,17 @@ def _minutes(hhmm: str) -> int:
 
 
 def load(path: "str | Path | None") -> list[Window]:
-    """설정 파일 → 창 목록. ``None`` 이면 빈 목록(BYO 기본값)."""
+    """설정 파일 → 창 목록. ``None`` 이면 빈 목록(BYO 기본값).
+
+    Args:
+        path: TOML 설정 파일 경로(``[[window]]`` 표들). 비었으면 읽지 않는다.
+
+    Returns:
+        :class:`Window` 목록.
+
+    Raises:
+        ValueError: 요일이 비었거나 ``start >= end`` 이거나 시각 꼴이 틀릴 때.
+    """
     if not path:
         return []
     data = tomllib.loads(Path(path).read_text(encoding="utf-8"))
@@ -73,12 +111,29 @@ def load(path: "str | Path | None") -> list[Window]:
 
 
 def active(windows: list[Window], now: datetime) -> "Window | None":
+    """``now`` 를 담는 첫 창.
+
+    Args:
+        windows: 검사할 창 목록.
+        now: 검사할 시각.
+
+    Returns:
+        ``now`` 를 담는 첫 :class:`Window`, 없으면 ``None``.
+    """
     return next((w for w in windows if w.contains(now)), None)
 
 
 def make_guard(windows: list[Window],
                now: Callable[[], datetime] = lambda: datetime.now(KST)) -> Callable[[], None]:
-    """요청 직전마다 부를 검사 — 창 안이면 :class:`BusyWindow`."""
+    """요청 직전마다 부를 검사 — 창 안이면 :class:`BusyWindow`.
+
+    Args:
+        windows: 운영 창 목록.
+        now: 현재 시각을 주는 함수(시험에서 바꿔 끼운다). 기본은 KST 현재 시각.
+
+    Returns:
+        인자 없는 검사 함수. 부른 시각이 창 안이면 :class:`BusyWindow` 를 던진다.
+    """
     def guard() -> None:
         t = now()
         w = active(windows, t)

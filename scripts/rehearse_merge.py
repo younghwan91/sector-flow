@@ -27,6 +27,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from typing import Any
 
 #: 기본 관문 — (이름, 명령). ``{base}`` 는 기준 커밋. CI 의 Lint·Research compiles·Test·Diff coverage·Mutation gate 와 같고,
 #: TZ=UTC 를 더한다(CI 러너는 UTC, 이 머신은 KST). 합친 결과는 샤드 전체를 한 번에 돈다.
@@ -42,18 +43,49 @@ GATES = (
 SCRUB_ENV = ("KR_QUANT_DB", "KR_QUANT_REPORTS", "UV_PROJECT_ENVIRONMENT", "VIRTUAL_ENV", "PYTHONPATH")
 
 
-def git(cwd: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess:
+def git(cwd: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
+    """경로 따옴표를 끈 git 을 부른다.
+
+    Args:
+        cwd: git 을 돌릴 폴더.
+        *args: ``git`` 뒤에 붙일 인자.
+        check: True 면 0 이 아닌 종료코드에서 예외를 낸다.
+
+    Returns:
+        출력을 글자로 잡은 실행 결과.
+
+    Raises:
+        subprocess.CalledProcessError: ``check`` 가 True 이고 git 이 실패하면.
+    """
     return subprocess.run(["git", "-c", "core.quotePath=false", *args], cwd=cwd, capture_output=True, text=True,
                           check=check)
 
 
 def resolve(repo: Path, rev: str) -> str | None:
+    """브랜치 이름이나 커밋을 커밋 sha 로 고정한다.
+
+    Args:
+        repo: 찾을 레포.
+        rev: 브랜치·태그·커밋.
+
+    Returns:
+        커밋 sha 전체, 없으면 None.
+    """
     p = git(repo, "rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}", check=False)
     return p.stdout.strip() if p.returncode == 0 else None
 
 
 def make_clone(repo: Path, wt: Path, base_sha: str) -> None:
-    """임시 클론 + 기준 커밋 체크아웃. 신원은 원래 레포 설정을 그대로 옮긴다(병합 커밋은 클론 안에만 남는다)."""
+    """임시 클론 + 기준 커밋 체크아웃. 신원은 원래 레포 설정을 그대로 옮긴다(병합 커밋은 클론 안에만 남는다).
+
+    Args:
+        repo: 원래 레포.
+        wt: 클론을 만들 폴더.
+        base_sha: 체크아웃할 기준 커밋.
+
+    Raises:
+        subprocess.CalledProcessError: 복제·설정·체크아웃이 실패하면.
+    """
     git(repo.parent, "clone", "-q", "--no-hardlinks", "--no-checkout", str(repo), str(wt))
     for key in ("user.name", "user.email"):
         v = git(repo, "config", key, check=False).stdout.strip()
@@ -63,7 +95,15 @@ def make_clone(repo: Path, wt: Path, base_sha: str) -> None:
 
 
 def merge_all(wt: Path, branches: list[tuple[str, str]]) -> tuple[list[str], list[str]]:
-    """(합친 줄들, 충돌 파일). 충돌이 나면 그 브랜치에서 멈추고 마지막 원소에 이름을 적는다."""
+    """(합친 줄들, 충돌 파일). 충돌이 나면 그 브랜치에서 멈추고 마지막 원소에 이름을 적는다.
+
+    Args:
+        wt: 클론 폴더.
+        branches: 준 순서대로의 (이름, 커밋 sha).
+
+    Returns:
+        (``이름 sha10자`` 꼴의 합친 줄들, 충돌 목록 — 첫 원소는 멈춘 브랜치, 나머지는 충돌 파일. 충돌이 없으면 빈 목록).
+    """
     done: list[str] = []
     for name, sha in branches:
         p = git(wt, "merge", "--no-ff", "--no-edit", "-m", f"rehearsal: {name}", sha, check=False)
@@ -75,7 +115,14 @@ def merge_all(wt: Path, branches: list[tuple[str, str]]) -> tuple[list[str], lis
 
 
 def fix_doc_refs(wt: Path) -> str | None:
-    """병합으로 밀린 ``파일:줄`` 인용을 고친다. 고친 것이 있으면 커밋하고 한 줄을 돌려준다."""
+    """병합으로 밀린 ``파일:줄`` 인용을 고친다. 고친 것이 있으면 커밋하고 한 줄을 돌려준다.
+
+    Args:
+        wt: 클론 폴더.
+
+    Returns:
+        고쳤거나 실패했으면 그 한 줄, 도구가 없거나 고칠 것이 없으면 None.
+    """
     tool = wt / "scripts" / "docs_refs.py"
     if not tool.is_file():
         return None
@@ -90,11 +137,26 @@ def fix_doc_refs(wt: Path) -> str | None:
 
 
 def gate_env() -> dict[str, str]:
+    """관문에 넘길 환경 — 지금 환경에서 :data:`SCRUB_ENV` 를 뺀다.
+
+    Returns:
+        환경 변수 사전.
+    """
     return {k: v for k, v in os.environ.items() if k not in SCRUB_ENV}
 
 
-def run_gates(wt: Path, logs: Path, gates: list[tuple[str, str]], base_sha: str) -> list[dict]:
-    """관문을 차례로, 끝까지. 출력은 ``logs/<이름>.log``."""
+def run_gates(wt: Path, logs: Path, gates: list[tuple[str, str]], base_sha: str) -> list[dict[str, Any]]:
+    """관문을 차례로, 끝까지. 출력은 ``logs/<이름>.log``.
+
+    Args:
+        wt: 관문을 돌릴 클론 폴더.
+        logs: 관문 로그를 둘 폴더.
+        gates: (이름, 셸 명령). 명령의 ``{base}`` 는 ``base_sha`` 로 바꾼다.
+        base_sha: 기준 커밋.
+
+    Returns:
+        관문마다 ``name``·``rc``·``s``(걸린 초)·``log``(로그 경로) 사전.
+    """
     logs.mkdir(parents=True, exist_ok=True)
     out = []
     for name, cmd in gates:
@@ -111,6 +173,17 @@ def run_gates(wt: Path, logs: Path, gates: list[tuple[str, str]], base_sha: str)
 
 
 def parse_gate(text: str) -> tuple[str, str]:
+    """``--gate`` 값 ``이름=명령`` 을 나눈다.
+
+    Args:
+        text: ``이름=명령`` 꼴의 글.
+
+    Returns:
+        앞뒤 공백을 뗀 (이름, 명령).
+
+    Raises:
+        argparse.ArgumentTypeError: ``=`` 가 없거나 이름·명령이 비면.
+    """
     name, sep, cmd = text.partition("=")
     if not sep or not name.strip() or not cmd.strip():
         raise argparse.ArgumentTypeError(f"--gate 는 이름=명령 꼴이다: {text!r}")
@@ -118,6 +191,18 @@ def parse_gate(text: str) -> tuple[str, str]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """명령행 진입점. 브랜치를 임시 클론에 차례로 합치고 관문을 돈다.
+
+    Args:
+        argv: 명령행 인자. None 이면 ``sys.argv[1:]``.
+
+    Returns:
+        종료 코드 — 0 전부 통과, 1 충돌이나 관문 실패, 2 잘못 불렀다.
+
+    Raises:
+        SystemExit: 인자가 잘못되면 argparse 가 낸다.
+        subprocess.CalledProcessError: 원래 레포를 못 찾거나 클론이 실패하면.
+    """
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("branches", nargs="+", help="합칠 브랜치(또는 커밋), 머지할 순서대로")
     ap.add_argument("--base", default="origin/main", help="기준 브랜치/커밋")

@@ -22,7 +22,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections import Counter, deque
-from typing import Callable
+from typing import Any, Callable
 
 from ..auth import mask
 from ..kiwoom import CallBudgetExceeded
@@ -33,7 +33,23 @@ HttpTransport = Callable[[str, str, dict, dict, float], "tuple[int, dict[str, st
 
 
 class BrokerError(RuntimeError):
-    def __init__(self, broker: str, what: str, code: object, message: str):
+    """증권사 응답 오류 — 메시지는 ``"<증권사> <요청 칸> <코드>: <설명>"``.
+
+    Attributes:
+        broker: 어댑터 이름.
+        what: 원장의 요청 칸 이름.
+        code: 증권사 오류 코드 또는 HTTP 상태.
+    """
+
+    def __init__(self, broker: str, what: str, code: object, message: str) -> None:
+        """오류를 만든다.
+
+        Args:
+            broker: 어댑터 이름.
+            what: 원장의 요청 칸 이름.
+            code: 증권사 오류 코드 또는 HTTP 상태.
+            message: 설명(키·토큰은 가린 뒤).
+        """
         self.broker, self.what, self.code = broker, what, code
         super().__init__(f"{broker} {what} {code}: {message}")
 
@@ -42,14 +58,34 @@ class ForbiddenPath(BrokerError):
     """허용 목록 밖의 경로 — 요청을 보내지 않았다."""
 
 
-def is_form(headers: dict) -> bool:
-    """본문을 폼(``application/x-www-form-urlencoded``)으로 보내나 — LS 토큰 발급이 그렇다."""
+def is_form(headers: dict[str, str]) -> bool:
+    """본문을 폼(``application/x-www-form-urlencoded``)으로 보내나 — LS 토큰 발급이 그렇다.
+
+    Args:
+        headers: 요청 머리.
+
+    Returns:
+        ``content-type`` 이 폼이면 True.
+    """
     return any(k.lower() == "content-type" and str(v).startswith("application/x-www-form-urlencoded")
                for k, v in headers.items())
 
 
-def urllib_transport(method: str, url: str, headers: dict, body: dict, timeout: float) -> tuple[int, dict, dict]:
-    """기본 전송. 4xx/5xx 도 예외 대신 ``(status, headers, body)`` 로 돌려준다."""
+def urllib_transport(method: str, url: str, headers: dict[str, str], body: dict[str, Any],
+                     timeout: float) -> tuple[int, dict[str, str], dict[str, Any]]:
+    """기본 전송. 4xx/5xx 도 예외 대신 ``(status, headers, body)`` 로 돌려준다.
+
+    Args:
+        method: HTTP 메서드(``"GET"``·``"POST"``).
+        url: 전체 주소.
+        headers: 요청 머리.
+        body: GET 이면 쿼리, 아니면 JSON(폼 머리면 폼) 본문.
+        timeout: 제한 시간(초).
+
+    Returns:
+        (HTTP 상태, 소문자 키의 응답 머리, JSON 본문). 본문이 JSON 이 아니면 ``{"_raw": 앞 200자}``,
+        목록이면 ``{"_list": 목록}``.
+    """
     data = None
     if method == "GET":
         if body:
@@ -76,7 +112,16 @@ _SLOT = re.compile(r"\{[a-z_]+\}")
 
 
 def path_allowed(allowed: "frozenset[tuple[str, str]]", method: str, path: str) -> bool:
-    """``(method, path)`` 가 허용 목록에 있나 — 정확히 같거나, 자리표시(``{symbol}``)를 한 마디로 채운 꼴."""
+    """``(method, path)`` 가 허용 목록에 있나 — 정확히 같거나, 자리표시(``{symbol}``)를 한 마디로 채운 꼴.
+
+    Args:
+        allowed: 허용 ``(메서드, 경로)`` 목록.
+        method: 요청 메서드.
+        path: 요청 경로.
+
+    Returns:
+        허용이면 True.
+    """
     if (method, path) in allowed:
         return True
     for m, tpl in allowed:
@@ -100,6 +145,19 @@ class HttpSession:
         limits: 모든 요청 합의 (횟수, 창[초]) 상한 — 증권사가 공지한 값.
         max_calls: 이 세션의 총 호출 상한(토큰 발급 포함). ``None`` 이면 무제한.
         secrets: 메시지에서 가릴 값(앱키·시크릿) — 토큰은 :meth:`hide` 로 더한다.
+        guard: 요청 직전마다 부르는 운영 창 검사.
+        notice: 30초 이상 기다릴 때 알릴 한 줄을 받는 함수.
+        transport: 전송 함수. None 이면 :func:`urllib_transport`.
+        max_retries: 속도 제한 응답의 재시도 횟수.
+        backoff: 선형 백오프 단위(초) — n 번째 재시도 전에 ``backoff × n`` 초 쉰다.
+        timeout: 요청 하나의 제한 시간(초).
+        clock: 단조 시계(테스트가 바꿔 끼운다).
+        sleep: 기다리는 함수(테스트가 바꿔 끼운다).
+
+    Attributes:
+        calls: 요청 칸 이름별 요청 수(토큰 발급 포함).
+        retries: 요청 칸 이름별 재시도 수.
+        reissues: 토큰을 다시 받은 횟수(어댑터가 센다).
     """
 
     def __init__(self, broker: str, base_url: str, *, allowed: "frozenset[tuple[str, str]]",
@@ -107,7 +165,8 @@ class HttpSession:
                  guard: "Callable[[], None] | None" = None, notice: "Callable[[str], None] | None" = None,
                  transport: "HttpTransport | None" = None, max_retries: int = 5, backoff: float = 1.1,
                  timeout: float = 30.0, secrets: tuple[str, ...] = (),
-                 clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep):
+                 clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep) -> None:
+        """세션을 만든다. 인자는 클래스 설명을 본다."""
         self.broker, self.base_url = broker, base_url.rstrip("/")
         self.allowed, self.limits = frozenset(allowed), tuple(limits)
         self.min_interval = 1.0 / rate if rate else 0.0
@@ -116,27 +175,50 @@ class HttpSession:
         self._transport = transport or urllib_transport
         self._clock, self._sleep = clock, sleep
         self._secrets = [s for s in secrets if s]
-        self._sent: deque = deque(maxlen=max((n for n, _ in self.limits), default=1))
-        self.calls: Counter = Counter()
-        self.retries: Counter = Counter()
+        self._sent: deque[float] = deque(maxlen=max((n for n, _ in self.limits), default=1))
+        self.calls: Counter[str] = Counter()
+        self.retries: Counter[str] = Counter()
         self.reissues = 0
 
     def __repr__(self) -> str:  # 키·토큰을 싣지 않는다
+        """키·토큰 없이 어댑터 이름과 요청 수만 적는다.
+
+        Returns:
+            ``HttpSession(<증권사>, calls=<수>)``.
+        """
         return f"HttpSession({self.broker}, calls={self.total_calls})"
 
     @property
     def total_calls(self) -> int:
+        """이 세션의 요청 수 합(토큰 발급 포함).
+
+        Returns:
+            :attr:`calls` 의 합.
+        """
         return sum(self.calls.values())
 
     def hide(self, secret: str) -> None:
-        """메시지에서 가릴 값을 더한다(새 토큰)."""
+        """메시지에서 가릴 값을 더한다(새 토큰).
+
+        Args:
+            secret: 가릴 값. 비면 무시한다.
+        """
         if secret:
             self._secrets.append(secret)
 
     def masked(self, text: object) -> str:
+        """메시지용 글 — 키·토큰을 가리고 300자로 자른다.
+
+        Args:
+            text: 가릴 글(응답 본문 등).
+
+        Returns:
+            가리고 자른 글.
+        """
         return mask(text, *self._secrets)[:300]
 
     def _throttle(self) -> None:
+        """최소 간격과 (횟수, 창) 상한을 지키도록 필요한 만큼 기다린다. 30초 이상이면 먼저 알린다."""
         now = self._clock()
         wait = self.min_interval - (now - self._sent[-1]) if self._sent and self.min_interval else 0.0
         for n, span in self.limits:
@@ -148,6 +230,14 @@ class HttpSession:
             self._sleep(wait)
 
     def _spend(self, what: str) -> None:
+        """요청 하나를 센다 — 운영 창 검사, 호출 상한 확인 뒤 ``calls`` 와 전송 시각을 적는다.
+
+        Args:
+            what: 원장의 요청 칸 이름.
+
+        Raises:
+            CallBudgetExceeded: 호출 상한에 닿았을 때.
+        """
         if self._guard is not None:
             self._guard()
         if self.max_calls is not None and self.total_calls >= self.max_calls:
@@ -155,9 +245,26 @@ class HttpSession:
         self.calls[what] += 1
         self._sent.append(self._clock())
 
-    def send(self, method: str, path: str, headers: dict, body: dict, *, what: str,
-             rate_limited: "Callable[[int, dict], bool] | None" = None) -> "tuple[int, dict[str, str], dict]":
-        """요청 하나 — 허용 경로 확인 → (속도 제한에 걸리면 재시도하며) 보낸다. ``what`` 은 원장의 호출 칸 이름."""
+    def send(self, method: str, path: str, headers: dict[str, str], body: dict[str, Any], *, what: str,
+             rate_limited: "Callable[[int, dict[str, Any]], bool] | None" = None
+             ) -> "tuple[int, dict[str, str], dict[str, Any]]":
+        """요청 하나 — 허용 경로 확인 → (속도 제한에 걸리면 재시도하며) 보낸다. ``what`` 은 원장의 호출 칸 이름.
+
+        Args:
+            method: HTTP 메서드.
+            path: ``base_url`` 뒤의 경로.
+            headers: 요청 머리.
+            body: GET 이면 쿼리, 아니면 본문.
+            what: 원장의 호출 칸 이름.
+            rate_limited: ``(status, body)`` 가 속도 제한 응답인지 가르는 함수. None 이면 재시도하지 않는다.
+
+        Returns:
+            (HTTP 상태, 응답 머리, JSON 본문).
+
+        Raises:
+            ForbiddenPath: 허용 목록 밖의 경로일 때(요청을 보내지 않는다).
+            CallBudgetExceeded: 호출 상한에 닿았을 때.
+        """
         if not path_allowed(self.allowed, method, path):
             raise ForbiddenPath(self.broker, what, "-", f"허용 목록 밖의 경로 {method} {path} — 시세·수급 조회만 부른다")
         attempt = 0

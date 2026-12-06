@@ -35,7 +35,13 @@ import re
 import sys
 import tempfile
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 from urllib.parse import unquote, urlsplit
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterable
+
+    from playwright.sync_api import Browser, Playwright
 
 #: 볼 폭 — 데스크톱과 폰(README 의 웹 캡처와 같은 폭).
 WIDTHS = (1440, 390)
@@ -94,8 +100,18 @@ _MAP_MEASURE = """() => {
 }""".replace("OVERLAP", str(OVERLAP_SLACK))
 
 
-def judge(page: str, width: int, facts: dict) -> list[str]:
-    """한 페이지·한 폭의 잰 값 → 문제 목록(빈 목록이면 통과). 브라우저 없이 시험한다."""
+def judge(page: str, width: int, facts: dict[str, Any]) -> list[str]:
+    """한 페이지·한 폭의 잰 값 → 문제 목록(빈 목록이면 통과). 브라우저 없이 시험한다.
+
+    Args:
+        page: 판정 이름(쪽 파일 이름, 지도면 ``?card=``·시간 흐름 주소가 붙을 수 있다).
+        width: 창 폭(px).
+        facts: 잰 값 — ``console``·``errors``·``scroll_w``·``inner_w``·``scroll_h``·``inner_h``(px)·``today``·
+            ``dead_links``·``map``.
+
+    Returns:
+        ``쪽@폭 …`` 꼴의 문제 목록.
+    """
     tag = f"{page}@{width}"
     out = [f"{tag} 콘솔 오류: {m}" for m in facts.get("console") or []]
     out += [f"{tag} 페이지 예외: {m}" for m in facts.get("errors") or []]
@@ -129,6 +145,11 @@ def judge(page: str, width: int, facts: dict) -> list[str]:
 
 
 def _chromium_path() -> "str | None":
+    """대신 쓸 Chromium 실행 파일 — ``SF_CHROMIUM``, 없으면 Playwright 캐시의 마지막 판.
+
+    Returns:
+        실행 파일 경로, 못 찾으면 None.
+    """
     env = os.environ.get("SF_CHROMIUM")
     if env and os.path.exists(env):
         return env
@@ -140,8 +161,18 @@ class NoBrowser(RuntimeError):
     """Chromium 을 못 띄웠다 — 페이지 결함이 아니라 환경 사정이다(종료코드 2)."""
 
 
-def launch(p):
-    """Playwright 기본 Chromium → 안 되면 :func:`_chromium_path`. 둘 다 안 되면 :class:`NoBrowser`."""
+def launch(p: Playwright) -> Browser:
+    """Playwright 기본 Chromium → 안 되면 :func:`_chromium_path`. 둘 다 안 되면 :class:`NoBrowser`.
+
+    Args:
+        p: 열린 Playwright 객체.
+
+    Returns:
+        띄운 Chromium 브라우저.
+
+    Raises:
+        NoBrowser: 기본 Chromium 도 대신 쓸 실행 파일도 못 띄우면.
+    """
     try:
         return p.chromium.launch()
     except Exception as e:
@@ -155,7 +186,15 @@ def launch(p):
 
 
 def dead_links(page: Path, links: "list[str] | None") -> list[str]:
-    """쪽 안의 상대 링크 중 디스크에 없는 것 — 외부·절대(서버 경로)·같은 쪽 안 링크는 안 본다."""
+    """쪽 안의 상대 링크 중 디스크에 없는 것 — 외부·절대(서버 경로)·같은 쪽 안 링크는 안 본다.
+
+    Args:
+        page: 링크가 든 쪽 파일.
+        links: 쪽의 ``href`` 값들. None 이면 없다.
+
+    Returns:
+        깨진 ``href`` 목록.
+    """
     out = []
     for href in links or []:
         u = urlsplit(href)
@@ -167,7 +206,15 @@ def dead_links(page: Path, links: "list[str] | None") -> list[str]:
 
 
 def _list_page(folder: str, out_dir: str) -> "Path | None":
-    """폴더 이름이 기준일이면 그 부모를 루트로 기준일 목록을 만들어 준다 — 서버 없이 같은 HTML 을 본다."""
+    """폴더 이름이 기준일이면 그 부모를 루트로 기준일 목록을 만들어 준다 — 서버 없이 같은 HTML 을 본다.
+
+    Args:
+        folder: 리포트 폴더.
+        out_dir: 목록 HTML 을 쓸 폴더.
+
+    Returns:
+        만든 목록 파일, 폴더 이름이 ``YYYY-MM-DD`` 가 아니면 None.
+    """
     path = Path(folder).resolve()
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", path.name):
         return None
@@ -179,16 +226,37 @@ def _list_page(folder: str, out_dir: str) -> "Path | None":
     return page
 
 
-def smoke(folder: str, widths=WIDTHS, shots: "str | None" = None) -> list[str]:
-    """``folder`` 의 쪽들을 폭마다 열어 :func:`judge` 의 문제를 모은다. Playwright 가 없으면 ImportError."""
+def smoke(folder: str, widths: Iterable[int] = WIDTHS, shots: "str | None" = None) -> list[str]:
+    """``folder`` 의 쪽들을 폭마다 열어 :func:`judge` 의 문제를 모은다. Playwright 가 없으면 ImportError.
+
+    Args:
+        folder: 리포트 폴더.
+        widths: 지도 아닌 쪽을 볼 폭(px).
+        shots: 캡처를 남길 폴더. None 이면 안 남긴다.
+
+    Returns:
+        문제 목록(빈 목록이면 통과).
+
+    Raises:
+        ImportError: Playwright 가 없으면.
+        NoBrowser: Chromium 을 못 띄우면.
+    """
     from playwright.sync_api import sync_playwright
 
     with tempfile.TemporaryDirectory() as tmp:
         return _smoke(sync_playwright, folder, widths, shots, _list_page(folder, tmp))
 
 
-def _views(page_name: str, widths) -> list[tuple[str, int, int, str]]:
-    """한 쪽을 열 (판정 이름, 폭, 높이, 주소 뒤 질의) — 지도는 :data:`MAP_WIDTHS`·카드 배치 둘·시간 흐름(1440·390)을 본다."""
+def _views(page_name: str, widths: Iterable[int]) -> list[tuple[str, int, int, str]]:
+    """한 쪽을 열 (판정 이름, 폭, 높이, 주소 뒤 질의) — 지도는 :data:`MAP_WIDTHS`·카드 배치 둘·시간 흐름(1440·390)을 본다.
+
+    Args:
+        page_name: 쪽 파일 이름.
+        widths: 지도 아닌 쪽을 볼 폭(px).
+
+    Returns:
+        (판정 이름, 폭 px, 높이 px, 주소 뒤에 붙일 질의·조각) 목록.
+    """
     if page_name != MAP_PAGE:
         return [(page_name, w, 900 if w > 600 else 844, "") for w in widths]
     return ([(page_name, w, 900 if w > 600 else 844, "") for w in MAP_WIDTHS]
@@ -196,7 +264,23 @@ def _views(page_name: str, widths) -> list[tuple[str, int, int, str]]:
             + [(f"{page_name}{MAP_STREAM}", w, 900 if w > 600 else 844, MAP_STREAM) for w in (1440, 390)])
 
 
-def _smoke(sync_playwright, folder: str, widths, shots: "str | None", list_page: "Path | None") -> list[str]:
+def _smoke(sync_playwright: Callable[[], Any], folder: str, widths: Iterable[int], shots: "str | None",
+           list_page: "Path | None") -> list[str]:
+    """쪽마다·보기마다 새 창으로 열어 재고 :func:`judge` 로 판정한다. 외부 요청은 빈 응답으로 막는다.
+
+    Args:
+        sync_playwright: Playwright 컨텍스트 관리자를 돌려주는 함수(시험에서는 가짜를 넣는다).
+        folder: 리포트 폴더.
+        widths: 지도 아닌 쪽을 볼 폭(px).
+        shots: 캡처를 남길 폴더. None 이면 안 남긴다.
+        list_page: 기준일 목록 파일. None 이면 안 본다.
+
+    Returns:
+        문제 목록(빈 목록이면 통과).
+
+    Raises:
+        NoBrowser: Chromium 을 못 띄우면.
+    """
     problems: list[str] = []
     is_demo = (Path(folder) / DEMO_MARKER).exists()
     targets = [(n, Path(folder) / n, True) for n in PAGES]
@@ -236,6 +320,17 @@ def _smoke(sync_playwright, folder: str, widths, shots: "str | None", list_page:
 
 
 def main(argv: "list[str] | None" = None) -> int:
+    """명령행 진입점. 스모크를 돌려 문제를 찍는다.
+
+    Args:
+        argv: 명령행 인자. None 이면 ``sys.argv[1:]``.
+
+    Returns:
+        종료 코드 — 0 통과, 1 문제 있음, 2 Playwright·Chromium 이 없어 못 돌았다.
+
+    Raises:
+        SystemExit: 인자가 잘못되면 argparse 가 낸다.
+    """
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--dir", required=True, help="리포트 폴더(numbers.html·viewer.html)")
     ap.add_argument("--shots", default=None, help="캡처를 남길 폴더(페이지-폭.png)")

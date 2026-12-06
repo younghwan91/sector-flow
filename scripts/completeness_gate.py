@@ -37,6 +37,7 @@ import argparse
 import statistics
 import sys
 import warnings
+from typing import Any
 
 import pandas as pd
 
@@ -62,11 +63,19 @@ STATEMENT_TIMEOUT = "120s"
 FILL_MARK = "수집 행 수"
 
 
-def read_counts(con, asof: str) -> dict[str, dict[str, tuple[int, int, float, int]]]:
+def read_counts(con: Any, asof: str) -> dict[str, dict[str, tuple[int, int, float, int]]]:
     """시장 → 날짜 → (수급 종목수, 시총 있는 종목수, 시총 합, 조정 종가 있는 종목수). 기준일과 직전 거래일들.
 
     날짜는 ``sector_flow.load`` 와 같은 :func:`recent_dates` 로 고른다. 키움 행이 없는 날도 "빈 날"로
     남아야 한다.
+
+    Args:
+        con: :func:`sectorflow.storage.connect` 가 연 연결(sqlite 또는 Postgres).
+        asof: 기준일 ``YYYY-MM-DD``.
+
+    Returns:
+        ``{시장: {날짜: (수급 종목수, 시총 있는 종목수, 시총 합[원], 조정 종가 있는 종목수)}}``. 날짜가 하나도 없으면 빈 dict,
+        수급 행이 없으면 시장마다 빈 dict.
     """
     if _is_pg(con):
         con.cursor().execute(f"SET statement_timeout = '{STATEMENT_TIMEOUT}'")
@@ -97,8 +106,16 @@ def read_counts(con, asof: str) -> dict[str, dict[str, tuple[int, int, float, in
     return out
 
 
-def evaluate(counts: dict, asof: str) -> tuple[bool, list[str]]:
-    """(통과 여부, 시장별 판정 줄). 순수 함수 — DB 를 안 탄다."""
+def evaluate(counts: dict[str, dict[str, tuple[float, ...]]], asof: str) -> tuple[bool, list[str]]:
+    """(통과 여부, 시장별 판정 줄). 순수 함수 — DB 를 안 탄다.
+
+    Args:
+        counts: :func:`read_counts` 의 결과. 튜플의 넷째 값(조정 종가 종목수)이 없으면 그 검사를 건너뛴다.
+        asof: 기준일 ``YYYY-MM-DD``.
+
+    Returns:
+        ``(통과 여부, 시장별 [PASS]/[FAIL] 줄 목록)``.
+    """
     lines, ok = [], True
     if not counts:
         return False, [f"[FAIL] {asof} 시장 목록이 비었다 — 비교할 수 없다"]
@@ -129,11 +146,18 @@ def evaluate(counts: dict, asof: str) -> tuple[bool, list[str]]:
     return ok, lines
 
 
-def fill_line(con, asof: str) -> str:
+def fill_line(con: Any, asof: str) -> str:
     """그날 값이 찬 행 수 한 줄 — 수급(``institution``·``close`` 가 있는 행, 출처 무관)과 조정 종가(``close > 0``).
 
     관문 판정이 아니라 지문이다. 같은 기준일에 이 줄이 바뀌었으면 리포트를 만든 뒤 수집이 더 들어온(또는 고쳐진) 것이다.
     수급의 빈 행은 나중에 값이 채워지므로(행 수가 아니라 값이 늘어난다) 값이 찬 행만 센다.
+
+    Args:
+        con: :func:`sectorflow.storage.connect` 가 연 연결(sqlite 또는 Postgres).
+        asof: 기준일 ``YYYY-MM-DD``.
+
+    Returns:
+        ``"수집 행 수 <기준일>: 수급 N · 조정 종가 M"`` 꼴의 한 줄(:data:`FILL_MARK` 로 시작).
     """
     cur = con.cursor()
     if _is_pg(con):
@@ -148,6 +172,17 @@ def fill_line(con, asof: str) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """명령줄 진입점 — 시장별 판정과 수집 행 수 줄을 찍는다.
+
+    Args:
+        argv: 명령줄 인자. ``None`` 이면 ``sys.argv[1:]``.
+
+    Returns:
+        종료코드. 0 = 통과(또는 ``--fill-only``), :data:`EX_INCOMPLETE` = 미완.
+
+    Raises:
+        SystemExit: 인자가 잘못되면 ``argparse`` 가 낸다.
+    """
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--asof", required=True, help="검사할 기준일(YYYY-MM-DD)")
     ap.add_argument("--db", default=None)

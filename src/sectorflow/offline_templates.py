@@ -24,5 +24,12 @@ AUTO_FETCH = re.compile(
 
 
 def strip_remote(html: str) -> str:
-    """원격 ``<link>``(글꼴·preconnect)와 CSS ``@import url(http…)`` 를 뗀다."""
+    """원격 ``<link>``(글꼴·preconnect)와 CSS ``@import url(http…)`` 를 뗀다.
+
+    Args:
+        html: 템플릿 HTML 전문.
+
+    Returns:
+        원격 ``<link>`` 와 ``@import`` 를 뗀 HTML.
+    """
     return _CSS_IMPORT.sub("", _REMOTE_LINK.sub("", html))

@@ -41,27 +41,64 @@ MERGE_JOBS = {
 
 
 def merge_minutes() -> int:
+    """코드 머지 한 번(PR 실행 + main 실행)에 청구될 분을 더한다.
+
+    Returns:
+        ``MERGE_JOBS`` 의 모든 잡 분을 더한 값(분).
+    """
     return sum(sum(jobs.values()) for jobs in MERGE_JOBS.values())
 
 
 def is_doc(path: str) -> bool:
-    """코드가 실행하지 않는 파일. ``tests/`` 안의 .md 는 픽스처일 수 있어 뿌리·``docs/`` 만 본다."""
+    """코드가 실행하지 않는 파일. ``tests/`` 안의 .md 는 픽스처일 수 있어 뿌리·``docs/`` 만 본다.
+
+    Args:
+        path: 레포 뿌리 기준 상대 경로(``/`` 구분).
+
+    Returns:
+        문서 파일이면 True.
+    """
     return path.startswith("docs/") or path == "LICENSE" or ("/" not in path and path.endswith(".md"))
 
 
 def _git(*args: str) -> str | None:
+    """git 을 불러 표준 출력을 돌려준다.
+
+    Args:
+        *args: ``git`` 뒤에 붙일 인자.
+
+    Returns:
+        성공하면 표준 출력, 0 이 아닌 코드로 끝나면 None.
+    """
     p = subprocess.run(["git", *args], capture_output=True, text=True)
     return p.stdout if p.returncode == 0 else None
 
 
 def _changed(base: str) -> set[str] | None:
+    """``base`` 와 ``HEAD`` 사이에 바뀐 파일을 모은다.
+
+    Args:
+        base: 견줄 커밋(sha 또는 ref).
+
+    Returns:
+        바뀐 파일 경로 집합. git 이 실패하면 None.
+    """
     # --no-renames: 코드를 docs/ 로 옮긴 커밋이 새 이름만 보여 문서로 판정되지 않게.
     out = _git("diff", "--no-renames", "--name-only", base, "HEAD")
     return None if out is None else {f for f in out.splitlines() if f}
 
 
 def changed_since(event: str, base_ref: str, verified: str) -> set[str] | None:
-    """견줄 기준 이후 바뀐 파일. 기준을 믿을 수 없으면 None."""
+    """견줄 기준 이후 바뀐 파일. 기준을 믿을 수 없으면 None.
+
+    Args:
+        event: ``github.event_name``(``pull_request``·``push`` 등).
+        base_ref: PR 기준 브랜치(``pull_request`` 에서 merge-base 를 잡는다).
+        verified: 마지막으로 초록이었던 main 커밋. 빈 문자열이면 모른다.
+
+    Returns:
+        바뀐 파일 경로 집합, 또는 기준을 못 찾으면 None.
+    """
     if event == "pull_request":
         out = _git("merge-base", base_ref, "HEAD")
         return _changed(out.strip()) if out else None
@@ -71,13 +108,32 @@ def changed_since(event: str, base_ref: str, verified: str) -> set[str] | None:
 
 
 def plan(event: str, changed: set[str] | None) -> dict[str, str]:
-    """``python`` 은 test 잡의 matrix 다. main 의 코드 커밋은 test 를 안 돈다(gate 가 겸한다) — 빈 목록은 matrix 가 안 받으니 판 하나를 둔다."""
+    """``python`` 은 test 잡의 matrix 다. main 의 코드 커밋은 test 를 안 돈다(gate 가 겸한다) — 빈 목록은 matrix 가 안 받으니 판 하나를 둔다.
+
+    Args:
+        event: ``github.event_name``. 지금 판정에는 쓰지 않는다.
+        changed: 바뀐 파일 집합. None 이나 빈 집합이면 ``code`` 다.
+
+    Returns:
+        ``kind``(``docs``·``code``)와 ``python``(파이썬 판 목록의 JSON 문자열) 사전.
+    """
     docs = bool(changed) and all(is_doc(f) for f in changed)
     py = PY_DOCS if docs else PY_PR
     return {"kind": "docs" if docs else "code", "python": json.dumps(py)}
 
 
 def main(argv: list[str] | None = None) -> int:
+    """명령행 진입점. 판정을 ``$GITHUB_OUTPUT`` 형식으로 찍거나 ``--minutes`` 표를 찍는다.
+
+    Args:
+        argv: 명령행 인자. None 이면 ``sys.argv[1:]``.
+
+    Returns:
+        종료 코드 0.
+
+    Raises:
+        SystemExit: ``--event`` 가 없거나 인자가 잘못되면 argparse 가 낸다.
+    """
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--event", help="github.event_name")
     ap.add_argument("--minutes", action="store_true", help="코드 머지 한 번의 청구 분 표를 찍고 끝낸다")

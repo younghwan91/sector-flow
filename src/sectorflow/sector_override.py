@@ -29,15 +29,30 @@ UNCLASSIFIED = "(미분류)"
 SOURCE = "KRX 정보데이터시스템 업종 분류, 2026-11-08 조회"
 
 
-def fingerprint(applied: dict) -> str:
-    """실제로 덮은 (코드, 섹터) 의 지문 — 두 리포트가 같은 라벨로 셌는지 견줄 때 쓴다(직전 대비·잠정→확정)."""
+def fingerprint(applied: dict[str, str]) -> str:
+    """실제로 덮은 (코드, 섹터) 의 지문 — 두 리포트가 같은 라벨로 셌는지 견줄 때 쓴다(직전 대비·잠정→확정).
+
+    Args:
+        applied: 실제로 덮은 종목코드 → 섹터.
+
+    Returns:
+        SHA-1 앞 12자리. 덮은 것이 없으면 ``"none"``.
+    """
     import hashlib
     body = ";".join(f"{c}={s}" for c, s in sorted(applied.items()))
     return hashlib.sha1(body.encode("utf-8")).hexdigest()[:12] if applied else "none"
 
 
 def sector_sql(code_col: str = "st.code", sector_col: str = "st.sector") -> str:
-    """SQL 의 섹터 식 — 마스터가 비었을 때만 덮어쓰기 → 그래도 비면 ``(미분류)``. 문자열은 위 상수에서만 온다."""
+    """SQL 의 섹터 식 — 마스터가 비었을 때만 덮어쓰기 → 그래도 비면 ``(미분류)``. 문자열은 위 상수에서만 온다.
+
+    Args:
+        code_col: 종목코드 열의 SQL 식.
+        sector_col: 마스터 섹터 열의 SQL 식.
+
+    Returns:
+        섹터 이름을 내는 SQL 식 문자열.
+    """
     base = f"coalesce(nullif({sector_col},''),'{UNCLASSIFIED}')"
     if not SECTOR_OVERRIDE:
         return base

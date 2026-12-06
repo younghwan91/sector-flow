@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import math
+from typing import Any
 
 #: 화면·웹에 그대로 나가는 한 줄. 바꾸면 TUI 도움말·웹 두 페이지가 같이 바뀐다(``tests/test_data_basis.py``).
 DATA_BASIS = "자료 범위: KRX 단독(수급·거래량·종가) — 넥스트레이드(NXT) 체결 제외"
@@ -48,6 +49,13 @@ def rhu(v: float, nd: int = 0) -> float:
     화면 96 · 웹 97 로 갈렸다(2026-11-08 리뷰 M6). ``f"{x:+.2f}"`` 도 이진 표현을 따라 −26.415 를 −26.41 로 적어
     다이제스트만 TUI·웹(−26.42)과 달랐다. 두 언어에서 똑같이 ``floor(|v|·10ⁿ + 0.5 + 1e-9)`` 를 한다 —
     ``1e-9`` 는 1.005×100 = 100.4999… 같은 이진 잔차를 십진 의도(올림)로 되돌린다.
+
+    Args:
+        v: 반올림할 값.
+        nd: 소수 자릿수.
+
+    Returns:
+        ``nd`` 자리로 반올림한 값(부호는 ``v`` 를 따른다).
     """
     m = 10 ** nd
     q = math.floor(abs(v) * m + 0.5 + 1e-9) / m
@@ -60,7 +68,14 @@ PCT_HI, PCT_LO = 95, 5
 
 
 def pct_int(p: float) -> int:
-    """1년 %ile 의 **보이는 정수** — :func:`rhu`(0.5 는 위로). 화면·웹·글이 적는 바로 그 숫자다."""
+    """1년 %ile 의 **보이는 정수** — :func:`rhu`(0.5 는 위로). 화면·웹·글이 적는 바로 그 숫자다.
+
+    Args:
+        p: 1년 %ile(0~100).
+
+    Returns:
+        화면에 적는 정수 %ile.
+    """
     return int(rhu(p))
 
 
@@ -71,6 +86,12 @@ def pct_side(p: "float | None") -> "str | None":
     **판정은 보이는 정수로 한다**(``docs/formulas.md`` §오늘 한 장 '극단 문턱'). 날값으로 가르면 94.8 이 화면·글에
     "95" 로 적히는데 '≥95' 목록에서는 빠진다 — 2026-11-18 다이제스트는 출판/매체복제 95 를 상단에 싣고 웹·TUI 목록은
     뺐다(규칙이 둘이었다). 경계의 0.5 는 백분위 한 칸(260일 분포에서 ≈0.38)과 비슷해 날값 쪽이 더 정확하지도 않다.
+
+    Args:
+        p: 페이로드의 1년 %ile(소수 1자리). 모르면 None.
+
+    Returns:
+        ``"hi"``·``"lo"``, 극단이 아니거나 ``p`` 가 None 이면 None.
     """
     if p is None:
         return None
@@ -88,32 +109,51 @@ RET_LABEL_PROV = "전일 20:00→당일 수집 시각 (애프터마켓 진행 �
 RET_LABEL_PROV_SHORT = "~수집시각 잠정"
 
 
-def ret_label(d: dict, short: bool = False) -> str:
+def ret_label(d: dict[str, Any], short: bool = False) -> str:
     """이 리포트의 수익률 라벨 — 마감 값이면 ~20:00, 아니면(잠정·장중) 수집 시각까지.
 
     마감 값 = 확정, 또는 daily_finalize 창 밖이라 확정 기록은 없지만 두 달 지난 날의 값(재구성 ``finalize_unverified``).
     그런 날을 ``final`` 만 보고 "애프터마켓 진행 중" 이라 적으면 거짓이다.
+
+    Args:
+        d: 리포트 페이로드(``final``·``finalize_unverified`` 를 본다).
+        short: True 면 짧은 라벨.
+
+    Returns:
+        수익률 라벨 한 줄.
     """
     if d.get("final") or d.get("finalize_unverified"):
         return RET_LABEL_SHORT if short else RET_LABEL
     return RET_LABEL_PROV_SHORT if short else RET_LABEL_PROV
 
 
-def status_label(d: dict) -> str:
+def status_label(d: dict[str, Any]) -> str:
     """값의 지위 — 마감·확정 / 마감·확정기록없음 / 마감·잠정 / 장중·미확정, 재구성이면 꼬리표. TUI·다이제스트가 같이 쓴다.
 
     ``final`` 은 다음날 아침 확정치로 다시 만든 리포트에만 있다. ``finalized`` 는 시계만 본다(수집 창이 지났나) —
     값이 확정됐다는 뜻이 아니다. ``rebuilt`` 은 지난 기준일을 지금 코드·확정 데이터로 다시 만든 리포트다(그날 게시본이 아니다).
+
+    Args:
+        d: 리포트 페이로드(``final``·``finalize_unverified``·``finalized``·``rebuilt`` 를 본다).
+
+    Returns:
+        지위 라벨(재구성이면 ``·재구성`` 꼬리표가 붙는다).
     """
     base = ("마감·확정" if d.get("final") else "마감·확정기록없음" if d.get("finalize_unverified")
             else "마감·잠정" if d.get("finalized") else "장중·미확정")
     return base + "·재구성" if d.get("rebuilt") else base
 
 
-def truth_gap_label(kt: "dict | None") -> str:
+def truth_gap_label(kt: "dict[str, Any] | None") -> str:
     """시장값 대조 칩의 글자 — 어느 값에 댔는지 출처를 적는다. 기본 소스는 네이버이고 KRX 원표와 같은지 확인하지 못했다.
 
     ``source`` 는 ``scripts/krx_truth.py`` 가 싣는다(``naver``·``krx``). TUI·다이제스트가 같이 쓴다. 웹은 같은 분기를 JS 로 적는다.
+
+    Args:
+        kt: 페이로드의 시장값 대조 블록. 없으면 None.
+
+    Returns:
+        칩에 적을 글자.
     """
     return "KRX 공표치와 차이 큼" if (kt or {}).get("source") == "krx" else "네이버 시장값과 차이 큼"
 
@@ -137,6 +177,14 @@ CSV_SECTOR_SOURCE = "csv:"
 
 
 def _sector_source_name(src: str) -> str:
+    """섹터 출처 키(``csv:…``·어댑터 이름) → 화면 이름.
+
+    Args:
+        src: 섹터 출처 키.
+
+    Returns:
+        화면에 적을 출처 이름. 빈 키면 ``"출처 미기록"``.
+    """
     if src.startswith(CSV_SECTOR_SOURCE):
         return f"사용자 표({src[len(CSV_SECTOR_SOURCE):]})"
     if src == "kiwoom":
@@ -150,6 +198,12 @@ def sector_source_label(counts: "dict[str, int] | None") -> "str | None":
     """BYO 수급만 페이로드의 ``sector_source``(출처 → 종목 수) → 지도 머리의 한 줄. 출처 기록이 없으면(배치) ``None``.
 
     출처가 둘 이상이면 종목 수를 붙인다 — 분류 체계가 섞였다는 뜻이라 숨기지 않는다.
+
+    Args:
+        counts: 섹터 출처 → 종목 수. 없으면 None.
+
+    Returns:
+        지도 머리의 한 줄. ``counts`` 가 비었으면 None.
     """
     if not counts:
         return None

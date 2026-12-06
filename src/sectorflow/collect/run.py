@@ -32,6 +32,7 @@ import os
 import sys
 from collections import Counter
 from datetime import datetime, timedelta, timezone
+from typing import TYPE_CHECKING, Any
 
 from . import dart, fetch, write
 from .auth import MissingKeys, load_dart_key, mask
@@ -42,6 +43,11 @@ from .brokers.base import sd_tuple
 from .kiwoom import BusyWindow, CallBudgetExceeded, KiwoomRest, TokenConflict
 from .shares import reseed
 from sectorflow.report_cli import script_path
+
+if TYPE_CHECKING:
+    import sqlite3
+    from collections.abc import Callable
+    from types import ModuleType
 
 KST = timezone(timedelta(hours=9))
 BUSY_ENV = "SECTORFLOW_BUSY_FILE"
@@ -69,22 +75,47 @@ MAP_ONLY_DAYS = 120
 DAY_DONE_HOUR_KST = 20
 
 
-def _settings(args, windows: list) -> Settings:
+def _settings(args: argparse.Namespace, windows: list[busy.Window]) -> Settings:
+    """CLI 인자와 운영 창 → 어댑터 설정. 긴 대기 알림은 표준 오류로 찍는다.
+
+    Args:
+        args: 파싱한 CLI 인자(``env_file``·``rate``·``max_calls``, 선택 ``i_understand_ls_terms``).
+        windows: 운영 창 목록(:func:`busy.load`).
+
+    Returns:
+        어댑터 설정.
+    """
     accepted = frozenset({"ls"} if getattr(args, "i_understand_ls_terms", False) else ())
     return Settings(env_file=args.env_file, rate=args.rate, max_calls=args.max_calls,
                     guard=busy.make_guard(windows), notice=lambda m: print(m, file=sys.stderr), accepted_terms=accepted)
 
 
-def _client(args, only: "tuple[str, ...] | None" = None) -> KiwoomRest:
-    """키움 세션 — 전체 수집(일봉·주식수·업종지수)과 키움 어댑터가 같이 쓴다. 테스트가 이 자리에 가짜 전송을 끼운다."""
+def _client(args: argparse.Namespace, only: "tuple[str, ...] | None" = None) -> KiwoomRest:
+    """키움 세션 — 전체 수집(일봉·주식수·업종지수)과 키움 어댑터가 같이 쓴다. 테스트가 이 자리에 가짜 전송을 끼운다.
+
+    Args:
+        args: 파싱한 CLI 인자(``busy_file`` 등).
+        only: 주면 이 TR 만 부른다.
+
+    Returns:
+        키움 세션. 운영 창 설정이 없으면 표준 오류에 경고를 찍는다.
+    """
     windows = busy.load(args.busy_file)
     if not windows:
         print(busy.SHARED_KEY_WARNING, file=sys.stderr)
     return kiwoom_broker.rest(_settings(args, windows), only=only)
 
 
-def _broker(args, only: "tuple[str, ...] | None" = None) -> Broker:
-    """``--broker`` 의 어댑터. 키움은 :func:`_client` 세션을 감싼다(``only`` 는 키움 TR 제한)."""
+def _broker(args: argparse.Namespace, only: "tuple[str, ...] | None" = None) -> Broker:
+    """``--broker`` 의 어댑터. 키움은 :func:`_client` 세션을 감싼다(``only`` 는 키움 TR 제한).
+
+    Args:
+        args: 파싱한 CLI 인자. ``broker`` 가 없으면 기본 증권사.
+        only: 키움 TR 제한(키움 밖 증권사에는 쓰지 않는다).
+
+    Returns:
+        증권사 어댑터.
+    """
     name = getattr(args, "broker", DEFAULT_BROKER)
     if name == "kiwoom":
         return kiwoom_broker.KiwoomBroker(_client(args, only=only) if only else _client(args))
@@ -92,8 +123,12 @@ def _broker(args, only: "tuple[str, ...] | None" = None) -> Broker:
 
 
 @functools.lru_cache(maxsize=1)
-def krx_calendar():
-    """KRX 휴장 달력 정본 ``scripts/krx_calendar.py`` — 설치본은 wheel 사본(:func:`sectorflow.report_cli.script_path`)."""
+def krx_calendar() -> ModuleType:
+    """KRX 휴장 달력 정본 ``scripts/krx_calendar.py`` — 설치본은 wheel 사본(:func:`sectorflow.report_cli.script_path`).
+
+    Returns:
+        불러온 달력 모듈(한 번만 불러 캐시한다).
+    """
     path = script_path("krx_calendar.py")
     spec = importlib.util.spec_from_file_location("sectorflow_krx_calendar", path)
     assert spec is not None and spec.loader is not None
@@ -103,11 +138,26 @@ def krx_calendar():
 
 
 def _now_kst() -> datetime:
+    """KST 현재 시각(시험이 바꿔 끼운다).
+
+    Returns:
+        시간대가 KST 인 현재 시각.
+    """
     return datetime.now(KST)
 
 
 def target_day(now: datetime) -> str:
-    """증분의 끝날(YYYY-MM-DD) — ``now`` 이하 마지막 거래일. 오늘이 거래일이라도 20시 전이면 앞 거래일이다."""
+    """증분의 끝날(YYYY-MM-DD) — ``now`` 이하 마지막 거래일. 오늘이 거래일이라도 20시 전이면 앞 거래일이다.
+
+    Args:
+        now: 기준 시각(KST 로 바꿔 본다).
+
+    Returns:
+        ISO 날짜 문자열.
+
+    Raises:
+        SystemExit: 오늘의 해나 앞 거래일이 KRX 달력 밖일 때.
+    """
     cal = krx_calendar()
     now = now.astimezone(KST)
     today = now.date()
@@ -127,6 +177,13 @@ def window_start(end: str, days: int) -> str:
 
     달력 밖 해의 평일은 거래일로 친다 — 창이 그만큼(휴장일 수) 앞으로 넓어질 뿐 모자라지 않는다(``_gap_days`` 와 같다).
     지도 전용 백필은 업종지수(ka20006)를 부르지 않으니 001 일봉 대신 이 달력이 하한을 정한다.
+
+    Args:
+        end: 창의 끝날(ISO 문자열).
+        days: 창 길이(거래일).
+
+    Returns:
+        창 첫날(ISO 문자열).
     """
     span = days * 2 + 14
     while True:
@@ -139,14 +196,33 @@ def window_start(end: str, days: int) -> str:
 
 
 def _gap_days(since: str, end: str) -> int:
-    """(since, end] 의 거래일 수 — 달력 밖 평일은 거래일로 친다(쪽 수를 넉넉히)."""
+    """(since, end] 의 거래일 수 — 달력 밖 평일은 거래일로 친다(쪽 수를 넉넉히).
+
+    Args:
+        since: 구간 앞 끝(ISO 문자열, 미포함).
+        end: 구간 뒤 끝(ISO 문자열, 포함).
+
+    Returns:
+        거래일 수(달력 밖 평일 포함).
+    """
     start = (datetime.fromisoformat(since) + timedelta(days=1)).date()
     days, unknown = krx_calendar().trading_days(start, end)
     return len(days) + len(unknown)
 
 
-def stored_listing(con, name: str) -> list[dict]:
-    """전 종목 목록 API 가 없는 증권사(:attr:`Broker.lists_stocks` 거짓)의 목록 — 저장된 ``stocks``. 비었으면 갈 길을 적고 멈춘다."""
+def stored_listing(con: sqlite3.Connection, name: str) -> list[dict[str, Any]]:
+    """전 종목 목록 API 가 없는 증권사(:attr:`Broker.lists_stocks` 거짓)의 목록 — 저장된 ``stocks``. 비었으면 갈 길을 적고 멈춘다.
+
+    Args:
+        con: BYO sqlite 연결.
+        name: 증권사 이름(메시지용).
+
+    Returns:
+        ``code``·``name``·``market``·``sector``·``kind``·``sector_source`` 사전 목록(코드순).
+
+    Raises:
+        SystemExit: ``stocks`` 가 비었을 때.
+    """
     rows = [dict(zip(("code", "name", "market", "sector", "kind", "sector_source"), r)) for r in con.execute(
         "SELECT code, name, market, COALESCE(sector, ''), COALESCE(kind, ''), sector_source FROM stocks ORDER BY code")]
     if not rows:
@@ -155,15 +231,34 @@ def stored_listing(con, name: str) -> list[dict]:
     return rows
 
 
-def listing(broker: Broker, con) -> list[dict]:
-    """증권사 목록(없으면 저장된 ``stocks``) — 섹터는 저장된 한 벌을 따른다(:func:`write.with_stored_sectors`)."""
+def listing(broker: Broker, con: sqlite3.Connection) -> list[dict[str, Any]]:
+    """증권사 목록(없으면 저장된 ``stocks``) — 섹터는 저장된 한 벌을 따른다(:func:`write.with_stored_sectors`).
+
+    Args:
+        broker: 증권사 어댑터.
+        con: BYO sqlite 연결.
+
+    Returns:
+        섹터·출처를 고친 종목 목록 행.
+
+    Raises:
+        SystemExit: 목록 API 가 없는 증권사인데 ``stocks`` 가 비었을 때.
+    """
     rows = broker.universe() if broker.lists_stocks else stored_listing(con, broker.name)
     return write.with_stored_sectors(con, rows)
 
 
-def guard_venue(con, broker: Broker) -> None:
+def guard_venue(con: sqlite3.Connection, broker: Broker) -> None:
     """이 sqlite 에 거래소 기준이 다른 수급이 있으면 멈춘다 — KRX 단독(키움·한국투자·LS…)과 KRX+NXT 통합(토스)은 같은 날 숫자가
-    달라 한 지도에 더하면 뜻이 없다. 섞으려면 다른 ``--db`` 를 쓴다."""
+    달라 한 지도에 더하면 뜻이 없다. 섞으려면 다른 ``--db`` 를 쓴다.
+
+    Args:
+        con: BYO sqlite 연결. 멈출 때는 닫는다.
+        broker: 이번 실행의 증권사 어댑터.
+
+    Raises:
+        SystemExit: 거래소 기준이 다른 출처의 수급이 있을 때.
+    """
     have = {r[0] for r in con.execute("SELECT DISTINCT source FROM supply_demand").fetchall()}
     bad = sorted(s for s in have if s != broker.name and venue_of(s) != broker.capability.venue)
     if bad:
@@ -172,18 +267,40 @@ def guard_venue(con, broker: Broker) -> None:
                          f"--broker {broker.name} 는 {broker.capability.venue} 다. 섞지 않는다: 다른 --db 를 준다")
 
 
-def _require_map_only(args, map_only: bool) -> None:
-    """키움 밖의 증권사는 지도 전용 수집만 한다 — 일봉·주식수·업종지수 TR 이 어댑터에 없다."""
+def _require_map_only(args: argparse.Namespace, map_only: bool) -> None:
+    """키움 밖의 증권사는 지도 전용 수집만 한다 — 일봉·주식수·업종지수 TR 이 어댑터에 없다.
+
+    Args:
+        args: 파싱한 CLI 인자(``broker``).
+        map_only: ``--map-only`` 를 줬나.
+
+    Raises:
+        SystemExit: 키움 밖 증권사인데 지도 전용이 아닐 때.
+    """
     name = getattr(args, "broker", DEFAULT_BROKER)
     if name != "kiwoom" and not map_only:
         raise SystemExit(f"⏹ --broker {name} 는 지도 전용 수집만 한다(수급·종목 목록) — --map-only 를 준다")
 
 
-def collect_flows(broker: Broker, con, code: str, start: str, end: str, *,
-                  days: int) -> "tuple[int, str, dict]":
+def collect_flows(broker: Broker, con: sqlite3.Connection, code: str, start: str, end: str, *,
+                  days: int) -> "tuple[int, str, dict[str, Any]]":
     """종목 하나의 ``start``~``end``(YYYY-MM-DD, ``days`` 거래일) 수급 → ``supply_demand``. ``(행 수, 첫 날짜, 쪽 정보)``.
 
     지도 전용 수집의 종목 하나 — ``backfill``·``daily`` 가 같이 쓴다. 0행이면 :class:`fetch.EmptyResponse`.
+
+    Args:
+        broker: 증권사 어댑터.
+        con: BYO sqlite 연결(커밋하지 않는다).
+        code: 종목코드.
+        start: 첫날(ISO 문자열).
+        end: 끝날(ISO 문자열).
+        days: 구간 거래일 수(어댑터가 쪽 수를 정하는 데 쓴다).
+
+    Returns:
+        ``(쓴 행 수, 받은 가장 이른 날짜 ISO 문자열, 쪽 정보 {"pages", "more", ...})``.
+
+    Raises:
+        fetch.EmptyResponse: 수급이 0행일 때.
     """
     info: dict = {}
     sd = [sd_tuple(r) for r in broker.investor_daily(code, start, end, days=days, info=info)]
@@ -192,9 +309,24 @@ def collect_flows(broker: Broker, con, code: str, start: str, end: str, *,
     return write.upsert_supply_demand(con, sd), min(r[1] for r in sd), info
 
 
-def _collect_prices(api: KiwoomRest, con, code: str, anchor: str, *, oldest: str, snap: str, no_raw: bool,
-                    add, failed: list) -> None:
-    """수정·무수정 일봉(ka10081) · 기업행동 · 주식수(ka10001) — 지도 전용 수집에는 없는 나머지."""
+def _collect_prices(api: KiwoomRest, con: sqlite3.Connection, code: str, anchor: str, *, oldest: str, snap: str,
+                    no_raw: bool, add: Callable[[str, int], None], failed: list[list[str]]) -> None:
+    """수정·무수정 일봉(ka10081) · 기업행동 · 주식수(ka10001) — 지도 전용 수집에는 없는 나머지.
+
+    Args:
+        api: 키움 세션.
+        con: BYO sqlite 연결(커밋하지 않는다).
+        code: 종목코드.
+        anchor: 기준일(``YYYYMMDD``). 여기서 과거로 받는다.
+        oldest: 이 날(``YYYYMMDD``)보다 이른 일봉은 버린다.
+        snap: 현재 주식수 행의 날짜(ISO 문자열).
+        no_raw: 무수정 일봉을 건너뛸지.
+        add: ``(표 이름, 행 수)`` 를 실행 합계에 더하는 함수.
+        failed: ``[code, tr, 이유]`` 를 더할 실패 목록(주식수 없음).
+
+    Raises:
+        fetch.EmptyResponse: 수정주가 일봉이 0행일 때.
+    """
     adj_rows = fetch.daily_chart(api, code, anchor, adjusted=True)
     bars = fetch.bar_records(code, adj_rows, oldest=oldest)
     if not bars:
@@ -220,9 +352,22 @@ def _collect_prices(api: KiwoomRest, con, code: str, anchor: str, *, oldest: str
         add("shares_outstanding_history", reseed(con, [code]))
 
 
-def _collect_indexes(api: KiwoomRest, con, sectors: set, anchor: str, *, oldest: str, add, failed: list,
-                     names: "dict | None" = None, cal_rows: "list | None" = None) -> None:
-    """업종지수: 종합 2개 + 고른 섹터와 이름이 같은 업종 코드 전부(index_returns 가 이름으로 묶는다)."""
+def _collect_indexes(api: KiwoomRest, con: sqlite3.Connection, sectors: set[str], anchor: str, *, oldest: str,
+                     add: Callable[[str, int], None], failed: list[list[str]],
+                     names: "dict[str, str] | None" = None, cal_rows: "list[dict] | None" = None) -> None:
+    """업종지수: 종합 2개 + 고른 섹터와 이름이 같은 업종 코드 전부(index_returns 가 이름으로 묶는다).
+
+    Args:
+        api: 키움 세션.
+        con: BYO sqlite 연결(커밋하지 않는다).
+        sectors: 고른 섹터 이름.
+        anchor: 기준일(``YYYYMMDD``).
+        oldest: 이 날(``YYYYMMDD``)보다 이른 일봉은 버린다.
+        add: ``(표 이름, 행 수)`` 를 실행 합계에 더하는 함수.
+        failed: 0행인 업종을 ``[code, "ka20006", "0행"]`` 으로 더할 목록.
+        names: 업종 코드 → 이름. ``None`` 이면 ka20003 으로 받는다.
+        cal_rows: 이미 받은 001 일봉(있으면 다시 부르지 않는다).
+    """
     if names is None:
         names = {i["code"]: i["name"] for i in fetch.industry_list(api)}
     want = {"001", "101"} | {c for c, n in names.items() if n in sectors}
@@ -235,11 +380,26 @@ def _collect_indexes(api: KiwoomRest, con, sectors: set, anchor: str, *, oldest:
 
 
 def _today() -> str:
+    """KST 오늘.
+
+    Returns:
+        ``YYYYMMDD`` 문자열.
+    """
     return datetime.now(KST).strftime("%Y%m%d")
 
 
-def cmd_universe(args) -> int:
-    """전 시장 종목·업종 목록 → ``stocks``. 키움은 시장마다 1회 + 연속조회 쪽(토큰 1)."""
+def cmd_universe(args: argparse.Namespace) -> int:
+    """전 시장 종목·업종 목록 → ``stocks``. 키움은 시장마다 1회 + 연속조회 쪽(토큰 1).
+
+    Args:
+        args: 파싱한 CLI 인자(``db``·``broker`` 등).
+
+    Returns:
+        종료코드 — 성공 0, 실패 1, 운영 창으로 멈춤 :data:`EXIT_BUSY`.
+
+    Raises:
+        SystemExit: 전 종목 목록 API 가 없는 증권사일 때.
+    """
     broker = _broker(args)
     if not broker.lists_stocks:
         raise SystemExit(f"⏹ --broker {broker.name} 는 전 종목 목록 API 가 없다 — 키움 키로 universe --broker kiwoom 을 받거나 "
@@ -281,13 +441,36 @@ def cmd_universe(args) -> int:
     return 0 if ok else 1
 
 
-def cmd_smoke(args) -> int:
-    """TR 6개를 한 번씩 — 응답의 **모양**만 찍는다(값·토큰 없음)."""
+def cmd_smoke(args: argparse.Namespace) -> int:
+    """TR 6개를 한 번씩 — 응답의 **모양**만 찍는다(값·토큰 없음).
+
+    Args:
+        args: 파싱한 CLI 인자(``code`` 등).
+
+    Returns:
+        종료코드 — 모든 TR 이 응답하면 0, 하나라도 오류면 1.
+
+    Raises:
+        BusyWindow: 운영 창 안일 때(그대로 올린다).
+        TokenConflict: 토큰이 계속 무효일 때(그대로 올린다).
+        CallBudgetExceeded: 호출 상한에 닿았을 때(그대로 올린다).
+    """
     api = _client(args)
     anchor, code = _today(), args.code
     out: dict = {}
 
-    def probe(name, fn):
+    def probe(name: str, fn: Callable[[], tuple[dict, dict[str, str]]]) -> None:
+        """TR 하나를 불러 모양·날짜 범위를 ``out[name]`` 에 적는다. 그 밖의 오류는 가려서 적고 넘어간다.
+
+        Args:
+            name: TR 이름(결과 키).
+            fn: ``(본문, 응답 헤더)`` 를 돌려주는 호출.
+
+        Raises:
+            BusyWindow: 운영 창 안일 때.
+            TokenConflict: 토큰이 계속 무효일 때.
+            CallBudgetExceeded: 호출 상한에 닿았을 때.
+        """
         try:
             data, rh = fn()
             out[name] = {"shape": fetch.shape(data), "cont-yn": rh.get("cont-yn"),
@@ -316,8 +499,21 @@ def cmd_smoke(args) -> int:
     return 0 if not any("error" in v for k, v in out.items() if not k.startswith("_")) else 1
 
 
-def cmd_backfill(args) -> int:
-    """조각 백필. ``--map-only`` 면 종목 목록·수급(:data:`map_only_trs`)만 — 하한은 KRX 달력, 끝날은 :func:`target_day`."""
+def cmd_backfill(args: argparse.Namespace) -> int:
+    """조각 백필. ``--map-only`` 면 종목 목록·수급(:data:`map_only_trs`)만 — 하한은 KRX 달력, 끝날은 :func:`target_day`.
+
+    Args:
+        args: 파싱한 CLI 인자(``db``·``days``·``sectors``·``codes``·``limit``·``resume``·``map_only``·``no_raw`` 등).
+            ``days`` 가 ``None`` 이면 여기서 기본값으로 채운다.
+
+    Returns:
+        종료코드 — 실패율이 :data:`MAX_FAIL_RATE` 이하면 0, 넘으면 1, 운영 창으로 멈춤 :data:`EXIT_BUSY`.
+
+    Raises:
+        SystemExit: 증권사·거래소 기준이 맞지 않거나, 001 일봉이 ``days`` 를 덮지 못하거나, 고른 종목이 없을 때.
+        CallBudgetExceeded: 호출 상한에 닿았을 때(끝낸 종목은 커밋돼 있다).
+        TokenConflict: 토큰이 계속 무효일 때.
+    """
     map_only = args.map_only
     _require_map_only(args, map_only)
     if args.days is None:
@@ -331,7 +527,13 @@ def cmd_backfill(args) -> int:
     failed: list = []
     notes: list = []
 
-    def add(table, n):
+    def add(table: str, n: int) -> None:
+        """표별 쓴 행 수를 실행 합계에 더한다.
+
+        Args:
+            table: 표 이름.
+            n: 쓴 행 수.
+        """
         rows[table] = rows.get(table, 0) + n
 
     ok = False
@@ -432,11 +634,23 @@ def cmd_backfill(args) -> int:
     return 0 if ok else 1
 
 
-def cmd_daily(args) -> int:
+def cmd_daily(args: argparse.Namespace) -> int:
     """마지막 저장일부터 끝날(:func:`target_day`)까지 — 종목마다 자기 마지막 저장일을 다시 받아 덮는다.
 
     대상은 수급이 저장된 종목 중 지금 상장 목록에 있는 것 + 그 섹터의 신규 상장이다(조각으로 백필했으면 조각 그대로).
     끝날에 이미 끝난 종목(``collect_done``)·끝날까지 찬 종목은 건너뛴다 — 다 찼으면 키움을 부르지 않는다.
+
+    Args:
+        args: 파싱한 CLI 인자(``db``·``map_only``·``no_raw``·``broker`` 등).
+
+    Returns:
+        종료코드 — 이미 최신이거나 실패율이 :data:`MAX_FAIL_RATE` 이하면 0, 넘으면 1, 운영 창으로 멈춤 :data:`EXIT_BUSY`.
+
+    Raises:
+        SystemExit: 키움 밖 증권사인데 지도 전용이 아니거나, 저장된 수급이 없거나, 거래소 기준이 다르거나,
+            끝날을 KRX 달력으로 가르지 못할 때.
+        CallBudgetExceeded: 호출 상한에 닿았을 때(끝낸 종목은 커밋돼 있다).
+        TokenConflict: 토큰이 계속 무효일 때.
     """
     _require_map_only(args, args.map_only)
     end = target_day(_now_kst())
@@ -463,7 +677,13 @@ def cmd_daily(args) -> int:
     failed: list = []
     notes: list = []
 
-    def add(table, n):
+    def add(table: str, n: int) -> None:
+        """표별 쓴 행 수를 실행 합계에 더한다.
+
+        Args:
+            table: 표 이름.
+            n: 쓴 행 수.
+        """
         rows[table] = rows.get(table, 0) + n
 
     ok = False
@@ -535,7 +755,14 @@ CSV_MARKETS = {"KOSPI": "거래소", "유가증권": "거래소", "거래소": "
 
 
 def _read_text(path: str) -> str:
-    """UTF-8(BOM 허용), 아니면 CP949 — KRX 내려받기 CSV 는 CP949 다."""
+    """UTF-8(BOM 허용), 아니면 CP949 — KRX 내려받기 CSV 는 CP949 다.
+
+    Args:
+        path: 읽을 파일 경로.
+
+    Returns:
+        디코드한 본문.
+    """
     raw = open(path, "rb").read()
     try:
         return raw.decode("utf-8-sig")
@@ -543,10 +770,19 @@ def _read_text(path: str) -> str:
         return raw.decode("cp949")
 
 
-def read_stock_csv(path: str) -> list[dict]:
+def read_stock_csv(path: str) -> list[dict[str, str]]:
     """섹터 표 CSV → ``[{"code", "sector", "name", "market"}]``(이름·시장은 열이 없으면 빈 값). 머리는 :data:`SECTOR_CSV_HEADERS`.
 
     숫자 코드는 앞 0 을 채운다(스프레드시트가 ``000120`` 을 ``120`` 으로 만든다). 코드나 섹터가 빈 줄은 뺀다.
+
+    Args:
+        path: CSV 파일 경로(UTF-8 또는 CP949).
+
+    Returns:
+        ``code``·``sector``·``name``·``market`` 문자열 사전 목록.
+
+    Raises:
+        SystemExit: 머리줄에 코드·섹터 열이 없을 때.
     """
     reader = csv.DictReader(io.StringIO(_read_text(path)))
     cols = {SECTOR_CSV_HEADERS[h.strip()]: h for h in (reader.fieldnames or []) if h and h.strip() in SECTOR_CSV_HEADERS}
@@ -562,12 +798,29 @@ def read_stock_csv(path: str) -> list[dict]:
 
 
 def read_sector_csv(path: str) -> dict[str, str]:
-    """섹터 표 CSV → ``{6자리 코드: 섹터}``(:func:`read_stock_csv`)."""
+    """섹터 표 CSV → ``{6자리 코드: 섹터}``(:func:`read_stock_csv`).
+
+    Args:
+        path: CSV 파일 경로.
+
+    Returns:
+        종목코드 → 섹터 이름 사전.
+
+    Raises:
+        SystemExit: 머리줄에 코드·섹터 열이 없을 때.
+    """
     return {r["code"]: r["sector"] for r in read_stock_csv(path)}
 
 
-def csv_listing(rows: list[dict]) -> list[dict]:
-    """CSV 행 중 ``stocks`` 에 새로 넣을 수 있는 보통주 — 이름·시장(코스피·코스닥)이 있고 코드가 6자리 숫자, 끝자리 0."""
+def csv_listing(rows: list[dict[str, str]]) -> list[dict[str, Any]]:
+    """CSV 행 중 ``stocks`` 에 새로 넣을 수 있는 보통주 — 이름·시장(코스피·코스닥)이 있고 코드가 6자리 숫자, 끝자리 0.
+
+    Args:
+        rows: :func:`read_stock_csv` 행.
+
+    Returns:
+        ``stocks`` 행 사전 목록(섹터·종류는 빈 값, 출처 ``None``).
+    """
     out = []
     for r in rows:
         market = CSV_MARKETS.get(r["market"].upper() if r["market"].isascii() else r["market"])
@@ -578,11 +831,20 @@ def csv_listing(rows: list[dict]) -> list[dict]:
     return out
 
 
-def cmd_sectors(args) -> int:
+def cmd_sectors(args: argparse.Namespace) -> int:
     """자기 섹터 표 → ``stocks.sector``(출처 ``csv:<이름>``). 증권사를 부르지 않는다.
 
     ``--add-missing`` 이면 표에 이름·시장이 있는 보통주 중 ``stocks`` 에 없는 것을 먼저 넣는다 — 전 종목 목록 API 가 없는
     증권사(한국투자·NH)로 수집할 때의 종목 목록이 된다.
+
+    Args:
+        args: 파싱한 CLI 인자(``db``·``csv``·``label``·``add_missing``).
+
+    Returns:
+        종료코드 — 바꾼 종목이 있으면 0, 없으면 1.
+
+    Raises:
+        SystemExit: CSV 머리줄에 코드·섹터 열이 없을 때.
     """
     rows = read_stock_csv(args.csv)
     label = args.label or os.path.splitext(os.path.basename(args.csv))[0]
@@ -606,11 +868,20 @@ def cmd_sectors(args) -> int:
     return 0
 
 
-def cmd_equiv(args) -> int:
+def cmd_equiv(args: argparse.Namespace) -> int:
     """증권사 대조 — 같은 기간·종목을 그 증권사와 키움으로 받은 두 sqlite 를 맞댄다. 증권사를 부르지 않는다.
 
     출력은 일치 여부·칸 수·최대 상대오차뿐이다(실데이터 숫자 없음) — 검증 이슈(``.github/ISSUE_TEMPLATE/broker-verify.yml``)에 붙인다.
     종료코드: 일치 0 · 불일치 1 · 판정 불가 2.
+
+    Args:
+        args: 파싱한 CLI 인자(``db``·``against``·``broker``·``sectors``).
+
+    Returns:
+        종료코드 — 일치 0, 불일치 1, 판정 불가 2.
+
+    Raises:
+        SystemExit: 두 sqlite 중 하나가 없거나 :func:`.equiv.broker_equiv` 가 멈출 때.
     """
     from .equiv import BROKER_EQUIV_KEYS, broker_equiv
     sectors = [x.strip() for x in (args.sectors or "").split(",") if x.strip()]
@@ -624,7 +895,15 @@ def cmd_equiv(args) -> int:
     return {"일치": 0, "불일치": 1}.get(res["verdict"], 2)
 
 
-def cmd_reseed(args) -> int:
+def cmd_reseed(args: argparse.Namespace) -> int:
+    """저장된 스냅숏·기업행동으로 주식수 시드를 다시 만든다(증권사를 부르지 않는다).
+
+    Args:
+        args: 파싱한 CLI 인자(``db``).
+
+    Returns:
+        종료코드 0.
+    """
     con = write.open_db(args.db)
     try:
         print(f"시드 {reseed(con)}행")
@@ -633,8 +912,19 @@ def cmd_reseed(args) -> int:
     return 0
 
 
-def cmd_dart_shares(args) -> int:
-    """DART 분기 발행주식총수 → ``shares_outstanding_history``(출처 dart) → 시드 다시 계산. 키움은 부르지 않는다."""
+def cmd_dart_shares(args: argparse.Namespace) -> int:
+    """DART 분기 발행주식총수 → ``shares_outstanding_history``(출처 dart) → 시드 다시 계산. 키움은 부르지 않는다.
+
+    Args:
+        args: 파싱한 CLI 인자(``db``·``env_file``·``codes``·``since``·``until``·``dart_rate``·``dart_max_calls``).
+
+    Returns:
+        종료코드 — 다 물었으면 0, 상한·DART 오류로 멈췄으면 1(받은 칸은 반영한다).
+
+    Raises:
+        MissingKeys: DART 인증키가 없을 때.
+        SystemExit: 물을 종목·분기가 없을 때.
+    """
     key = load_dart_key(args.env_file)
     con = write.open_db(args.db)
     client = dart.DartClient(key, rate=args.dart_rate, max_calls=args.dart_max_calls)
@@ -677,7 +967,12 @@ def cmd_dart_shares(args) -> int:
     return 0 if ok else 1
 
 
-def _broker_arg(p) -> None:
+def _broker_arg(p: argparse.ArgumentParser) -> None:
+    """서브커맨드에 ``--broker``·``--i-understand-ls-terms`` 를 더한다.
+
+    Args:
+        p: 서브커맨드 파서.
+    """
     p.add_argument("--broker", choices=list(BROKERS), default=DEFAULT_BROKER,
                    help=f"수급을 받을 증권사 어댑터(기본 {DEFAULT_BROKER}). 키움 밖은 지도 전용(--map-only)만 — docs/byo/brokers.md")
     p.add_argument("--i-understand-ls-terms", action="store_true",
@@ -685,6 +980,17 @@ def _broker_arg(p) -> None:
 
 
 def main(argv: "list[str] | None" = None) -> int:
+    """``sector-flow-collect`` 진입점 — 서브커맨드를 골라 부른다.
+
+    Args:
+        argv: 명령행 인자. ``None`` 이면 ``sys.argv``.
+
+    Returns:
+        서브커맨드의 종료코드. 호출 상한에 닿으면 1.
+
+    Raises:
+        SystemExit: 인자가 틀리거나, 키가 없거나(갈 길 한 줄), 서브커맨드가 멈출 때.
+    """
     ap = argparse.ArgumentParser(prog="sector-flow-collect", description=__doc__.splitlines()[0])
     ap.add_argument("--env-file", default=os.environ.get("SECTORFLOW_ENV_FILE"),
                     help="KIWOOM_APP_KEY/SECRET 가 든 .env(환경변수가 먼저)")

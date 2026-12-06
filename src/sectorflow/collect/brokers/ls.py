@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import time
 from collections import Counter
+from typing import Any, Callable
 
 from .. import fetch
 from ..auth import load_pair
@@ -79,9 +80,19 @@ class TermsNotAccepted(SystemExit):
     """LS 약관 경고를 받아들이지 않았다 — 요청을 보내지 않았다."""
 
 
-def flow_rows(code: str, rows: list[dict], start: str, end: str) -> list[dict]:
-    """``t1702OutBlock1`` 행 → 수급 행(``start``~``end``). 같은 날이 두 번 오면 처음 것."""
-    out: dict[str, dict] = {}
+def flow_rows(code: str, rows: list[dict[str, Any]], start: str, end: str) -> list[dict[str, Any]]:
+    """``t1702OutBlock1`` 행 → 수급 행(``start``~``end``). 같은 날이 두 번 오면 처음 것.
+
+    Args:
+        code: 6자리 종목코드.
+        rows: LS 응답 ``t1702OutBlock1`` 행들.
+        start: 첫날(YYYY-MM-DD).
+        end: 끝날(YYYY-MM-DD).
+
+    Returns:
+        날짜 내림차순 수급 행 목록. 종가는 절댓값, 등락률은 None.
+    """
+    out: dict[str, dict[str, Any]] = {}
     for r in rows:
         dt = str(r.get("date", "")).strip()
         if len(dt) != 8 or not dt.isdigit():
@@ -96,8 +107,15 @@ def flow_rows(code: str, rows: list[dict], start: str, end: str) -> list[dict]:
     return [out[d] for d in sorted(out, reverse=True)]
 
 
-def list_rows(rows: list[dict]) -> list[dict]:
-    """``t8436OutBlock`` → ``stocks`` 행(보통주만, 섹터 없음)."""
+def list_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """``t8436OutBlock`` → ``stocks`` 행(보통주만, 섹터 없음).
+
+    Args:
+        rows: LS 응답 ``t8436OutBlock`` 행들.
+
+    Returns:
+        거래소·코스닥 보통주(6자리 숫자, 끝자리 0, ETF 아님)의 ``stocks`` 행 목록.
+    """
     out = []
     for r in rows:
         code, market = str(r.get("shcode", "")).strip(), MARKETS.get(str(r.get("gubun", "")).strip())
@@ -109,7 +127,16 @@ def list_rows(rows: list[dict]) -> list[dict]:
 
 
 class LsBroker:
-    """LS REST 세션 하나(토큰 하나)."""
+    """LS REST 세션 하나(토큰 하나).
+
+    Attributes:
+        name: 어댑터 이름 ``"ls"``.
+        capability: :data:`CAPABILITY`.
+        list_label: 종목 목록 TR(:data:`LIST_TR`).
+        flow_label: 수급 TR(:data:`FLOW_TR`).
+        lists_stocks: 전 종목 목록을 준다(True).
+        http: 전송 회계를 맡은 HTTP 세션.
+    """
 
     name = NAME
     capability = CAPABILITY
@@ -117,32 +144,71 @@ class LsBroker:
     flow_label = FLOW_TR
     lists_stocks = True
 
-    def __init__(self, app_key: str, app_secret: str, http: HttpSession, *, wall=None):
+    def __init__(self, app_key: str, app_secret: str, http: HttpSession, *,
+                 wall: "Callable[[], float] | None" = None) -> None:
+        """어댑터를 만든다. 토큰은 첫 요청 때 받는다.
+
+        Args:
+            app_key: 앱키.
+            app_secret: 앱 시크릿.
+            http: HTTP 세션.
+            wall: 벽시계(epoch 초). None 이면 ``time.time``.
+        """
         self._key, self._secret, self.http = app_key, app_secret, http
         self._wall = wall or time.time
         self._token: "str | None" = None
         self._expires: "float | None" = None
 
     def __repr__(self) -> str:
+        """키·토큰 없이 요청 수만 적는다.
+
+        Returns:
+            ``LsBroker(calls=<수>)``.
+        """
         return f"LsBroker(calls={self.total_calls})"
 
     @property
-    def calls(self) -> Counter:
+    def calls(self) -> Counter[str]:
+        """요청 칸 이름별 요청 수.
+
+        Returns:
+            HTTP 세션의 ``calls``.
+        """
         return self.http.calls
 
     @property
-    def retries(self) -> Counter:
+    def retries(self) -> Counter[str]:
+        """요청 칸 이름별 재시도 수.
+
+        Returns:
+            HTTP 세션의 ``retries``.
+        """
         return self.http.retries
 
     @property
     def reissues(self) -> int:
+        """토큰을 다시 받은 횟수.
+
+        Returns:
+            HTTP 세션의 ``reissues``.
+        """
         return self.http.reissues
 
     @property
     def total_calls(self) -> int:
+        """이 세션의 요청 수 합(토큰 발급 포함).
+
+        Returns:
+            HTTP 세션의 ``total_calls``.
+        """
         return self.http.total_calls
 
     def _issue(self) -> None:
+        """토큰을 폼 본문으로 받아 두고 메시지에서 가리며 만료 시각(``expires_in``)을 적는다.
+
+        Raises:
+            BrokerError: 발급 응답이 200 이 아니거나 토큰이 없을 때.
+        """
         status, _, data = self.http.send(
             "POST", TOKEN_PATH, {"content-type": "application/x-www-form-urlencoded"},
             {"grant_type": "client_credentials", "appkey": self._key, "appsecretkey": self._secret, "scope": "oob"},
@@ -158,7 +224,22 @@ class LsBroker:
         except (KeyError, TypeError, ValueError):
             self._expires = None
 
-    def _post(self, path: str, tr: str, body: dict, cont: "tuple[str, str] | None" = None) -> "tuple[dict, dict]":
+    def _post(self, path: str, tr: str, body: dict[str, Any],
+              cont: "tuple[str, str] | None" = None) -> "tuple[dict[str, Any], dict[str, str]]":
+        """TR 한 번 — 토큰이 없거나 만료 5분 전이면 먼저 받고, 401 이면 한 번 다시 받아 되풀이한다.
+
+        Args:
+            path: 요청 경로.
+            tr: TR 코드(``tr_cd`` 머리, 원장의 요청 칸 이름).
+            body: JSON 본문.
+            cont: 연속조회 (``tr_cont``, ``tr_cont_key``). None 이면 첫 쪽.
+
+        Returns:
+            (응답 본문, 응답 머리).
+
+        Raises:
+            BrokerError: 토큰 발급 실패, 또는 응답이 200 이 아니거나 ``rsp_cd`` 가 ``"00000"`` 이 아닐 때.
+        """
         refreshed = False
         while True:
             if self._token is None or (self._expires is not None and self._wall() >= self._expires - 300):
@@ -176,8 +257,17 @@ class LsBroker:
                 raise BrokerError(NAME, tr, data.get("rsp_cd") or status, self.http.masked(data.get("rsp_msg", "")))
             return data, rh
 
-    def universe(self) -> list[dict]:
-        out: list[dict] = []
+    def universe(self) -> list[dict[str, Any]]:
+        """``t8436`` 두 시장(거래소·코스닥) → 보통주. 섹터는 주지 않는다.
+
+        Returns:
+            ``stocks`` 행 목록(``sector`` 빈 값).
+
+        Raises:
+            EmptyResponse: 한 시장이라도 종목이 0개일 때.
+            BrokerError: 응답 오류일 때.
+        """
+        out: list[dict[str, Any]] = []
         for gubun in MARKETS:
             data, _ = self._post(LIST_PATH, LIST_TR, {"t8436InBlock": {"gubun": gubun}})
             got = list_rows(data.get("t8436OutBlock") or [])
@@ -187,8 +277,33 @@ class LsBroker:
         return out
 
     def investor_daily(self, code: str, start: str, end: str, *, days: "int | None" = None,
-                       info: "dict | None" = None) -> list[dict]:
-        def fetch(anchor: str, cont):
+                       info: "dict[str, Any] | None" = None) -> list[dict[str, Any]]:
+        """``t1702`` 을 ``end`` 부터 과거로 ``start`` 까지 이어 받는다(:func:`.base.walk_back`). 수량 기준·KRX 단독.
+
+        Args:
+            code: 6자리 종목코드.
+            start: 첫날(YYYY-MM-DD).
+            end: 끝날(YYYY-MM-DD).
+            days: 구간의 거래일 수 힌트.
+            info: 주면 ``pages``·``more`` 를 채운다.
+
+        Returns:
+            날짜 내림차순 수급 행 목록.
+
+        Raises:
+            BrokerError: 응답 오류일 때.
+        """
+        def fetch(anchor: str, cont: "tuple[str, str] | None"
+                  ) -> "tuple[list[dict[str, Any]], list[str], tuple[str, str] | None]":
+            """한 쪽 — ``start``~``anchor``.
+
+            Args:
+                anchor: 끝 기준일(YYYYMMDD).
+                cont: 연속조회 (``"Y"``, ``tr_cont_key``). None 이면 첫 쪽.
+
+            Returns:
+                (``t1702OutBlock1`` 행, 그 날짜들, 서버가 더 준다면 다음 연속조회 상태 아니면 None).
+            """
             body = {"t1702InBlock": {"shcode": code, "fromdt": start.replace("-", ""), "todt": anchor,
                                      "volvalgb": "1", "msmdgb": "0", "gubun": "0", "exchgubun": EXCHANGE}}
             data, rh = self._post(FLOW_PATH, FLOW_TR, body, cont)
@@ -201,6 +316,18 @@ class LsBroker:
 
 
 def make(s: Settings) -> LsBroker:
+    """설정 → LS 어댑터. 약관 경고를 먼저 알리고, 받아들였을 때만 만든다.
+
+    Args:
+        s: 어댑터 설정. ``rate`` 는 초당 1건을 넘지 않게 자른다.
+
+    Returns:
+        LS 어댑터.
+
+    Raises:
+        TermsNotAccepted: ``accepted_terms`` 에 ``"ls"`` 가 없을 때(``SystemExit``).
+        MissingKeys: ``LS_APP_KEY``·``LS_APP_SECRET`` 가 없을 때.
+    """
     if s.notice is not None:
         s.notice(TERMS_WARNING)
     if NAME not in s.accepted_terms:

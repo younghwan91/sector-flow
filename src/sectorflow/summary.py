@@ -9,6 +9,9 @@
 """
 from __future__ import annotations
 
+from collections.abc import Collection
+from typing import Any
+
 from sectorflow.basis import PCT_HI, PCT_LO, pct_int, pct_side, rhu
 
 #: 시장 4주체 — 합 ≈ 0. '가장 큰 주체' 는 이 넷에서 고른다(``flow_view.DOMINANT_FROM`` 과 같은 넷).
@@ -35,12 +38,27 @@ NOT_SAID_SHORT = "앞날 방향. 1일·%ile·연속은 앞날 검정 안 함, �
 BAND_NOTE = "평소 범위 안·밖 = 1년 %ile(5~95)을 말로 옮긴 것, 판정 아님"
 
 
-def fmt_amt(v) -> str:
+def fmt_amt(v: "float | None") -> str:
+    """금액을 부호·천 단위 쉼표 붙은 정수 글자로(단위 글자는 붙이지 않는다).
+
+    Args:
+        v: 금액(억원). 모르면 None.
+
+    Returns:
+        ``+1,140`` 꼴 글자. ``v`` 가 None 이면 ``"—"``.
+    """
     return "—" if v is None else ("+" if v >= 0 else "-") + f"{abs(rhu(v)):,.0f}"
 
 
-def fmt_big(v) -> str:
-    """누적·시장 금액 — |값| 1조(10,000억) 이상은 `-4.1조`, 아래는 `-3,210억`(``flow_view.fmt_big`` 와 같은 꼴)."""
+def fmt_big(v: "float | None") -> str:
+    """누적·시장 금액 — |값| 1조(10,000억) 이상은 `-4.1조`, 아래는 `-3,210억`(``flow_view.fmt_big`` 와 같은 꼴).
+
+    Args:
+        v: 금액(억원). 모르면 None.
+
+    Returns:
+        조·억 단위를 붙인 글자. ``v`` 가 None 이면 ``"—"``.
+    """
     if v is None:
         return "—"
     if abs(rhu(v)) >= 10000:
@@ -48,27 +66,65 @@ def fmt_big(v) -> str:
     return fmt_amt(v) + "억"
 
 
-def pct_str(p) -> str:
+def pct_str(p: "float | None") -> str:
+    """1년 %ile 을 보이는 정수 글자로.
+
+    Args:
+        p: 1년 %ile. 모르면 None.
+
+    Returns:
+        정수 %ile 글자. ``p`` 가 None 이면 ``"—"``.
+    """
     return "—" if p is None else str(pct_int(p))
 
 
-def band(p) -> str:
-    """1년 %ile 을 말로 — 보이는 정수 ≥95 는 '평소 범위 밖(위)', ≤5 는 '밖(아래)', 그 사이 '안'. 값 없으면 빈 글자."""
+def band(p: "float | None") -> str:
+    """1년 %ile 을 말로 — 보이는 정수 ≥95 는 '평소 범위 밖(위)', ≤5 는 '밖(아래)', 그 사이 '안'. 값 없으면 빈 글자.
+
+    Args:
+        p: 1년 %ile. 모르면 None.
+
+    Returns:
+        평소 범위 안·밖을 적은 말. ``p`` 가 None 이면 빈 글자.
+    """
     if p is None:
         return ""
     return {"hi": "평소 범위 밖(위)", "lo": "평소 범위 밖(아래)"}.get(pct_side(p), "평소 범위 안")
 
 
-def is_extreme(p) -> bool:
+def is_extreme(p: "float | None") -> bool:
+    """1년 %ile 이 극단(:func:`sectorflow.basis.pct_side`)인가.
+
+    Args:
+        p: 1년 %ile. 모르면 None.
+
+    Returns:
+        위·아래 극단이면 True.
+    """
     return pct_side(p) is not None
 
 
-def side(v) -> str:
+def side(v: "float | None") -> str:
+    """금액의 방향 말 — 0 과 None 은 순매수로 적는다.
+
+    Args:
+        v: 순매수 금액. 모르면 None.
+
+    Returns:
+        ``"순매수"`` 또는 ``"순매도"``.
+    """
     return "순매수" if (v or 0) >= 0 else "순매도"
 
 
-def rarity_text(f: "dict | None") -> str:
-    """`260일 중 12번째로 큰 순매도 · 더 많이 판 날은 3거래일 전` — 순위가 없으면 빈 글자."""
+def rarity_text(f: "dict[str, Any] | None") -> str:
+    """`260일 중 12번째로 큰 순매도 · 더 많이 판 날은 3거래일 전` — 순위가 없으면 빈 글자.
+
+    Args:
+        f: 주체 하나의 칸(``v``·``rank``·``n``·``last_more``). 없으면 None.
+
+    Returns:
+        순위 문장. ``rank`` 가 없으면 빈 글자.
+    """
     if not f or f.get("rank") is None:
         return ""
     v = f.get("v") or 0.0
@@ -78,10 +134,17 @@ def rarity_text(f: "dict | None") -> str:
     return f"{f.get('n')}일 중 {f['rank']}번째로 큰 {s}{tail}"
 
 
-def strip_lines(d: dict, market: str) -> "list[tuple[str, str, str]] | None":
+def strip_lines(d: dict[str, Any], market: str) -> "list[tuple[str, str, str]] | None":
     """시장 4주체 띠의 글자 — (주체, 첫 줄, 둘째 줄). 첫 줄 `+1,140억 · 1년 %ile 44 · 평소 범위 안`, 둘째 줄 순위.
 
     ``today.market[시장].series`` 가 없는 옛 리포트면 None.
+
+    Args:
+        d: 리포트 페이로드.
+        market: 시장 키.
+
+    Returns:
+        4주체와 투신+연기금의 (주체 키, 첫 줄, 둘째 줄) 목록. 옛 리포트면 None.
     """
     M = (((d.get("today") or {}).get("market") or {}).get(market)) or {}
     if not isinstance(M.get("series"), dict):
@@ -96,16 +159,33 @@ def strip_lines(d: dict, market: str) -> "list[tuple[str, str, str]] | None":
     return out
 
 
-def dominant(net: dict) -> "str | None":
-    """그날 |순매수| 가 가장 큰 4주체 — 같으면 키가 큰 쪽. TUI(``flow_view.dominant_of``)·다이제스트가 이 함수를 부른다."""
+def dominant(net: dict[str, Any]) -> "str | None":
+    """그날 |순매수| 가 가장 큰 4주체 — 같으면 키가 큰 쪽. TUI(``flow_view.dominant_of``)·다이제스트가 이 함수를 부른다.
+
+    Args:
+        net: 주체 키 → 칸(``v`` 가 순매수 금액).
+
+    Returns:
+        가장 큰 주체의 키. 값 있는 주체가 없으면 None.
+    """
     live = [(abs((net.get(k) or {}).get("v") or 0.0), k) for k, _ko in ACT4 if (net.get(k) or {}).get("v") is not None]
     return max(live)[1] if live else None
 
 
-def sector_rank(d: dict, market: str, actor: str, exclude=()) -> "list[tuple[str, float, float | None]]":
+def sector_rank(d: dict[str, Any], market: str, actor: str,
+                exclude: Collection[str] = ()) -> "list[tuple[str, float, float | None]]":
     """오늘 (섹터, 순매수, 1년%ile) — 금액 큰 순, 같으면 이름순. 값이 없는 섹터와 ``exclude`` 는 뺀다.
 
     TUI 상·하위(``flow_view._today_rank``)·다이제스트 상·하위가 같은 순서를 쓴다.
+
+    Args:
+        d: 리포트 페이로드.
+        market: 시장 키.
+        actor: 주체 키(``inst``·``invpen`` 등).
+        exclude: 뺄 섹터 이름.
+
+    Returns:
+        (섹터, 순매수, 1년 %ile) 목록.
     """
     secs = (((d.get("today") or {}).get("sectors") or {}).get(market)) or {}
     out = [(s, (v.get(actor) or {}).get("v"), (v.get(actor) or {}).get("pct"))
@@ -115,12 +195,22 @@ def sector_rank(d: dict, market: str, actor: str, exclude=()) -> "list[tuple[str
     return out
 
 
-def extreme_lists(d: dict, market: str, actor: str, exclude=()) -> "tuple[list[tuple[str, int, int | None]], list]":
+def extreme_lists(d: dict[str, Any], market: str, actor: str, exclude: Collection[str] = ()
+                  ) -> "tuple[list[tuple[str, int, int | None]], list[tuple[str, int, int | None]]]":
     """오늘 1년 %ile 극단 섹터 — (위, 아래), 각각 (섹터, 보이는 %ile, 그 극단에 며칠째). 위는 큰 순, 아래는 작은 순(실린 소수 1자리 값), 같으면 이름순.
 
     판정은 :func:`sectorflow.basis.pct_side` 하나다. 며칠째는 ``today.day_change.extreme``(옛 리포트면 ``None``) —
     그 표지도 같은 규칙으로 센 것이라(``sector_flow.extreme_run``) 목록에 있는 섹터는 표지가 있어야 한다(검증기 T 층).
     TUI·웹 극단 목록과 다이제스트가 이 목록을 쓴다.
+
+    Args:
+        d: 리포트 페이로드.
+        market: 시장 키.
+        actor: 주체 키.
+        exclude: 뺄 섹터 이름.
+
+    Returns:
+        (위 목록, 아래 목록). 항목은 (섹터, 보이는 %ile, 그 극단에 며칠째 또는 None).
     """
     dc = (((d.get("today") or {}).get("day_change") or {}).get("extreme") or {}).get(market) or {}
     runs = dc.get(actor) or {}
@@ -134,16 +224,45 @@ def extreme_lists(d: dict, market: str, actor: str, exclude=()) -> "tuple[list[t
     return [(s, pct_int(p), n) for p, s, n in hi], [(s, pct_int(p), n) for p, s, n in lo]
 
 
-def _members(d: dict, markets: list[str], sec: str) -> int:
+def _members(d: dict[str, Any], markets: list[str], sec: str) -> int:
+    """섹터의 종목 수 — ``n_by_sector`` 를 ``markets`` 에 걸쳐 더한다.
+
+    Args:
+        d: 리포트 페이로드.
+        markets: 더할 시장들.
+        sec: 섹터 이름.
+
+    Returns:
+        종목 수.
+    """
     return sum(int(((d.get("n_by_sector") or {}).get(m) or {}).get(sec) or 0) for m in markets)
 
 
-def thin(d: dict, markets: list[str], sec: str) -> bool:
+def thin(d: dict[str, Any], markets: list[str], sec: str) -> bool:
+    """얇은 섹터인가 — ``(미분류)`` 이거나 종목 수가 :data:`MIN_MEMBERS` 보다 적다.
+
+    Args:
+        d: 리포트 페이로드.
+        markets: 종목 수를 더할 시장들.
+        sec: 섹터 이름.
+
+    Returns:
+        칸 수에서 뺄 섹터면 True.
+    """
     return sec == UNCLASSIFIED or _members(d, markets, sec) < MIN_MEMBERS
 
 
-def extreme_cells(d: dict, market: str, markets: list[str]) -> tuple[list[tuple[str, str, dict]], int]:
-    """평소 범위 밖 칸 — (섹터, 주체 이름, 칸) 을 50 에서 먼 순(같으면 섹터·주체 순), 그리고 센 칸 수(얇은 섹터 제외)."""
+def extreme_cells(d: dict[str, Any], market: str, markets: list[str]) -> tuple[list[tuple[str, str, dict[str, Any]]], int]:
+    """평소 범위 밖 칸 — (섹터, 주체 이름, 칸) 을 50 에서 먼 순(같으면 섹터·주체 순), 그리고 센 칸 수(얇은 섹터 제외).
+
+    Args:
+        d: 리포트 페이로드.
+        market: 시장 키.
+        markets: 얇은 섹터를 가를 때 종목 수를 더할 시장들.
+
+    Returns:
+        (평소 범위 밖 칸 목록, 1년 %ile 이 있는 칸 수).
+    """
     S = (((d.get("today") or {}).get("sectors") or {}).get(market)) or {}
     out, total = [], 0
     for s in sorted(S):
@@ -161,13 +280,29 @@ def extreme_cells(d: dict, market: str, markets: list[str]) -> tuple[list[tuple[
 
 
 def _more(n: int) -> str:
+    """목록 꼬리 — :data:`TOP_K` 를 넘는 개수를 ``외 N`` 으로.
+
+    Args:
+        n: 목록 전체 개수.
+
+    Returns:
+        `` 외 N`` 글자. 넘지 않으면 빈 글자.
+    """
     return f" 외 {n - TOP_K}" if n > TOP_K else ""
 
 
-def summary_items(d: dict, market: str, markets: list[str]) -> "list[tuple[str, str, str]] | None":
+def summary_items(d: dict[str, Any], market: str, markets: list[str]) -> "list[tuple[str, str, str]] | None":
     """사실 요약 — (키, 굵은 머리, 나머지). 순서: 가장 큰 주체 → 가장 긴 연속 → 평소 범위 밖 칸 → 어제와 바뀐 섹터.
 
     ``markets`` = 그 시장 키가 묶는 시장들(``전체`` 면 거래소·코스닥). ``today`` 가 없으면 None.
+
+    Args:
+        d: 리포트 페이로드.
+        market: 시장 키.
+        markets: 그 시장 키가 묶는 시장들.
+
+    Returns:
+        (키, 굵은 머리, 나머지) 목록. ``today`` 가 없으면 None.
     """
     T = d.get("today")
     if not isinstance(T, dict) or not T.get("sectors"):
@@ -209,16 +344,32 @@ def summary_items(d: dict, market: str, markets: list[str]) -> "list[tuple[str, 
     return out
 
 
-def summary_texts(d: dict, market: str, markets: list[str]) -> "list[str] | None":
-    """:func:`summary_items` 를 한 줄 글자로 — TUI·다이제스트·검증기가 쓰는 꼴."""
+def summary_texts(d: dict[str, Any], market: str, markets: list[str]) -> "list[str] | None":
+    """:func:`summary_items` 를 한 줄 글자로 — TUI·다이제스트·검증기가 쓰는 꼴.
+
+    Args:
+        d: 리포트 페이로드.
+        market: 시장 키.
+        markets: 그 시장 키가 묶는 시장들.
+
+    Returns:
+        요약 문장 목록. ``today`` 가 없으면 None.
+    """
     items = summary_items(d, market, markets)
     return None if items is None else [h + t for _k, h, t in items]
 
 
-def streak_rows(d: dict, market: str) -> "list[tuple[str, str, int, str]] | None":
+def streak_rows(d: dict[str, Any], market: str) -> "list[tuple[str, str, int, str]] | None":
     """시장 연속 막대 — (주체, 이름, 부호 있는 일수, 글자). 글자 `4일 연속 순매수 · 누적 +8,828억 · 260일 중 같은 방향 4일 이상 15번`.
 
     ``today.streaks`` 가 없으면 None. 웹 연속 막대가 같은 글자를 적는다(검증기 W 층).
+
+    Args:
+        d: 리포트 페이로드.
+        market: 시장 키.
+
+    Returns:
+        :data:`STREAK_ORDER` 순의 (주체 키, 이름, 부호 있는 일수, 글자) 목록. ``today.streaks`` 가 없으면 None.
     """
     S = (d.get("today") or {}).get("streaks")
     if not isinstance(S, dict):
@@ -243,8 +394,16 @@ def streak_rows(d: dict, market: str) -> "list[tuple[str, str, int, str]] | None
 FLIP_ACTORS = (("inst", "기관"), ("invpen", "투신+연기금"))
 
 
-def flip_rows(d: dict, market: str) -> "list[tuple[str, str, float, float]] | None":
-    """어제 → 오늘 부호가 바뀐 섹터 — (주체 이름, 섹터, 어제, 오늘). ``today.day_change`` 의 목록 그대로(|오늘| 큰 순)."""
+def flip_rows(d: dict[str, Any], market: str) -> "list[tuple[str, str, float, float]] | None":
+    """어제 → 오늘 부호가 바뀐 섹터 — (주체 이름, 섹터, 어제, 오늘). ``today.day_change`` 의 목록 그대로(|오늘| 큰 순).
+
+    Args:
+        d: 리포트 페이로드.
+        market: 시장 키.
+
+    Returns:
+        (주체 이름, 섹터, 어제 순매수, 오늘 순매수) 목록. 직전 기준일이 없으면 None.
+    """
     DC = (d.get("today") or {}).get("day_change") or {}
     if not DC.get("prev_date"):
         return None

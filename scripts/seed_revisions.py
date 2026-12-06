@@ -42,12 +42,21 @@ import json
 import os
 import sys
 from datetime import datetime
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from types import ModuleType
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "src"))
 
 
-def _sf():
+def _sf() -> ModuleType:
+    """옆의 ``sector_flow.py`` 를 ``sector_flow`` 모듈로 불러온다(패키지가 아니라 파일 경로로).
+
+    Returns:
+        실행까지 마친 ``sector_flow`` 모듈 객체.
+    """
     spec = importlib.util.spec_from_file_location("sector_flow", os.path.join(HERE, "sector_flow.py"))
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
@@ -62,7 +71,15 @@ SINCE = "2026-09-14"
 MIN_COVERAGE = 0.97
 
 
-def _load(path: str) -> "dict | None":
+def _load(path: str) -> "dict[str, Any] | None":
+    """JSON 파일 하나를 읽는다. 없거나 깨졌으면 None.
+
+    Args:
+        path: 읽을 JSON 파일 경로(보통 ``payload.json``).
+
+    Returns:
+        읽은 JSON 객체, 못 읽으면 None.
+    """
     try:
         with open(path, encoding="utf-8") as f:
             return json.load(f)
@@ -70,8 +87,17 @@ def _load(path: str) -> "dict | None":
         return None
 
 
-def candidates(archives: list[str]) -> list[tuple[str, str]]:
-    """(기준일 폴더 이름 또는 None, 아카이브 폴더) — 폴더 바로 아래 ``payload.json`` 이면 그 하나, 아니면 하위 폴더."""
+def candidates(archives: list[str]) -> list[tuple["str | None", str]]:
+    """(기준일 폴더 이름 또는 None, 아카이브 폴더) — 폴더 바로 아래 ``payload.json`` 이면 그 하나, 아니면 하위 폴더.
+
+    없는 아카이브 폴더는 건너뛰고 그 사실을 stdout 에 한 줄 찍는다.
+
+    Args:
+        archives: ``--archive`` 로 받은 아카이브 경로들(받은 순서대로 훑는다).
+
+    Returns:
+        (기준일 폴더 이름 또는 None, ``payload.json`` 이 든 폴더 경로) 목록. 하위 폴더는 이름 순.
+    """
     out = []
     for a in archives:
         if os.path.isfile(os.path.join(a, "payload.json")):
@@ -88,16 +114,33 @@ def candidates(archives: list[str]) -> list[tuple[str, str]]:
     return out
 
 
-def membership(P: dict) -> dict:
-    """(시장, 섹터) → 종목 코드 집합(``names``)."""
+def membership(P: dict[str, Any]) -> dict[tuple[Any, Any], set[str]]:
+    """(시장, 섹터) → 종목 코드 집합(``names``).
+
+    Args:
+        P: 리포트 페이로드(``payload.json``). ``names`` 의 종목별 ``market``·``sector`` 를 쓴다.
+
+    Returns:
+        (시장, 섹터) 를 키로, 그 칸의 종목 코드 집합을 값으로 하는 사전.
+    """
     out: dict = {}
     for code, r in (P.get("names") or {}).items():
         out.setdefault((r.get("market"), r.get("sector")), set()).add(code)
     return out
 
 
-def seed_one(folder: "str | None", arch: str, final_root: str, since: str) -> tuple["dict | None", str]:
-    """한 기준일의 시드 문서와 한 줄 요약 — 못 쓰면 (None, 이유)."""
+def seed_one(folder: "str | None", arch: str, final_root: str, since: str) -> tuple["dict[str, Any] | None", str]:
+    """한 기준일의 시드 문서와 한 줄 요약 — 못 쓰면 (None, 이유).
+
+    Args:
+        folder: 아카이브 안의 기준일 폴더 이름(YYYY-MM-DD). 아카이브 폴더 자체가 게시본이면 None.
+        arch: ``payload.json`` 이 든 아카이브 게시본 폴더.
+        final_root: 확정(재구성) 리포트 루트 — ``<기준일>/FINAL.txt``·``payload.json``.
+        since: 이 기준일(ISO 날짜 문자열)보다 앞이면 쓰지 않는다.
+
+    Returns:
+        (시드 문서, 한 줄 요약). 쓸 수 없는 날이면 (None, 건너뛴 이유).
+    """
     path = os.path.join(arch, "payload.json")
     prov = _load(path)
     if prov is None:
@@ -155,6 +198,17 @@ def seed_one(folder: "str | None", arch: str, final_root: str, since: str) -> tu
 
 
 def main(argv: "list[str] | None" = None) -> int:
+    """아카이브 게시본마다 시드를 만들어 ``<출력>/<기준일>.json`` 으로 쓰고 결과를 stdout 에 찍는다.
+
+    Args:
+        argv: 명령행 인자. None 이면 ``sys.argv[1:]``.
+
+    Returns:
+        시드를 하나라도 썼으면 0, 하나도 못 썼으면 1.
+
+    Raises:
+        SystemExit: 인자가 잘못되었을 때(argparse).
+    """
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--archive", action="append", required=True,
                     help="18:10 게시본 아카이브 — <기준일>/payload.json 폴더들의 루트, 또는 payload.json 이 든 폴더(여러 번)")

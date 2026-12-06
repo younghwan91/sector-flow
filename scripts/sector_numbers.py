@@ -16,6 +16,7 @@ import os
 import subprocess
 import sys
 import tempfile
+from typing import Any
 
 from sectorflow.basis import BASIS_SHORT_SLOT, BASIS_SLOT, DATA_BASIS, DATA_BASIS_SHORT, FLOWS_ONLY_NOTICE
 
@@ -32,12 +33,23 @@ WINDOWS = ((5, "5일"), (20, "20일"), (60, "60일"), (120, "120일"))
 # 없어서가 아니었다. 시총 대비는 참고 열로 남긴다.
 
 
-def load_payload(db: str, days: int, cached: str | None = None) -> dict:
+def load_payload(db: str, days: int, cached: str | None = None) -> dict[str, Any]:
     """sector_flow 의 JSON 페이로드를 재사용한다 — 집계 로직을 두 벌 두지 않는다.
 
     ``cached`` 를 주면 그 파일을 읽는다. 안 주면 sector_flow 를 새로 돌리는데,
     월별 시총 계산 때문에 한 번이 수 분이라 일일 배치에서는 반드시 재사용해야 한다
     (안 그러면 같은 페이로드를 세 번 만든다).
+
+    Args:
+        db: sector_flow 에 넘길 ``--db`` 값(DSN 또는 sqlite 경로).
+        days: sector_flow 에 넘길 ``--days``(거래일 수).
+        cached: 이미 만든 페이로드 JSON 경로. 있는 파일이면 그것을 읽는다.
+
+    Returns:
+        sector_flow 의 JSON 페이로드.
+
+    Raises:
+        subprocess.CalledProcessError: sector_flow 를 새로 돌렸는데 0 이 아닌 코드로 끝났을 때.
     """
     if cached and os.path.exists(cached):
         with open(cached, encoding="utf-8") as f:
@@ -61,8 +73,18 @@ SPARK_SEGS = 8
 PCT_LOOKBACK = 260
 
 
-def _daily(P: dict, markets: list[str], sec: str, key: str) -> list[float]:
-    """시장을 합친 일별 순매매 시계열."""
+def _daily(P: dict[str, Any], markets: list[str], sec: str, key: str) -> list[float]:
+    """시장을 합친 일별 순매매 시계열.
+
+    Args:
+        P: sector_flow 페이로드.
+        markets: 합칠 시장 목록.
+        sec: 섹터 이름.
+        key: 주체 키(``inst``·``forgn``·``indiv``·``etc`` 등).
+
+    Returns:
+        ``P["dates"]`` 길이의 일별 순매수[억]. 값이 없는 날은 0.
+    """
     n = len(P["dates"])
     out = [0.0] * n
     for m in markets:
@@ -83,6 +105,13 @@ def rolling_pct(ser: list[float], win: int) -> "float | None":
 
     동률은 중간순위(midrank)로 매긴다 — 0 이 잔뜩인 시계열에서 ``<=`` 로 세면
     조용한 섹터가 전부 100 백분위가 된다.
+
+    Args:
+        ser: 일별 값 시계열(오래된 날부터). 마지막 :data:`PCT_LOOKBACK` 일만 본다.
+        win: 롤링 합 창 길이(거래일).
+
+    Returns:
+        현재 창 합의 백분위(0~100). 창이 시계열보다 길거나 창 합이 2개 미만이면 ``None``.
     """
     n = min(len(ser), PCT_LOOKBACK)
     if win > n:
@@ -106,6 +135,15 @@ def spark_segs(ser: list[float], i0: int, i1: int, k: int = SPARK_SEGS) -> list[
 
     조각 합의 총합은 구간 합과 정확히 같다 — 스파크라인의 맨 오른쪽 칸이
     임펄스 열의 그 숫자로 이어진다는 약속이 여기서 나온다.
+
+    Args:
+        ser: 일별 값 시계열.
+        i0: 구간 첫 색인(포함).
+        i1: 구간 끝 색인(포함).
+        k: 최대 조각 수.
+
+    Returns:
+        오래된 조각부터의 조각별 합. 구간이 비면 빈 목록.
     """
     n = i1 - i0 + 1
     if n <= 0:
@@ -126,12 +164,40 @@ def zsum(t: float) -> float:
     (2026-09-02·09-28 재구성, 종이/목재 20일 — 뷰어 JS 와 더하는 순서가 달라 잔차 부호가 반대였다).
     격자 스냅(`rhu(·, 6)`)이 아닌 문턱인 이유: 스냅은 971.4999999999999 를 971.5 로 바꿔 표시 반올림
     검사(비 RHU 반올림 잡기)를 무디게 한다. 뷰어 `Z`·검증기 `_w_viewer_expect` 와 같은 문턱.
+
+    Args:
+        t: 창 합.
+
+    Returns:
+        ``|t| < 1e-6`` 이면 ``0.0``, 아니면 ``t`` 그대로.
     """
     return 0.0 if abs(t) < 1e-6 else t
 
 
-def agg(P: dict, markets: list[str], sec: str, i0: int, i1: int) -> dict:
-    def s(key):
+def agg(P: dict[str, Any], markets: list[str], sec: str, i0: int, i1: int) -> dict[str, Any]:
+    """한 섹터의 구간 [i0,i1] 집계 — 주체별 순매수 합, 시총, 가속도, 자체 바구니 수익률.
+
+    Args:
+        P: sector_flow 페이로드.
+        markets: 합칠 시장 목록.
+        sec: 섹터 이름.
+        i0: 구간 첫 날 색인(포함).
+        i1: 구간 끝 날 색인(포함).
+
+    Returns:
+        ``sector``·``inst``·``forgn``·``indiv``·``etc``·``tv``(구간 합, 억원)·``cap``·``cap_idx``(시총, 억원)·
+        ``accel``(기관 순매수 / 시총 × 100, 시총이 없으면 ``None``)·``ret``(전일 시총 가중 누적 수익률 %,
+        수익률이 하나도 없으면 ``None``) 를 담은 dict.
+    """
+    def s(key: str) -> float:
+        """시장을 합친 그 주체의 구간 합(억원) — :func:`zsum` 으로 0 잔차를 지운다.
+
+        Args:
+            key: 페이로드 ``flows`` 의 주체 키.
+
+        Returns:
+            구간 순매수 합.
+        """
         t = 0.0
         for m in markets:
             a = P["flows"].get(m, {}).get(sec, {}).get(key)
@@ -173,8 +239,8 @@ def agg(P: dict, markets: list[str], sec: str, i0: int, i1: int) -> dict:
     }
 
 
-def drivers(P: dict, markets: list[str], sec: str, i0: int, i1: int,
-            win: int | None = None, k: int = 3):
+def drivers(P: dict[str, Any], markets: list[str], sec: str, i0: int, i1: int,
+            win: int | None = None, k: int = 3) -> dict[str, Any]:
     """섹터의 종목 — **순매수 금액** 순. **전 종목**이 대상이다.
 
     (예전 판본은 시총 대비(%p)로 줄세웠고 이 줄에도 그렇게 적혀 있었다. 실제
@@ -184,6 +250,19 @@ def drivers(P: dict, markets: list[str], sec: str, i0: int, i1: int,
 
     페이로드가 프리셋 구간별 집계를 싣는다(``names[code]["win"]["20"]``). 이전처럼
     미리 뽑은 12개가 아니라 그 섹터 전 종목을 그 구간 기준으로 줄세운다.
+
+    Args:
+        P: sector_flow 페이로드.
+        markets: 볼 시장 목록.
+        sec: 섹터 이름.
+        i0: 구간 첫 날 색인(이 함수는 읽지 않는다 — 구간은 ``win`` 이 정한다).
+        i1: 구간 끝 날 색인(읽지 않는다).
+        win: 프리셋 구간 길이(거래일). ``None`` 이면 고를 구간이 없어 목록이 빈다.
+        k: 매수·매도 쪽 각각 최대 몇 종목을 낼지.
+
+    Returns:
+        ``{"buy": [...], "sell": [...], "n": 그 구간 집계가 있는 종목 수}``. 행은 ``code``·``name``·``inst``·``cap``·
+        ``a``(시총대비 %p, 시총이 없으면 ``None``)·``tv``.
     """
     key = str(win) if win is not None else None
     rows = []
@@ -203,7 +282,7 @@ def drivers(P: dict, markets: list[str], sec: str, i0: int, i1: int,
             "n": len(rows)}
 
 
-def power(P: dict, markets: list[str], sec: str, i0: int, i1: int) -> "float | None":
+def power(P: dict[str, Any], markets: list[str], sec: str, i0: int, i1: int) -> "float | None":
     """일률 dW/dt — 구간을 반으로 갈라 W 의 변화를 낸다.
 
     W = F·d (가속도 × 수익률). U(포텐셜)는 상태량이라 "얼마나 눌렸나" 만 말하고
@@ -212,6 +291,16 @@ def power(P: dict, markets: list[str], sec: str, i0: int, i1: int) -> "float | N
 
     전반/후반 각각에서 W 를 구해 (W_후 − W_전) / (구간 절반의 거래일수) 로 낸다.
     차분이라 k 추정의 절편 편향이 상쇄된다.
+
+    Args:
+        P: sector_flow 페이로드.
+        markets: 합칠 시장 목록.
+        sec: 섹터 이름.
+        i0: 구간 첫 날 색인(포함).
+        i1: 구간 끝 날 색인(포함).
+
+    Returns:
+        dW/dt. 구간이 너무 짧거나 어느 반쪽의 수익률·시총이 없으면 ``None``.
     """
     mid = i0 + (i1 - i0) // 2
     if mid <= i0 or i1 <= mid:
@@ -225,7 +314,7 @@ def power(P: dict, markets: list[str], sec: str, i0: int, i1: int) -> "float | N
     return (out[1] - out[0]) / max(1, (i1 - mid))
 
 
-def release(P: dict, markets: list[str], sec: str, i0: int, i1: int) -> tuple:
+def release(P: dict[str, Any], markets: list[str], sec: str, i0: int, i1: int) -> tuple[list[tuple[float, float]] | None, int | None]:
     """풀림 속도 ẋ 와 풀림 가속도 ẍ — 미실현 변위 x 가 해소되는 동역학.
 
     x 는 "그 유입이면 갔어야 할 만큼에서 덜 간 폭"(압축)이다. x 가 줄어드는 것이
@@ -242,6 +331,17 @@ def release(P: dict, markets: list[str], sec: str, i0: int, i1: int) -> tuple:
     ``n % 3`` 일을 버린다. 예전엔 셋째 조각이 나머지를 떠안아(20일 → 6·6·8) Δ=6 으로 나눴는데,
     8일 조각의 수익률·유입이 6일 조각과 같은 단위로 차분돼 ẍ 가 셋째 조각 쪽으로 기울었다.
     최근 쪽을 남기는 이유는 이 값이 "막 풀리기 시작했나" 를 묻기 때문이다.
+
+    Args:
+        P: sector_flow 페이로드.
+        markets: 합칠 시장 목록.
+        sec: 섹터 이름.
+        i0: 구간 첫 날 색인(포함).
+        i1: 구간 끝 날 색인(포함).
+
+    Returns:
+        ``(조각별 (가속도 %p, 수익률 %) 3개, 조각 길이 Δ)``. 구간이 9거래일 미만이거나 어느 조각의
+        수익률·시총이 없으면 ``(None, None)``. ẋ·ẍ 는 호출부가 블록 k·절편으로 계산한다.
     """
     n = i1 - i0 + 1
     if n < 9:
@@ -266,7 +366,7 @@ def release(P: dict, markets: list[str], sec: str, i0: int, i1: int) -> tuple:
 MIN_NAMES = 10
 
 
-def names_count(P: dict, markets: list[str], sec: str, win: int) -> int:
+def names_count(P: dict[str, Any], markets: list[str], sec: str, win: int) -> int:
     """표의 `종목[수]` — **드릴다운 목록이 세는 것과 같은 집합**이다.
 
     예전엔 `n_by_sector`(페이로드 260일 창에서 한 번이라도 거래된 종목)를 썼다.
@@ -285,13 +385,32 @@ def names_count(P: dict, markets: list[str], sec: str, win: int) -> int:
     실제로 상장·거래 중인 것이 다르고, 그 차이를 이 화면이 알 방법이 없다.
     화면이 셀 수 있는 것은 **이 구간에 거래된 종목 수**뿐이고, 그게 목록의
     길이와 정확히 같다.
+
+    Args:
+        P: sector_flow 페이로드.
+        markets: 볼 시장 목록.
+        sec: 섹터 이름.
+        win: 프리셋 구간 길이(거래일).
+
+    Returns:
+        그 섹터에서 ``names[code]["win"][str(win)]`` 이 있는 종목 수.
     """
     return sum(1 for nm in (P.get("names") or {}).values()
                if nm.get("sector") == sec and nm.get("market") in markets
                and (nm.get("win") or {}).get(str(win)))
 
 
-def build(P: dict) -> dict:
+def build(P: dict[str, Any]) -> dict[str, Any]:
+    """페이로드를 구간(:data:`WINDOWS`) × 시장 블록과 시장별 종합 축으로 집계한다.
+
+    Args:
+        P: sector_flow 페이로드.
+
+    Returns:
+        수치 페이지·TUI 가 읽는 dict — ``asof``·``finalized``·``final``·``dates``·``names``·``n_by_sector``,
+        ``blocks``(``"<창>|<시장>"`` → 행·k·b·t), ``combined``(시장 → 종합 G 행), 그리고 페이로드에 있으면
+        ``today``·``change`` 등 그대로 건넨 키.
+    """
     N = len(P["dates"])
     # 종목도 함께 싣는다 — TUI 가 이 파일 하나만 읽으므로, 안 실으면 Enter 를 눌러도
     # 종목이 0개다(실제로 그렇게 비었다). 표와 TUI 가 **같은 파일**을 보게 한다.
@@ -441,12 +560,18 @@ def build(P: dict) -> dict:
                 # 0→2 로 뛰던 불연속도 이것이다.
                 scored[0]["G"] = 0.5
             elif len(scored) > 1:
-                def _rank(key):
+                def _rank(key: str) -> list[float]:
                     """[0,1] 정규화 순위. **동률은 중간순위** — `1년[%ile]` 과 같다.
 
                     동률을 안 다루면 순서가 입력 순서에 따라 임의로 갈리고, 두 축이
                     같은 두 섹터가 그 축들에서 0 과 1 을 나눠 가져 나머지 축의
                     차이가 묻힌다.
+
+                    Args:
+                        key: 순위를 낼 행 키(``a_idx``·``x``·``xddot``).
+
+                    Returns:
+                        ``scored`` 순서에 맞춘 [0,1] 순위.
                     """
                     vals = [r[key] for r in scored]
                     order = sorted(range(len(vals)), key=lambda i: vals[i])
@@ -518,7 +643,12 @@ def build(P: dict) -> dict:
     return out
 
 
-def main():
+def main() -> None:
+    """명령줄 진입점 — 페이로드를 집계해 수치 페이지 HTML 을 쓴다.
+
+    Raises:
+        SystemExit: 인자가 잘못됐을 때(``argparse``), 또는 수급만 페이로드(``flows_only``)라 표를 지을 수 없을 때.
+    """
     ap = argparse.ArgumentParser()
     ap.add_argument("--db", default=os.environ.get("KR_QUANT_DB", ""))
     ap.add_argument("--days", type=int, default=260)

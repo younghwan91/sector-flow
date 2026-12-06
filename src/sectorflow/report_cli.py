@@ -17,6 +17,17 @@ _HERE = Path(__file__).resolve().parent
 
 
 def script_path(name: str) -> Path:
+    """리포트 스크립트의 경로 — 설치본의 ``_scripts/`` 사본을 먼저, 없으면 레포 ``scripts/`` 원본을 찾는다.
+
+    Args:
+        name: 스크립트 파일 이름(예: ``"sector_flow.py"``).
+
+    Returns:
+        찾은 스크립트 파일의 경로.
+
+    Raises:
+        SystemExit: 두 곳 모두에 파일이 없을 때.
+    """
     for base in (_HERE / "_scripts", _HERE.parents[1] / "scripts"):
         p = base / name
         if p.is_file():
@@ -25,6 +36,14 @@ def script_path(name: str) -> Path:
 
 
 def _run(name: str) -> None:
+    """스크립트를 ``__main__`` 으로 돌린다. ``sys.argv[0]`` 을 그 경로로 바꾼다.
+
+    Args:
+        name: 스크립트 파일 이름.
+
+    Raises:
+        SystemExit: 스크립트를 찾지 못했을 때(:func:`script_path`). 스크립트가 내는 ``SystemExit`` 도 그대로 나간다.
+    """
     path = script_path(name)
     sys.argv[0] = str(path)
     runpy.run_path(str(path), run_name="__main__")

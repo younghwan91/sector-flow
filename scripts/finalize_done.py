@@ -62,6 +62,15 @@ DEFAULT_LOGS = os.path.expanduser("~/git/quant-airflow/logs")
 
 
 def _last_attempt(run_dir: str, task: str) -> str | None:
+    """실행 폴더에서 그 태스크의 마지막 시도 기록 파일을 찾는다.
+
+    Args:
+        run_dir: ``run_id=…`` 실행 폴더 경로.
+        task: 태스크 이름(:data:`TASKS` 의 하나).
+
+    Returns:
+        ``attempt=N.log`` 중 N 이 가장 큰 파일 경로. 시도 기록이 없으면 ``None``.
+    """
     files = glob.glob(os.path.join(run_dir, f"task_id={task}", "attempt=*.log"))
     if not files:
         return None
@@ -69,7 +78,14 @@ def _last_attempt(run_dir: str, task: str) -> str | None:
 
 
 def run_day(path: str) -> date:
-    """그 시도가 돈 날 — 수집기의 ``date.today()``(:data:`COLLECTOR_TZ`). 첫 줄 타임스탬프, 없으면 파일 시각."""
+    """그 시도가 돈 날 — 수집기의 ``date.today()``(:data:`COLLECTOR_TZ`). 첫 줄 타임스탬프, 없으면 파일 시각.
+
+    Args:
+        path: 시도 기록 파일(``attempt=N.log``) 경로.
+
+    Returns:
+        :data:`COLLECTOR_TZ` 기준의 실행일.
+    """
     try:
         with open(path, encoding="utf-8", errors="replace") as f:
             m = _STAMP.match(f.readline())
@@ -84,7 +100,14 @@ def run_day(path: str) -> date:
 
 def fail_problem(text: str) -> str | None:
     """시도 기록의 완료 줄을 읽어 실패율이 문턱을 넘으면 그 말을 돌려준다. 완료 줄이 없으면 그것도 문제다 —
-    종료코드 0 인데 줄이 없다는 건 수집기 출력이 바뀐 것이고, 그때 조용히 통과하면 이 검사가 죽어도 모른다."""
+    종료코드 0 인데 줄이 없다는 건 수집기 출력이 바뀐 것이고, 그때 조용히 통과하면 이 검사가 죽어도 모른다.
+
+    Args:
+        text: 시도 기록 파일 전체 글.
+
+    Returns:
+        문제를 적은 한 줄. 마지막 완료 줄의 실패율이 :data:`FAIL_RATE_MAX` 이하이면 ``None``.
+    """
     hits = _DONE_LINE.findall(text)
     if not hits:
         return "완료 줄(done=… fail=…)이 없다 — 수집기 출력이 바뀌었으면 finalize_done._DONE_LINE 을 맞춰라"
@@ -98,7 +121,15 @@ def fail_problem(text: str) -> str | None:
 
 
 def finalize_done(logs_root: str, asof: str) -> tuple[bool, str]:
-    """(확정 여부, 이유). 기준일 다음날 0시(KST) 이후에 끝난 가장 최근 실행을 본다."""
+    """(확정 여부, 이유). 기준일 다음날 0시(KST) 이후에 끝난 가장 최근 실행을 본다.
+
+    Args:
+        logs_root: quant-airflow 의 Airflow 로그 폴더.
+        asof: 기준일 ``YYYY-MM-DD``.
+
+    Returns:
+        ``(확정 여부, 이유 한 줄)``. 확정이 확인되지 않으면 첫 값이 ``False`` 이고 이유에 무엇이 모자란지 적는다.
+    """
     runs = glob.glob(os.path.join(logs_root, "dag_id=daily_finalize", "run_id=*"))
     if not runs:
         return False, f"daily_finalize 기록이 없다({logs_root})"
@@ -149,6 +180,17 @@ def finalize_done(logs_root: str, asof: str) -> tuple[bool, str]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """명령줄 진입점 — 기준일의 확정 여부를 ``[확정치]`` 한 줄로 찍는다.
+
+    Args:
+        argv: 명령줄 인자. ``None`` 이면 ``sys.argv[1:]``.
+
+    Returns:
+        종료코드. 0 = 확정 확인, 1 = 확인 안 됨.
+
+    Raises:
+        SystemExit: 인자가 잘못되면 ``argparse`` 가 낸다.
+    """
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--asof", required=True, help="기준일 YYYY-MM-DD")
     ap.add_argument("--logs", default=os.environ.get("KR_QUANT_AIRFLOW_LOGS", DEFAULT_LOGS),

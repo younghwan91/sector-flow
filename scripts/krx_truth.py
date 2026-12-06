@@ -40,6 +40,8 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Callable, Mapping
+from typing import Any
 
 EOK = 1e8                        # 원 → 억원 (sector_flow.EOK 와 같은 정의 — 독립 사본)
 
@@ -87,19 +89,45 @@ class KrxFetchError(RuntimeError):
 
 
 def _now_kst() -> str:
-    """지금 시각(KST, ISO) — ``time.localtime`` 류를 쓰지 않는다(머신 시간대 무관)."""
+    """지금 시각(KST, ISO) — ``time.localtime`` 류를 쓰지 않는다(머신 시간대 무관).
+
+    Returns:
+        초 단위 ISO 8601 시각 문자열(``+09:00``).
+    """
     kst = dt.timezone(dt.timedelta(hours=9), "KST")
     return dt.datetime.now(dt.timezone.utc).astimezone(kst).isoformat(timespec="seconds")
 
 
-def _won(s) -> float:
-    """공표 금액 문자열(쉼표 구분, 원) → float[원]. 빈 값·``-`` 는 0."""
+def _won(s: Any) -> float:
+    """공표 금액 문자열(쉼표 구분, 원) → float[원]. 빈 값·``-`` 는 0.
+
+    Args:
+        s: 공표 금액(문자열이나 숫자, 원).
+
+    Returns:
+        금액[원].
+
+    Raises:
+        ValueError: 숫자로 읽을 수 없을 때(``float`` 가 낸다).
+    """
     t = str(s).replace(",", "").strip()
     return 0.0 if t in ("", "-") else float(t)
 
 
 def fetch_market(mkt_id: str, date: str, *, timeout: float = 30.0) -> dict[str, float]:
-    """한 시장·하루의 ``{투자자구분: 순매수 거래대금[원]}`` — 실패는 전부 :class:`KrxFetchError`."""
+    """한 시장·하루의 ``{투자자구분: 순매수 거래대금[원]}`` — 실패는 전부 :class:`KrxFetchError`.
+
+    Args:
+        mkt_id: KRX 시장 코드(``STK``·``KSQ``).
+        date: 기준일(ISO ``YYYY-MM-DD``).
+        timeout: 요청 제한 시간[초].
+
+    Returns:
+        투자자구분 이름 → 순매수 거래대금[원].
+
+    Raises:
+        KrxFetchError: HTTP 오류·로그인 장벽·접속 실패·형식 변화·빈 표.
+    """
     form = urllib.parse.urlencode({
         "bld": KRX_BLD, "locale": "ko_KR", "mktId": mkt_id,
         "strtDd": date.replace("-", ""), "endDd": date.replace("-", ""),
@@ -124,7 +152,17 @@ def fetch_market(mkt_id: str, date: str, *, timeout: float = 30.0) -> dict[str, 
 
 
 def _parse_body(body: bytes) -> dict[str, float]:
-    """응답 바디 → ``{투자자구분: 순매수 거래대금[원]}``. LOGOUT·형식 변화·빈 표는 :class:`KrxFetchError`."""
+    """응답 바디 → ``{투자자구분: 순매수 거래대금[원]}``. LOGOUT·형식 변화·빈 표는 :class:`KrxFetchError`.
+
+    Args:
+        body: KRX 응답 바이트(상한 + 1 바이트까지 읽은 것).
+
+    Returns:
+        투자자구분 이름 → 순매수 거래대금[원].
+
+    Raises:
+        KrxFetchError: 크기 초과·LOGOUT·형식 변화·빈 ``output``.
+    """
     if len(body) > MAX_BYTES:
         raise KrxFetchError(f"응답이 {MAX_BYTES}B 를 넘는다 — 형식이 바뀐 듯하다")
     text = body.decode("utf-8", "replace")
@@ -140,13 +178,34 @@ def _parse_body(body: bytes) -> dict[str, float]:
     return out
 
 
-def _signed(s) -> float:
-    """네이버 금액 문자열(``+1,221``·``-429``) → float."""
+def _signed(s: Any) -> float:
+    """네이버 금액 문자열(``+1,221``·``-429``) → float.
+
+    Args:
+        s: 부호·쉼표가 붙은 네이버 금액(억).
+
+    Returns:
+        금액[억].
+
+    Raises:
+        ValueError: 숫자로 읽을 수 없을 때(``float`` 가 낸다).
+    """
     return float(str(s).replace(",", "").replace("+", "").strip())
 
 
 def _parse_naver(body: bytes, date: str) -> dict[str, float]:
-    """네이버 응답 → ``{공표 행: 순매수[원]}``. 다른 날·공표 전(전부 0)·형식 변화는 :class:`KrxFetchError`."""
+    """네이버 응답 → ``{공표 행: 순매수[원]}``. 다른 날·공표 전(전부 0)·형식 변화는 :class:`KrxFetchError`.
+
+    Args:
+        body: 네이버 응답 바이트.
+        date: 기준일(ISO ``YYYY-MM-DD``) — 응답의 ``bizdate`` 와 맞춘다.
+
+    Returns:
+        공표 행 이름(``개인``·``외국인``·``기관합계``) → 순매수[원].
+
+    Raises:
+        KrxFetchError: 형식 변화·다른 날 응답·값이 전부 0.
+    """
     try:
         d = json.loads(body.decode("utf-8", "replace"))
         rows = {name: _signed(d[k]) * EOK for k, name in NAVER_KEYS.items()}
@@ -161,8 +220,23 @@ def _parse_naver(body: bytes, date: str) -> dict[str, float]:
 
 
 def fetch_naver(index: str, date: str, *, timeout: float = NAVER_TIMEOUT_S,
-                opener=None, retry_pause: float = NAVER_RETRY_PAUSE_S) -> dict[str, float]:
-    """네이버 시장값 한 시장·하루 — 망 오류만 한 번 더 시도한다(크론 부담 상한). 4xx 는 다시 묻지 않는다."""
+                opener: Callable[..., Any] | None = None,
+                retry_pause: float = NAVER_RETRY_PAUSE_S) -> dict[str, float]:
+    """네이버 시장값 한 시장·하루 — 망 오류만 한 번 더 시도한다(크론 부담 상한). 4xx 는 다시 묻지 않는다.
+
+    Args:
+        index: 네이버 지수 코드(``KOSPI``·``KOSDAQ``).
+        date: 기준일(ISO ``YYYY-MM-DD``).
+        timeout: 요청 제한 시간[초].
+        opener: ``urllib.request.urlopen`` 꼴의 함수. ``None`` 이면 ``urlopen`` 이다(검사가 바꿔 끼운다).
+        retry_pause: 다시 시도하기 전 쉬는 시간[초].
+
+    Returns:
+        공표 행 이름 → 순매수[원].
+
+    Raises:
+        KrxFetchError: 4xx·크기 초과·형식 변화, 또는 두 번 다 망 오류.
+    """
     opener = urllib.request.urlopen if opener is None else opener
     url = NAVER_URL.format(index=index, date=date.replace("-", ""))
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
@@ -193,7 +267,18 @@ SOURCES = {
 
 
 def _actor_won(rows: dict[str, float], actor: str) -> float:
-    """공표 행에서 한 주체의 순매수[원] — 기관합계가 없으면 소분류 합으로 만든다."""
+    """공표 행에서 한 주체의 순매수[원] — 기관합계가 없으면 소분류 합으로 만든다.
+
+    Args:
+        rows: 공표 행 이름 → 순매수[원].
+        actor: 페이로드 주체 키(``inst``·``forgn``·``indiv``·``etc``).
+
+    Returns:
+        그 주체의 순매수 합[원].
+
+    Raises:
+        KrxFetchError: 그 주체에 맞는 행이 없을 때.
+    """
     if actor == "inst" and "기관합계" not in rows:
         sub = [k for k in INST_SUB if k in rows]
         if not sub:
@@ -205,12 +290,26 @@ def _actor_won(rows: dict[str, float], actor: str) -> float:
     return sum(rows[n] for n in names)
 
 
-def fetch_official(date: str, markets: list[str], *, source: str = "naver", fetch=None,
-                   pause: "float | None" = None) -> dict:
+def fetch_official(date: str, markets: list[str], *, source: str = "naver",
+                   fetch: Callable[[str, str], dict[str, float]] | None = None,
+                   pause: "float | None" = None) -> dict[str, Any]:
     """두 시장의 공표 순매수[억] — ``{"date", "fetched_at", "source", "markets": {시장: {주체: 억}}, "rows"}``.
 
     ``rows`` 는 공표 행(원)이다 — 검증기가 이것으로 오차를 다시 센다. 이 값은 사이드카(``krx_truth.json``)에만
     머문다. 페이로드에는 :func:`compare` 의 오차만 간다.
+
+    Args:
+        date: 기준일(ISO ``YYYY-MM-DD``).
+        markets: 페이로드 시장 이름 목록(``거래소``·``코스닥``). 모르는 이름은 건너뛴다.
+        source: 소스 이름(``naver``·``krx``).
+        fetch: ``(시장 코드, 기준일) → {공표 행: 원}`` 함수. ``None`` 이면 소스 기본 함수다.
+        pause: 시장 사이 쉬는 시간[초]. ``None`` 이면 소스 기본값이다.
+
+    Returns:
+        사이드카 블록(``date``·``fetched_at``·``source``·``use``·``markets``·``rows``).
+
+    Raises:
+        KrxFetchError: 모르는 소스·아는 시장이 없음, 또는 ``fetch`` 가 낸 실패.
     """
     if source not in SOURCES:
         raise KrxFetchError(f"모르는 소스다({source}) — naver·krx 만 있다")
@@ -234,12 +333,19 @@ def fetch_official(date: str, markets: list[str], *, source: str = "naver", fetc
     return out
 
 
-def compare(today: dict, official: dict) -> dict:
+def compare(today: dict[str, Any], official: dict[str, Any]) -> dict[str, Any]:
     """페이로드 ``today.market`` (수량×종가 근사) ↔ 공표치 — 시장×주체 상대 오차 블록. **공표 수치를 싣지 않는다.**
 
     주체 칸 ``gap_pct = |근사 − 공표| / |공표| × 100`` (|공표| 이 거래대금의 :data:`GAP_MIN_TV_SHARE` 미만이면
     ``None``), ``flip`` = 부호가 반대이고 둘 중 큰 쪽이 그 게이트 이상. 시장 ``total_pct`` = Σ|오차| ÷ Σ|공표|
     (같은 게이트를 Σ|공표| 에), ``hot`` = ``total_pct`` 가 :data:`KRX_GAP_WARN` 초과 — 칩은 이것만 본다.
+
+    Args:
+        today: 페이로드 ``today`` 블록(``market.<시장>.net``·``tv`` 는 억원).
+        official: :func:`fetch_official` 의 사이드카 블록(``markets`` 는 억원).
+
+    Returns:
+        ``status: ok`` 블록 — 시장별 주체 오차 %·부호 반대·``total_pct``·``hot`` 과 소스 꼬리표.
     """
     markets: dict = {}
     for m, off in (official.get("markets") or {}).items():
@@ -271,12 +377,24 @@ def compare(today: dict, official: dict) -> dict:
             "markets": markets}
 
 
-def _skip(reason: str) -> dict:
+def _skip(reason: str) -> dict[str, Any]:
+    """SKIP 블록을 만든다.
+
+    Args:
+        reason: 건너뛴 까닭(운영자 문구).
+
+    Returns:
+        ``{"status": "skip", "reason", "checked_at"}`` 블록.
+    """
     return {"status": "skip", "reason": reason, "checked_at": _now_kst()}
 
 
-def _say(block: dict) -> None:
-    """빌드 로그 한 줄 — 운영자 문구는 docs/runbook.md과 짝이다(tests/test_runbook.py). 오차만 적는다."""
+def _say(block: dict[str, Any]) -> None:
+    """빌드 로그 한 줄 — 운영자 문구는 docs/runbook.md과 짝이다(tests/test_runbook.py). 오차만 적는다.
+
+    Args:
+        block: :func:`compare` 나 :func:`_skip` 이 만든 블록.
+    """
     if block.get("status") != "ok":
         print(f"⚠️ [네이버 대조] SKIP — {block.get('reason')}. 리포트는 그대로 만든다", file=sys.stderr)
         return
@@ -295,8 +413,9 @@ def _say(block: dict) -> None:
                   "시장 합계가 이 시장값과 이만큼 다르다 — 값의 오류가 아니라 정의 차이일 수 있다, 금액 해석에 반영하라", file=sys.stderr)
 
 
-def attach(payload: dict, build_dir: "str | None", root: "str | None", *,
-           env=None, fetch=None, pause: "float | None" = None, now: "str | None" = None) -> "dict | None":
+def attach(payload: dict[str, Any], build_dir: "str | None", root: "str | None", *,
+           env: Mapping[str, str] | None = None, fetch: Callable[[str, str], dict[str, float]] | None = None,
+           pause: "float | None" = None, now: "str | None" = None) -> "dict[str, Any] | None":
     """켜져 있으면 ``payload["today"]["krx_truth"]`` 를 채운다 — 꺼져 있으면 아무것도 안 한다.
 
     켜짐 = 같은 기준일 폴더(``<root>/<기준일>/krx_truth.json``)에 캐시가 있거나, 빌드 환경에
@@ -304,6 +423,18 @@ def attach(payload: dict, build_dir: "str | None", root: "str | None", *,
     받았는데 지금이 기준일 뒤면 한 번 다시 받는다(확정 빌드, 받은 뒤로는 기준일당 2번째가 끝이다). 못 받으면 캐시를 쓴다.
     받았거나 캐시를 썼으면 ``build_dir/krx_truth.json`` 에 재워 리포트 폴더와 같이 움직인다.
     어떤 실패도 예외가 아니라 skip 블록이다 — 리포트를 깨지 않는다(이 모듈의 버그까지 포함).
+
+    Args:
+        payload: 리포트 페이로드. ``today.krx_truth`` 를 제자리에 채운다.
+        build_dir: 사이드카 ``krx_truth.json`` 을 쓸 폴더. ``None`` 이면 쓰지 않는다.
+        root: 리포트 루트(``<root>/<기준일>/krx_truth.json`` 캐시를 찾는다).
+        env: 환경 변수. ``None`` 이면 ``os.environ`` 이다.
+        fetch: :func:`fetch_official` 에 넘길 받는 함수(검사용).
+        pause: 시장 사이 쉬는 시간[초].
+        now: 지금 시각(ISO). ``None`` 이면 KST 현재 시각이다.
+
+    Returns:
+        ``today.krx_truth`` 에 넣은 블록. 꺼져 있으면 ``None``.
     """
     try:
         return _attach(payload, build_dir, root, env=env, fetch=fetch, pause=pause, now=now)
@@ -316,13 +447,37 @@ def attach(payload: dict, build_dir: "str | None", root: "str | None", *,
         return block
 
 
-def _stale(cached: dict, date: str, now: str) -> bool:
-    """캐시를 기준일 당일(또는 그 전)에 받았고 지금은 기준일 뒤다 — 확정 빌드가 한 번 다시 받을 때."""
+def _stale(cached: dict[str, Any], date: str, now: str) -> bool:
+    """캐시를 기준일 당일(또는 그 전)에 받았고 지금은 기준일 뒤다 — 확정 빌드가 한 번 다시 받을 때.
+
+    Args:
+        cached: 캐시된 사이드카 블록(``fetched_at`` ISO 시각).
+        date: 기준일(ISO ``YYYY-MM-DD``).
+        now: 지금 시각(ISO).
+
+    Returns:
+        다시 받아야 하면 ``True``.
+    """
     return str(cached.get("fetched_at") or "")[:10] <= date < now[:10]
 
 
-def _attach(payload: dict, build_dir: "str | None", root: "str | None", *,
-            env=None, fetch=None, pause: "float | None" = None, now: "str | None" = None) -> "dict | None":
+def _attach(payload: dict[str, Any], build_dir: "str | None", root: "str | None", *,
+            env: Mapping[str, str] | None = None, fetch: Callable[[str, str], dict[str, float]] | None = None,
+            pause: "float | None" = None, now: "str | None" = None) -> "dict[str, Any] | None":
+    """:func:`attach` 의 본체 — 예외를 그대로 내보낸다(감싸는 쪽이 SKIP 으로 받는다).
+
+    Args:
+        payload: 리포트 페이로드. ``today.krx_truth`` 를 제자리에 채운다.
+        build_dir: 사이드카 ``krx_truth.json`` 을 쓸 폴더. ``None`` 이면 쓰지 않는다.
+        root: 리포트 루트(캐시를 찾는다).
+        env: 환경 변수. ``None`` 이면 ``os.environ`` 이다.
+        fetch: :func:`fetch_official` 에 넘길 받는 함수.
+        pause: 시장 사이 쉬는 시간[초].
+        now: 지금 시각(ISO). ``None`` 이면 KST 현재 시각이다.
+
+    Returns:
+        ``today.krx_truth`` 에 넣은 블록. 꺼져 있고 캐시도 없으면 ``None``.
+    """
     env = os.environ if env is None else env
     today = payload.get("today") or {}
     date = today.get("date")
@@ -366,7 +521,18 @@ def _attach(payload: dict, build_dir: "str | None", root: "str | None", *,
     return block
 
 
-def main(argv=None) -> int:
+def main(argv: list[str] | None = None) -> int:
+    """CLI — payload.json 의 ``today.krx_truth`` 를 채워 다시 쓴다.
+
+    Args:
+        argv: 명령줄 인자. ``None`` 이면 ``sys.argv[1:]`` 이다.
+
+    Returns:
+        종료 코드 — 0 성공(또는 꺼져 있음), 2 게시된 폴더를 고쳐 쓰려 했을 때.
+
+    Raises:
+        SystemExit: 인자가 잘못됐을 때(``argparse`` 가 낸다).
+    """
     ap = argparse.ArgumentParser(description="네이버 시장값 ↔ 리포트 시장 합계 금액 대조(내부 대조 전용)")
     ap.add_argument("--payload", required=True, help="리포트 payload.json — today.krx_truth 를 제자리에 채운다")
     ap.add_argument("--fetch", action="store_true", help="캐시가 없으면 공표치를 받는다(기본 소스 네이버)")
@@ -401,7 +567,14 @@ def main(argv=None) -> int:
 
 
 def _root_of(payload_path: str) -> "str | None":
-    """``<root>/<기준일>[.building.N]/payload.json`` 꼴이면 root — sector_flow.reports_root 와 같은 규칙."""
+    """``<root>/<기준일>[.building.N]/payload.json`` 꼴이면 root — sector_flow.reports_root 와 같은 규칙.
+
+    Args:
+        payload_path: payload.json 의 절대 경로.
+
+    Returns:
+        리포트 루트 경로. 그 꼴이 아니면 ``None``.
+    """
     import re
     d = os.path.dirname(payload_path)
     if re.fullmatch(r"\d{4}-\d{2}-\d{2}(\.building\.\d+)?", os.path.basename(d)):

@@ -36,6 +36,18 @@ _CLAIMS = re.compile(r"문서 주장 어긋남 (\d+)건")
 
 
 def weekdays(start: str, end: str) -> list[str]:
+    """구간 안의 평일(월~금) — 양 끝 포함. 휴장은 가르지 않는다.
+
+    Args:
+        start: 첫 기준일(ISO 날짜 문자열 YYYY-MM-DD).
+        end: 마지막 기준일(ISO 날짜 문자열 YYYY-MM-DD).
+
+    Returns:
+        평일의 ISO 날짜 문자열 목록(날짜 순).
+
+    Raises:
+        ValueError: 날짜가 ISO 형식이 아닐 때(``date.fromisoformat``).
+    """
     d, last = date.fromisoformat(start), date.fromisoformat(end)
     out = []
     while d <= last:
@@ -46,7 +58,15 @@ def weekdays(start: str, end: str) -> list[str]:
 
 
 def verify_summary(folder: Path) -> tuple[str, str]:
-    """(검사 결과 한 줄, 실패 목록). 폴더의 ``VERIFY.txt`` 끝을 읽는다."""
+    """(검사 결과 한 줄, 실패 목록). 폴더의 ``VERIFY.txt`` 끝을 읽는다.
+
+    Args:
+        folder: 리포트 기준일 폴더.
+
+    Returns:
+        (``"N건 중 실패 M"`` 꼴 요약 — 문서 주장 어긋남이 있으면 ``" · 주장 K"`` 를 붙인다, ``실패 목록:`` 줄의 내용).
+        ``VERIFY.txt`` 가 없으면 ``("-", "")``, 검사 수 줄을 못 찾으면 요약이 ``"형식 불명"``.
+    """
     v = folder / "VERIFY.txt"
     if not v.is_file():
         return "-", ""
@@ -67,8 +87,26 @@ def code_rev(allow_unmerged: bool = False) -> str:
     2026-11-08 운영 재구성 48일이 어느 브랜치에도 없는 커밋(git archive 사본)으로 지어져, 그 코드를 다시 볼 길이
     없었다. 체크아웃이 아니거나·작업 트리가 더럽거나·HEAD 가 origin/main 에 없으면 멈춘다. ``allow_unmerged`` 는
     시험·리허설용 — 그때는 그 사실을 sha 뒤에 붙여 적는다(사본이면 ``KR_QUANT_CODE_REV`` 또는 ``?``).
+
+    Args:
+        allow_unmerged: True 면 더럽거나 origin/main 에 없는 코드도 받고 sha 뒤에 ``-dirty``·``-unmerged`` 를 붙인다.
+
+    Returns:
+        HEAD 의 전체 sha(필요하면 ``-dirty``·``-unmerged`` 접미사). 체크아웃이 아니고 ``allow_unmerged`` 면
+        ``KR_QUANT_CODE_REV`` 또는 ``"?"``.
+
+    Raises:
+        SystemExit: 체크아웃이 아니거나 작업 트리가 더럽거나 HEAD 가 origin/main 에 없는데 ``allow_unmerged`` 가 아닐 때.
     """
-    def git(*args: str) -> subprocess.CompletedProcess:
+    def git(*args: str) -> subprocess.CompletedProcess[str]:
+        """이 체크아웃(``REPO``)에서 git 을 돌린다.
+
+        Args:
+            *args: ``git -C <REPO>`` 뒤에 붙일 인자.
+
+        Returns:
+            텍스트로 받은 실행 결과(종료코드·stdout·stderr).
+        """
         return subprocess.run(["git", "-C", str(REPO), *args], capture_output=True, text=True)
 
     head = git("rev-parse", "HEAD")
@@ -88,6 +126,18 @@ def code_rev(allow_unmerged: bool = False) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """기준일마다 ``daily_report.sh`` 를 ``KR_QUANT_ASOF`` 로 불러 다시 만들고 요약을 남긴다.
+
+    Args:
+        argv: 명령행 인자. None 이면 ``sys.argv[1:]``.
+
+    Returns:
+        거래일이 전부 재구성·검증 통과면 0, 하나라도 실패·미완·오류면 1.
+
+    Raises:
+        SystemExit: 인자가 잘못되었거나(argparse) ``--jobs`` 인데 루트가 비지 않았거나, 코드가 재구성 조건을
+            못 채울 때(:func:`code_rev`).
+    """
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--root", required=True, help="리포트를 지을 루트(운영 reports/ 가 아니라 따로 둔 곳을 권한다)")
     ap.add_argument("--from", dest="start", help="첫 기준일(포함)")
@@ -116,8 +166,17 @@ def main(argv: list[str] | None = None) -> int:
     logs.mkdir(parents=True, exist_ok=True)
     label = a.origin_label or a.origin_root
 
-    def build(d: str, where: Path, force: bool) -> tuple:
-        """그날 하나를 ``where`` 루트에 만든다 → (날, rc, 결과, VERIFY, 실패 항목, 걸린 시간)."""
+    def build(d: str, where: Path, force: bool) -> tuple[str, int, str, str, str, str]:
+        """그날 하나를 ``where`` 루트에 만든다 → (날, rc, 결과, VERIFY, 실패 항목, 걸린 시간).
+
+        Args:
+            d: 기준일(ISO 날짜 문자열).
+            where: 리포트를 지을 루트.
+            force: True 면 ``KR_QUANT_FORCE=1`` 로 이미 재구성한 날도 다시 만든다.
+
+        Returns:
+            (기준일, 종료코드, 결과 이름, VERIFY 요약, 실패 항목, ``"<초>s"`` 꼴 걸린 시간). 같은 줄을 stdout 에도 찍는다.
+        """
         env = {**os.environ, "KR_QUANT_ASOF": d, "KR_QUANT_REPORTS": str(where), "KR_QUANT_CODE_REV": rev}
         env.pop("KR_QUANT_FINAL", None)
         env.pop("KR_QUANT_REBUILD_ORIGIN", None)
@@ -182,7 +241,15 @@ def main(argv: list[str] | None = None) -> int:
         chunks = [days[i:i + size] for i in range(0, len(days), size)]
         parts = [logs / f"chunk-{k}" for k in range(len(chunks))]
 
-        def run_chunk(k: int) -> list:
+        def run_chunk(k: int) -> list[tuple[str, int, str, str, str, str]]:
+            """k 번 덩어리의 날들을 그 덩어리 루트에 차례로 짓는다.
+
+            Args:
+                k: 덩어리 번호(``chunks``·``parts`` 의 첨자).
+
+            Returns:
+                날마다 :func:`build` 가 돌려준 행 목록.
+            """
             parts[k].mkdir(parents=True, exist_ok=True)
             return [build(d, parts[k], a.force) for d in chunks[k]]
 

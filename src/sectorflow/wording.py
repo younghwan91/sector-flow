@@ -24,6 +24,14 @@ _ITEM_SEP = re.compile(r"\s+[·|]\s+|\n|:\s")
 
 
 def _letters(t: str) -> str:
+    """글자·숫자(유니코드 범주 L·N)만 남긴다.
+
+    Args:
+        t: 거를 글.
+
+    Returns:
+        글자·숫자만 이은 글.
+    """
     return "".join(c for c in t if unicodedata.category(c)[0] in "LN")
 
 
@@ -31,11 +39,26 @@ def banned_hits(text: str) -> list[str]:
     """``text`` 에 든 금칙어. NFKC 로 정규화한 뒤 항목(:data:`_ITEM_SEP` 로 나눈 것)마다 글자·숫자만 남겨
     비교한다 — 공백(`수익  보장`)·폭 0 문자·문장부호(`추.천`·`급-등`)를 끼워도 잡는다. 항목 경계를 넘어
     붙이지는 않는다(`통신 · 호텔` 이 `신호` 가 되지 않게).
+
+    Args:
+        text: 검사할 글.
+
+    Returns:
+        ``text`` 에서 찾은 금칙어 목록(:data:`BANNED` 순서). 없으면 빈 목록.
     """
     return _hits(text, BANNED)
 
 
 def _hits(text: str, words: tuple[str, ...]) -> list[str]:
+    """``words`` 중 ``text`` 의 어느 항목에 든 말 — NFKC 정규화 뒤 항목마다 글자·숫자만 남겨 견준다.
+
+    Args:
+        text: 검사할 글.
+        words: 찾을 말의 표.
+
+    Returns:
+        ``text`` 에서 찾은 말 목록(``words`` 순서).
+    """
     items = [_letters(it) for it in _ITEM_SEP.split(unicodedata.normalize("NFKC", text))]
     return [w for w in words if any(_letters(w) in it for it in items)]
 
@@ -45,11 +68,26 @@ _SENTENCE = re.compile(r"[.,;!?]\s+")
 
 
 def page_hits(text: str) -> list[str]:
-    """화면·문서용 — :data:`NEGATED` 의 부정문을 빼고 문장으로 나눈 뒤 :func:`banned_hits`."""
+    """화면·문서용 — :data:`NEGATED` 의 부정문을 빼고 문장으로 나눈 뒤 :func:`banned_hits`.
+
+    Args:
+        text: 검사할 화면·문서 글.
+
+    Returns:
+        찾은 금칙어 목록.
+    """
     return banned_hits(_sentences(text))
 
 
 def _sentences(text: str) -> str:
+    """NFKC 정규화 뒤 :data:`NEGATED` 부정문을 공백으로 지우고 문장 경계를 줄바꿈으로 바꾼다.
+
+    Args:
+        text: 바꿀 글.
+
+    Returns:
+        문장마다 한 줄로 나눈 글.
+    """
     return _SENTENCE.sub("\n", NEGATED.sub(" ", unicodedata.normalize("NFKC", text)))
 
 
@@ -60,7 +98,14 @@ MAP_AVOID = ("유입", "유출", "몰림", "몰렸", "쏠림", "회전", "성지
 
 
 def map_hits(text: str) -> list[str]:
-    """지도·카드·랜딩용 — :func:`page_hits` 에 :data:`MAP_AVOID` 를 더한다(같은 정규화·같은 부정문 예외)."""
+    """지도·카드·랜딩용 — :func:`page_hits` 에 :data:`MAP_AVOID` 를 더한다(같은 정규화·같은 부정문 예외).
+
+    Args:
+        text: 검사할 지도·카드·랜딩 글.
+
+    Returns:
+        찾은 금칙어 뒤에 찾은 :data:`MAP_AVOID` 말을 이은 목록.
+    """
     t = _sentences(text)
     return banned_hits(t) + _hits(t, MAP_AVOID)
 
@@ -70,5 +115,12 @@ _DATA_LINE = re.compile(r"^const D = .*$", re.M)
 
 
 def rendered_page_hits(html: str) -> list[str]:
-    """그날 만든 수치표·뷰어 HTML — 심은 데이터를 뺀 나머지(글·표지·도움말)에서 :func:`page_hits`."""
+    """그날 만든 수치표·뷰어 HTML — 심은 데이터를 뺀 나머지(글·표지·도움말)에서 :func:`page_hits`.
+
+    Args:
+        html: 그날 만든 페이지 HTML 전문.
+
+    Returns:
+        찾은 금칙어 목록.
+    """
     return page_hits(_DATA_LINE.sub("", html))
