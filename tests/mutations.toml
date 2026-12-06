@@ -13417,6 +13417,22 @@ find = '        if only == {"mutations"}:'
 replace = '        if False:'
 
 [[mutation]]
+id = "selftest-scratch-repo-without-source-objects"
+why = "자기 검증의 복제 레포가 원본 객체를 못 읽는다 — 원장 sha 를 읽는 검사 때문에 손 안 댄 clean 이 REJECT 난다(#114·#116)"
+guards = ["tests/test_verify_merge.py::test_self_test_scratch_repo_reads_the_source_history"]
+file = "scripts/verify_merge.py"
+find = '    (dst / ".git" / "objects" / "info" / "alternates").write_text(f"{objects}\n", "utf-8")'
+replace = '    pass'
+
+[[mutation]]
+id = "selftest-scratch-repo-as-root-commit"
+why = "자기 검증의 복제 레포가 원본 이력 없는 뿌리 커밋으로 선다 — 사전등록 커밋의 조상 관계를 보는 검사 때문에 손 안 댄 clean 이 REJECT 난다(#114·#116)"
+guards = ["tests/test_verify_merge.py::test_self_test_scratch_repo_reads_the_source_history"]
+file = "scripts/verify_merge.py"
+find = '["update-ref", "HEAD", parent], '
+replace = ''
+
+[[mutation]]
 id = "batch-map-card-not-shot"
 why = "배치가 지도 카드를 짓는 폴더에 찍지 않는다 — 웹의 /latest/map.png 가 404 다."
 guards = ["tests/test_daily_report_flow.py::test_map_card_is_shot_after_the_map_passes_and_failure_warns_without_blocking"]
