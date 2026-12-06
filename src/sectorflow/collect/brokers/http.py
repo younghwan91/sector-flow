@@ -2,7 +2,7 @@
 
 키움 클라이언트(:mod:`..kiwoom`)와 같은 원칙을 증권사마다 다시 쓰지 않으려고 한 곳에 둔다:
 
-- **허용 경로**(``allowed``, 경로에 ``{symbol}`` 자리가 있으면 영숫자·``.``·``-`` 한 마디) 밖의 (메서드, 경로)는 요청 전에 :class:`ForbiddenPath` — 주문·계좌 경로는 어느 어댑터 목록에도 없다
+- **허용 경로**(``allowed``, 경로에 ``{symbol}`` 자리가 있으면 영숫자 사이에만 ``.``·``-`` 가 오는 한 마디 — ``..``·``.`` 은 아니다) 밖의 (메서드, 경로)는 요청 전에 :class:`ForbiddenPath` — 주문·계좌 경로는 어느 어댑터 목록에도 없다
   (``tests/test_collect_broker_http.py`` 가 정적으로도 본다).
 - **속도**: 요청 사이 최소 간격(``rate`` req/s)과 모든 요청 합의 (횟수, 창[초]) 상한(``limits``). 창이 차면 가장 오래된
   전송이 창을 벗어날 때까지 기다린다.
@@ -128,7 +128,8 @@ def path_allowed(allowed: "frozenset[tuple[str, str]]", method: str, path: str) 
         if m != method or "{" not in tpl:
             continue
         parts = _SLOT.split(tpl)
-        rx = "^" + "[A-Za-z0-9.-]+".join(re.escape(p) for p in parts) + "$"
+        # 점·하이픈은 영숫자 사이에만 — ``..``·``.`` 은 경로를 거슬러 올라가는 마디라 한 마디가 아니다(AUDIT L-11).
+        rx = "^" + "[A-Za-z0-9]+(?:[.-][A-Za-z0-9]+)*".join(re.escape(p) for p in parts) + "$"
         if re.fullmatch(rx, path):
             return True
     return False

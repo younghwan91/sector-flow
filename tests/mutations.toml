@@ -14158,7 +14158,7 @@ id = "broker-http-slot-matches-any-path"
 why = "허용 경로의 {symbol} 자리가 슬래시까지 받는다 — 허용 경로 아래의 다른 경로가 빠져나간다."
 guards = ["tests/test_collect_toss.py::test_symbol_slot_is_allowed_but_orders_are_not"]
 file = "src/sectorflow/collect/brokers/http.py"
-find = "        rx = \"^\" + \"[A-Za-z0-9.-]+\".join(re.escape(p) for p in parts) + \"$\"\n"
+find = "        rx = \"^\" + \"[A-Za-z0-9]+(?:[.-][A-Za-z0-9]+)*\".join(re.escape(p) for p in parts) + \"$\"\n"
 replace = "        rx = \"^\" + \".+\".join(re.escape(p) for p in parts) + \"$\"\n"
 
 [[mutation]]
@@ -15452,7 +15452,7 @@ id = "edge-http-slot-matches-any-path"
 why = "자리표시가 아무 글이나(/ 포함) 받으면 허용 경로 /s/{symbol}/daily 아래로 다른 경로를 이어 붙여 부를 수 있다"
 guards = ["tests/test_edge_http.py::test_path_allowed_fills_a_slot_with_exactly_one_segment"]
 file = "src/sectorflow/collect/brokers/http.py"
-find = "\"[A-Za-z0-9.-]+\".join(re.escape(p) for p in parts)"
+find = "\"[A-Za-z0-9]+(?:[.-][A-Za-z0-9]+)*\".join(re.escape(p) for p in parts)"
 replace = "\".+\".join(re.escape(p) for p in parts)"
 
 [[mutation]]
@@ -15460,8 +15460,8 @@ id = "edge-http-template-dot-unescaped"
 why = "허용 경로 틀을 정규식으로 그대로 쓰면 '.' 이 아무 글자나 받아 /v1X0/... 같은 목록 밖 경로가 통과한다"
 guards = ["tests/test_edge_http.py::test_path_allowed_fills_a_slot_with_exactly_one_segment"]
 file = "src/sectorflow/collect/brokers/http.py"
-find = "\"[A-Za-z0-9.-]+\".join(re.escape(p) for p in parts)"
-replace = "\"[A-Za-z0-9.-]+\".join(p for p in parts)"
+find = "\"[A-Za-z0-9]+(?:[.-][A-Za-z0-9]+)*\".join(re.escape(p) for p in parts)"
+replace = "\"[A-Za-z0-9]+(?:[.-][A-Za-z0-9]+)*\".join(p for p in parts)"
 
 [[mutation]]
 id = "edge-http-timeout-not-passed"
@@ -15494,6 +15494,15 @@ guards = ["tests/test_edge_http.py::test_urllib_transport_returns_http_errors_an
 file = "src/sectorflow/collect/brokers/http.py"
 find = "    except urllib.error.HTTPError as e:"
 replace = "    except ValueError as e:"
+
+[[mutation]]
+id = "broker-http-slot-accepts-dot-segments"
+why = "자리표시가 점·하이픈을 아무 데나 받으면 {symbol} 에 '..' 이 들어가 /stocks/../x 가 허용 목록을 지나고, 서버가 경로를 정규화하면 목록 밖 경로로 간다(AUDIT_MASTER L-11)"
+guards = ["tests/test_collect_toss.py::test_symbol_slot_is_allowed_but_orders_are_not",
+          "tests/test_edge_http.py::test_path_allowed_fills_a_slot_with_exactly_one_segment"]
+file = "src/sectorflow/collect/brokers/http.py"
+find = "[A-Za-z0-9]+(?:[.-][A-Za-z0-9]+)*"
+replace = "[A-Za-z0-9.-]+"
 
 [[mutation]]
 id = "edge-write-postgresql-slips-through"
