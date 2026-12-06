@@ -18,15 +18,24 @@ import subprocess
 import sys
 from pathlib import Path
 
+from sectorflow.basis import REPORT_DAYS
 from sectorflow.report_cli import script_path
 
-#: 지도 페이로드의 기본 거래일 수 — ``sector_flow.py`` 기본과 같다. 저장된 날이 적으면 있는 만큼만 싣는다.
-DEFAULT_DAYS = 260
+#: 지도 페이로드의 기본 거래일 수 — ``sector_flow.py`` 기본과 같은 :data:`sectorflow.basis.REPORT_DAYS`. 저장된 날이 적으면 있는 만큼만 싣는다.
+DEFAULT_DAYS = REPORT_DAYS
 #: 공유 카드 생성기(설계 Task 27, ``map_card.py --dir <폴더>`` → ``map.png``). 아직 없는 설치본도 있다.
 CARD_SCRIPT = "map_card.py"
 
 
 def _script(name: str) -> "Path | None":
+    """:func:`~sectorflow.report_cli.script_path` 와 같되 못 찾으면 None.
+
+    Args:
+        name: 스크립트 파일 이름.
+
+    Returns:
+        스크립트 경로. 없으면 None.
+    """
     try:
         return script_path(name)
     except SystemExit:
@@ -34,10 +43,24 @@ def _script(name: str) -> "Path | None":
 
 
 def _has_playwright() -> bool:
+    """Playwright 를 불러올 수 있는지(설치 여부만 본다).
+
+    Returns:
+        ``playwright`` 모듈이 있으면 True.
+    """
     return importlib.util.find_spec("playwright") is not None
 
 
 def _step(name: str, *args: str) -> int:
+    """리포트 스크립트 하나를 지금 인터프리터로 돌린다.
+
+    Args:
+        name: 스크립트 파일 이름.
+        *args: 스크립트에 넘길 명령줄 인자.
+
+    Returns:
+        스크립트의 종료 코드. 스크립트를 못 찾으면 1.
+    """
     path = _script(name)
     if path is None:
         print(f"⏹ {name} 를 찾지 못했다 — 설치본이면 다시 설치한다(uv tool install --force …)", file=sys.stderr)
@@ -46,7 +69,14 @@ def _step(name: str, *args: str) -> int:
 
 
 def card(out: Path) -> str:
-    """공유 카드 — 생성기와 Playwright 가 다 있을 때만. 돌려주는 것은 한 줄 설명(실패해도 예외를 올리지 않는다)."""
+    """공유 카드 — 생성기와 Playwright 가 다 있을 때만. 돌려주는 것은 한 줄 설명(실패해도 예외를 올리지 않는다).
+
+    Args:
+        out: 지도 폴더. 카드는 그 안의 ``map.png`` 로 생긴다.
+
+    Returns:
+        카드 결과를 적은 한 줄(경로, 또는 건너뛴·실패한 이유).
+    """
     path = _script(CARD_SCRIPT)
     if path is None:
         return "카드: 이 설치본에 카드 생성기가 없다 — 건너뛴다"
@@ -57,7 +87,14 @@ def card(out: Path) -> str:
 
 
 def _guard_out(out: Path) -> None:
-    """``--out`` 에 수급만이 아닌 리포트(배치·데모 폴더)가 있으면 덮지 않는다."""
+    """``--out`` 에 수급만이 아닌 리포트(배치·데모 폴더)가 있으면 덮지 않는다.
+
+    Args:
+        out: 쓸 폴더.
+
+    Raises:
+        SystemExit: ``out/payload.json`` 이 있는데 ``flows_only`` 가 참이 아닐 때(읽지 못해도 같다).
+    """
     p = out / "payload.json"
     if not p.exists():
         return
@@ -69,7 +106,18 @@ def _guard_out(out: Path) -> None:
         raise SystemExit(f"{out} 에 수급만이 아닌 payload.json 이 있다 — 리포트 폴더를 덮지 않는다. 다른 --out 을 준다.")
 
 
-def cmd_map(a) -> int:
+def cmd_map(a: argparse.Namespace) -> int:
+    """``map`` 명령 — sqlite 에서 수급만 페이로드, 지도, (되면) 공유 카드까지 짓는다.
+
+    Args:
+        a: ``map`` 하위 명령의 인자(``db``·``out``·``days``·``asof``·``no_card``).
+
+    Returns:
+        종료 코드. 성공하면 0, 페이로드·지도 단계가 실패하면 그 단계의 종료 코드.
+
+    Raises:
+        SystemExit: ``--db`` 파일이 없거나 ``--out`` 에 리포트 폴더가 있을 때.
+    """
     out = Path(a.out).expanduser().resolve()
     db = Path(a.db).expanduser()
     if not db.is_file():
@@ -92,6 +140,17 @@ def cmd_map(a) -> int:
 
 
 def main(argv: "list[str] | None" = None) -> int:
+    """``sector-flow-byo`` 진입점.
+
+    Args:
+        argv: 명령줄 인자. None 이면 ``sys.argv[1:]``.
+
+    Returns:
+        하위 명령의 종료 코드.
+
+    Raises:
+        SystemExit: 인자가 틀렸을 때(argparse) 또는 하위 명령이 멈출 때.
+    """
     ap = argparse.ArgumentParser(prog="sector-flow-byo", description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
     mp = sub.add_parser("map", help="sqlite → payload.json(수급만) → map.html (→ Playwright 가 있으면 카드)")

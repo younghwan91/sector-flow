@@ -117,7 +117,7 @@ research/            검증 연구 재현 스크립트
 git clone https://github.com/younghwan91/sector-flow && cd sector-flow
 uv sync --extra dev                         # 시험·린트 도구까지
 uv run --extra dev pytest -q                # DB·네트워크 없이 돈다
-uv run --extra dev ruff check src/ tests/ scripts/ research/
+uv run --extra dev ruff check src/ tests/ scripts/ research/ site/ hatch_build.py
 KR_QUANT_FORCE=1 scripts/daily_report.sh    # 리포트 다시 만들기 — KR_QUANT_DB 가 있어야 합니다
 ```
 

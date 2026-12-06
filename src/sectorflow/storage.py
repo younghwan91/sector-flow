@@ -9,11 +9,15 @@ DB 는 읽기만 한다. 수집·스키마 변경은 quant-airflow 소관이고 
 
 from __future__ import annotations
 
-import os
 import re
 import sqlite3
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+from sectorflow.settings import ReportSettings
+
+if TYPE_CHECKING:
+    import pandas
 
 _PG_PREFIXES = ("postgresql://", "postgres://")
 #: daily_bars.date 를 문자열로 바꾼 모양 — market_cap_asof_bulk 의 정확 일치 조인 키.
@@ -23,11 +27,13 @@ _ISO_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 def db_default() -> str:
     """CLI ``--db`` flag default: ``KR_QUANT_DB`` env var if set, else local sqlite.
 
-    Lets an analysis-only checkout point at the shared TimescaleDB once (via
-    ``.env``/``export KR_QUANT_DB=postgresql://...``) instead of passing
-    ``--db`` on every command. ``.env`` 을 스스로 읽지는 않는다.
+    Lets an analysis-only checkout point at the shared TimescaleDB once (via ``.env``/``export KR_QUANT_DB=postgresql://...``)
+    instead of passing ``--db`` on every command. ``.env`` 을 스스로 읽지는 않는다. 해석은 :class:`sectorflow.settings.ReportSettings`.
+
+    Returns:
+        ``KR_QUANT_DB`` 값(Postgres DSN 등), 없으면 :func:`default_db_path` 의 문자열.
     """
-    return os.environ.get("KR_QUANT_DB") or str(default_db_path())
+    return ReportSettings.from_env().db or str(default_db_path())
 
 
 # ka10059 (투자자기관별종목별) net-buy fields → DB columns.
@@ -124,7 +130,11 @@ CREATE TABLE IF NOT EXISTS corporate_actions (
 
 
 def default_db_path() -> Path:
-    """Default DB location: ``<repo>/data/sector_flow.db`` (gitignored)."""
+    """Default DB location: ``<repo>/data/sector_flow.db`` (gitignored).
+
+    Returns:
+        레포 기준 sqlite 파일 경로.
+    """
     return Path(__file__).resolve().parents[2] / "data" / "sector_flow.db"
 
 
@@ -144,6 +154,12 @@ def connect(db_path: str | Path | None = None) -> Any:
     session ``statement_timeout`` of :data:`PG_STATEMENT_TIMEOUT_MS`. Anything
     else is treated as a sqlite file path (default: ``<repo>/data/sector_flow.db``,
     dirs created as needed).
+
+    Args:
+        db_path: Postgres DSN 또는 sqlite 파일 경로. ``None`` 이면 :func:`default_db_path`.
+
+    Returns:
+        psycopg2 연결, 또는 ``row_factory`` 가 ``sqlite3.Row`` 이고 :data:`SCHEMA` 가 깔린 ``sqlite3.Connection``.
     """
     if isinstance(db_path, str) and db_path.startswith(_PG_PREFIXES):
         import psycopg2  # optional dep, only needed for this path
@@ -167,11 +183,24 @@ def connect(db_path: str | Path | None = None) -> Any:
 
 
 def init_db(con: sqlite3.Connection) -> None:
+    """테스트용 sqlite 에 :data:`SCHEMA` 를 깐다(이미 있는 표는 그대로 둔다).
+
+    Args:
+        con: sqlite 연결.
+    """
     con.executescript(SCHEMA)
     con.commit()
 
 
 def _is_pg(con: Any) -> bool:
+    """연결이 Postgres 쪽인지 — sqlite 연결이 아니면 Postgres 로 본다.
+
+    Args:
+        con: :func:`connect` 가 연 연결.
+
+    Returns:
+        ``sqlite3.Connection`` 이 아니면 ``True``.
+    """
     return not isinstance(con, sqlite3.Connection)
 
 
@@ -193,7 +222,7 @@ def read_supply_demand(con: Any, *, cols: "tuple[str, ...] | None" = None,
                        start: "str | None" = None, end: "str | None" = None,
                        sources: "tuple[str, ...] | None" = None,
                        require_delisted: bool = True,
-                       allow_individual_survivorship: bool = False):
+                       allow_individual_survivorship: bool = False) -> pandas.DataFrame:
     """수급 패널 정문 — 가격의 :func:`read_prices` 에 대응하는 자리.
 
     이 테이블에는 오랫동안 정문이 없었다. 그래서 소비자들이 ``supply_demand JOIN
@@ -214,6 +243,7 @@ def read_supply_demand(con: Any, *, cols: "tuple[str, ...] | None" = None,
             :data:`INSTITUTION_DETAIL_COLS` 를 붙여 요청한다.
         start: 조회 시작일(``YYYY-MM-DD``, 포함). ``None`` 이면 처음부터.
         end: 조회 종료일(포함). ``None`` 이면 끝까지.
+        sources: 읽을 ``source`` 값(예: ``("kiwoom",)``). ``None`` 이면 모든 소스.
         require_delisted: 조회 **구간 안에** 수급이 존재하는 폐지 종목이 결과에도
             담겼는지 검사한다. 구간을 좁히면 기대치도 그 구간으로 좁혀지므로,
             "오늘 하루" 같은 시점 조회에서 헛되이 터지지 않는다.
@@ -222,6 +252,10 @@ def read_supply_demand(con: Any, *, cols: "tuple[str, ...] | None" = None,
             ``AssertionError`` 로 막는다 — 조용한 생존편향보다 시끄러운 실패가 낫다.
 
     Returns: pandas DataFrame.
+
+    Raises:
+        AssertionError: 키움 전용 컬럼을 요청하면서 ``require_delisted`` 를 켜고 ``allow_individual_survivorship`` 를
+            켜지 않았을 때, 또는 구간 안의 폐지 종목 수급이 결과에 하나도 없을 때(:func:`_assert_supply_has_delisted`).
     """
     import pandas as pd
 
@@ -263,6 +297,14 @@ def recent_dates(con: Any, n: int, asof: "str | None" = None) -> list[str]:
 
     **모든 소스**의 날짜에서 고른다. 소스를 좁히면 그 소스 행이 없는 날을 건너뛰어 직전 날을
     기준일로 착각한다.
+
+    Args:
+        con: :func:`connect` 가 연 연결.
+        n: 고를 거래일 수.
+        asof: 이 날짜(``YYYY-MM-DD``, 포함)까지만 본다. ``None`` 이면 제한 없음.
+
+    Returns:
+        ``supply_demand`` 에 행이 있는 날짜 문자열 최대 ``n`` 개(오름차순).
     """
     ph = "%s" if _is_pg(con) else "?"
     where, params = "", [n]
@@ -274,8 +316,18 @@ def recent_dates(con: Any, n: int, asof: "str | None" = None) -> list[str]:
     return sorted(str(r[0]) for r in cur.fetchall())
 
 
-def _assert_supply_has_delisted(con: Any, df, *, start, end) -> None:
-    """조회 구간에 수급이 있는 폐지 종목이 결과에도 담겼는지 확인."""
+def _assert_supply_has_delisted(con: Any, df: pandas.DataFrame, *, start: str | None, end: str | None) -> None:
+    """조회 구간에 수급이 있는 폐지 종목이 결과에도 담겼는지 확인.
+
+    Args:
+        con: :func:`connect` 가 연 연결.
+        df: :func:`read_supply_demand` 가 읽은 결과. ``code`` 열이 없으면 검사하지 않는다.
+        start: 조회 시작일(``YYYY-MM-DD``, 포함). ``None`` 이면 처음부터.
+        end: 조회 종료일(포함). ``None`` 이면 끝까지.
+
+    Raises:
+        AssertionError: 구간에 네이버 폐지 종목 수급이 있는데 ``df`` 에 그 종목이 하나도 없을 때.
+    """
     ph = "%s" if _is_pg(con) else "?"
     where, params = ["source = " + ph], ["naver"]
     if start is not None:
@@ -329,6 +381,14 @@ def rights_pending(con: Any, codes: "list[str]", asof: str) -> "dict[str, dict]"
 
     가격은 이미 권리락 뒤(최대 절반)인데 주식수는 옛 값이라 시총이 작게, 시총대비는 크게(1/(1+rt/100) 배 안쪽) 나온다.
     한 종목에 여럿이면 가장 늦은 것. ``asof`` 뒤의 행은 읽지 않는다(지난 기준일 재구성).
+
+    Args:
+        con: :func:`connect` 가 연 연결.
+        codes: 볼 종목코드 목록.
+        asof: 기준일 ``YYYY-MM-DD``.
+
+    Returns:
+        ``{종목코드: {"date": 권리락일 ISO 문자열, "rt": upd_rt[%]}}``. 해당 종목이 없으면 빈 dict.
     """
     from datetime import date as _date
 
@@ -369,7 +429,7 @@ def rights_pending(con: Any, codes: "list[str]", asof: str) -> "dict[str, dict]"
     return out
 
 
-def market_cap_asof_bulk(con: Any, df: Any) -> Any:
+def market_cap_asof_bulk(con: Any, df: pandas.DataFrame) -> pandas.Series:
     """그날 시총(원) = 그날 **원 종가** × 그날의 상장주식수. ``(code, date)`` 여럿을 한 번에.
 
     가격은 ``supply_demand.close``(키움, 원 종가 — 기준일 저녁에도 있다), 없으면 ``daily_bars_raw``.
@@ -380,8 +440,15 @@ def market_cap_asof_bulk(con: Any, df: Any) -> Any:
     다시 센다 — 스냅샷이 늦게 오는 구간(078130: 2026-05-20 10:1 병합, 다음 주식수 행은 07-09)에서
     병합 전 주식수 × 병합 후 가격이 시총을 10배로 만들었다(2026-11-08 지표 검증).
 
+    Args:
+        con: :func:`connect` 가 연 연결.
+        df: ``code``·``date``(``YYYY-MM-DD`` 문자열 또는 tz 없는 날짜) 열이 있는 표.
+
     Returns:
         ``df.index`` 에 맞춘 ``pandas.Series``. 가격이나 주식수가 없으면 ``NaN``.
+
+    Raises:
+        TypeError: ``date`` 열이 tz-aware 일 때.
     """
     import numpy as np
     import pandas as pd  # pandas is a strategy-layer dep, not storage's
@@ -401,7 +468,15 @@ def market_cap_asof_bulk(con: Any, df: Any) -> Any:
         return pd.Series([float("nan")] * len(df), index=df.index)
     date_ph = ",".join([ph] * len(wanted))
 
-    def _prices(sql: str) -> Any:
+    def _prices(sql: str) -> pandas.Series:
+        """종가 조회 하나를 ``(code, date)`` 색인의 절댓값 종가로 읽는다.
+
+        Args:
+            sql: ``{c}``(종목 자리표)·``{d}``(날짜 자리표)를 품은 SELECT 문.
+
+        Returns:
+            ``(code, date)`` MultiIndex 의 종가[원] Series. 같은 키가 겹치면 첫 행.
+        """
         p = pd.read_sql_query(sql.format(c=placeholders, d=date_ph), con, params=[*codes, *wanted])
         p["date"] = p["date"].astype(str)
         p["close"] = p["close"].astype(float).abs()
@@ -450,7 +525,15 @@ def market_cap_asof_bulk(con: Any, df: Any) -> Any:
         ev["C"] = ev.groupby("code")["upd_rt"].transform(lambda r: (-np.log1p(r / 100.0)).cumsum())
         ev = ev[["code", "e_date", "C"]].sort_values(["e_date", "code"])
 
-        def _c_at(col: str) -> Any:
+        def _c_at(col: str) -> pandas.Series:
+            """각 행의 그 날짜 열 시점까지 쌓인 이벤트 누적 로그 배율 ``C`` 를 읽는다.
+
+            Args:
+                col: 시점으로 쓸 날짜 열 이름(``"date"`` 또는 ``"s_date"``).
+
+            Returns:
+                ``_row`` 색인의 ``C`` Series. 그 시점 전 이벤트가 없으면 0.
+            """
             m = merged[["_row", "code", col]].dropna(subset=[col]).sort_values([col, "code"])
             m = pd.merge_asof(m, ev, left_on=col, right_on="e_date", by="code", direction="backward")
             return m.set_index("_row")["C"].fillna(0.0)

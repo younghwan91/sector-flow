@@ -55,7 +55,13 @@ import statistics
 import sys
 import traceback
 import warnings
+from collections.abc import Callable, Iterable
 from datetime import date
+from types import ModuleType
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from sectorflow.tui.ledger_view import Model
 
 # pandas 는 psycopg2 연결을 "검증 안 된 DBAPI" 라며 read_sql 마다 UserWarning 을 낸다. 동작엔 문제가 없는데
 # 크론 로그를 덮어 진짜 경고를 묻는다(2026-11 cron.log 에 1,491줄). 이 메시지만 끈다 — 크론의 전역 -W 는 다른 경고까지 끈다.
@@ -68,6 +74,14 @@ CHECKS = 0
 
 
 def chk(layer: str, name: str, ok: bool, detail: str = "") -> None:
+    """검사 하나의 결과를 찍고 세고, 틀렸으면 ``FAILS`` 에 넣는다.
+
+    Args:
+        layer: 층 이름(``"A"``·``"T"`` 등).
+        name: 검사 이름.
+        ok: 통과했는가.
+        detail: 줄 끝에 덧붙이는 설명.
+    """
     global CHECKS
     CHECKS += 1
     mark = "OK  " if ok else "FAIL"
@@ -85,6 +99,12 @@ def claim(layer: str, name: str, ok: bool, detail: str = "") -> None:
 
     값의 무결성이 아니라 글의 낡음을 본다. 어긋나도 ``FAILS`` 에 넣지 않고 ``CLAIMS`` 에
     적는다 — 그래야 VERIFY_FAILED 가 "숫자가 틀렸다" 하나만 뜻한다.
+
+    Args:
+        layer: 층 이름.
+        name: 주장 이름.
+        ok: 주장이 오늘 데이터에서도 참인가.
+        detail: 줄 끝에 덧붙이는 설명(``CLAIMS`` 에도 같이 적는다).
     """
     global CHECKS
     CHECKS += 1
@@ -103,13 +123,26 @@ def warn(layer: str, name: str, detail: str = "") -> None:
 
     검사 수에 넣지 않고 종료코드를 바꾸지 않는다. VERIFY.txt 에 ``[WARN]`` 줄과 끝의 경고 요약으로 남고,
     ``freshness_check.py`` 가 전 거래일 VERIFY.txt 에서 그 줄을 찾아 알린다.
+
+    Args:
+        layer: 층 이름.
+        name: 경고 이름.
+        detail: 줄 끝에 덧붙이는 설명.
     """
     print(f"  [WARN] {layer} · {name}" + (f"   {detail}" if detail else ""))
     WARNS.append(f"{layer}/{name}")
 
 
-def ols(xs, ys):
-    """절편 포함 단순회귀 — (기울기, 절편, t, R²)."""
+def ols(xs: list[float], ys: list[float]) -> tuple[float, float, float, float]:
+    """절편 포함 단순회귀 — (기울기, 절편, t, R²).
+
+    Args:
+        xs: 설명 변수.
+        ys: 반응 변수(``xs`` 와 같은 길이).
+
+    Returns:
+        (기울기, 절편, 기울기의 t, R²). 분산이 0 이거나 표본이 2 이하이면 t·R² 는 NaN 이다.
+    """
     n = len(xs)
     mx, my = sum(xs) / n, sum(ys) / n
     sxx = sum((v - mx) ** 2 for v in xs)
@@ -126,10 +159,23 @@ def ols(xs, ys):
 # ─────────────────────────────────────────────── A. 수식
 
 def layer_a(D: dict) -> None:
+    """A 층 — 표에 실린 값들이 정의된 항등식을 만족하는지 전정밀도 재적합으로 본다.
+
+    끝에 :func:`layer_a2` 를 부른다.
+
+    Args:
+        D: numbers.html 의 ``const D`` 데이터(``blocks`` 는 ``"창|시장"`` 키별 표).
+    """
     print("\nA. 수식 — 표의 값이 정의된 항등식을 만족하는가")
     worst = {}
 
-    def upd(key, v):
+    def upd(key: str, v: float) -> None:
+        """검사 이름별 최대 절대오차를 갱신한다.
+
+        Args:
+            key: 검사 이름.
+            v: 이번 오차(부호 무관).
+        """
         worst[key] = max(worst.get(key, 0.0), abs(v))
 
     blocks = 0
@@ -200,7 +246,24 @@ def layer_a(D: dict) -> None:
 
 
 def _spearman(a: list, b: list) -> float:
-    def rk(v):
+    """Spearman 순위상관(동률은 중간순위).
+
+    Args:
+        a: 첫 값 목록.
+        b: 둘째 값 목록(``a`` 와 같은 길이).
+
+    Returns:
+        순위상관. 한쪽 순위의 분산이 0 이면 NaN.
+    """
+    def rk(v: list[float]) -> list[float]:
+        """0 부터 센 순위를 매긴다 — 동률은 중간순위.
+
+        Args:
+            v: 값 목록.
+
+        Returns:
+            각 값의 순위(같은 길이).
+        """
         order = sorted(range(len(v)), key=lambda i: v[i])
         r = [0.0] * len(v)
         i = 0
@@ -228,10 +291,19 @@ def layer_a2(D: dict) -> None:
     파생되는 값들이라 서로 맞을 수밖에 없고, 실제로 화면에서 가장 많은 칸을
     차지하는 `1년[%ile]`·`추이[8]`·`풀림`·`G`·`종합 G` 는 **한 번도 재계산되지
     않았다.** 여기서 그 빈 곳을 메운다.
+
+    Args:
+        D: numbers.html 의 ``const D`` 데이터(``blocks``·``combined``).
     """
     worst = {}
 
-    def upd(key, v):
+    def upd(key: str, v: float) -> None:
+        """검사 이름별 최대 절대오차를 갱신한다.
+
+        Args:
+            key: 검사 이름.
+            v: 이번 오차(부호 무관).
+        """
         worst[key] = max(worst.get(key, 0.0), abs(v))
 
     # ① 포텐셜의 **부호 규약** — k ≤ 0 인 블록에서는 U 가 없어야 한다.
@@ -329,9 +401,16 @@ def layer_a2(D: dict) -> None:
             continue
         if len(scored) < 2:
             continue
-        def _rank(k2):
+        def _rank(k2: str) -> list[float]:
             """pos/(N−1) — **동률은 중간순위**(producer 와 같은 규약). 위치 순위로 두면 값이 같은
-            두 섹터가 입력 순서에 따라 다른 G 를 받는데도 검사가 그걸 정답으로 삼는다."""
+            두 섹터가 입력 순서에 따라 다른 G 를 받는데도 검사가 그걸 정답으로 삼는다.
+
+            Args:
+                k2: 순위를 매길 행 열 이름(``"a_idx"``·``"x"``·``"xddot"``).
+
+            Returns:
+                ``scored`` 순서의 0~1 순위.
+            """
             vals = [r[k2] for r in scored]
             o = [0.0] * len(vals)
             for i, v in enumerate(vals):
@@ -426,6 +505,10 @@ def layer_a3(D: dict, P: dict) -> None:
     ``retw``·``cap``)에서 정의대로 다시 만든다. 허용오차는 반올림에서 나온다 — 행 값은 전정밀도라
     덧셈 순서 오차(:data:`A3_TOL_REL`)만, ``1년[%ile]`` 은 소수 1자리 반올림의 절반을 준다.
     F 층(DB → 페이로드)과 이 층(페이로드 → 표)을 이으면 DB 에서 표까지 한 줄로 검산된다.
+
+    Args:
+        D: numbers.html 의 ``const D`` 데이터.
+        P: ``payload.json`` 을 읽은 페이로드.
     """
     print("\nA3. 파생 열 — 페이로드 일별 배열에서 다시 셈한 값과 같은가")
     dates = P.get("dates") or []
@@ -434,10 +517,27 @@ def layer_a3(D: dict, P: dict) -> None:
     acts = ("inst", "forgn", "indiv", "etc")
 
     def mkts_of(mk: str) -> list:
+        """블록 시장 키를 실제 시장 목록으로 푼다.
+
+        Args:
+            mk: 블록의 시장 키(``"전체"`` 또는 시장 이름).
+
+        Returns:
+            ``"전체"`` 면 페이로드의 전 시장, 아니면 그 시장 하나.
+        """
         return mk_all if mk == "전체" else [mk]
 
-    def series(mkts, sec, key) -> list:
-        """시장을 합친 일별 계열. 시장 순서대로 0.0 에 더한다(백분위의 동률이 비트 단위로 같아야)."""
+    def series(mkts: list[str], sec: str, key: str) -> list:
+        """시장을 합친 일별 계열. 시장 순서대로 0.0 에 더한다(백분위의 동률이 비트 단위로 같아야).
+
+        Args:
+            mkts: 합칠 시장들.
+            sec: 섹터 이름.
+            key: ``flows`` 의 열(주체 또는 ``"tv"``).
+
+        Returns:
+            거래일 수 길이의 일별 합(억원). 빈 칸은 0.0.
+        """
         out = [0.0] * N
         for m in mkts:
             a = ((P["flows"].get(m) or {}).get(sec) or {}).get(key)
@@ -447,11 +547,30 @@ def layer_a3(D: dict, P: dict) -> None:
                 out[i] += a[i] or 0.0
         return out
 
-    def cap_of(mkts, sec) -> float:
+    def cap_of(mkts: list[str], sec: str) -> float:
+        """시장별 기간말 섹터 시총의 합.
+
+        Args:
+            mkts: 합칠 시장들.
+            sec: 섹터 이름.
+
+        Returns:
+            시총 합(억원). 없으면 0.0.
+        """
         return sum((P["cap"].get(m) or {}).get(sec) or 0.0 for m in mkts)
 
-    def comp_ret(mkts, sec, a, b):
-        """[a,b] 의 섹터 수익률(%) — 그날 전일 시총 가중 평균을 **기하**로 잇는다. 하루도 없으면 None."""
+    def comp_ret(mkts: list[str], sec: str, a: int, b: int) -> float | None:
+        """[a,b] 의 섹터 수익률(%) — 그날 전일 시총 가중 평균을 **기하**로 잇는다. 하루도 없으면 None.
+
+        Args:
+            mkts: 합칠 시장들.
+            sec: 섹터 이름.
+            a: 첫 날 인덱스(포함).
+            b: 끝 날 인덱스(포함).
+
+        Returns:
+            구간 수익률(%). 하루도 없으면 None.
+        """
         acc, seen = 1.0, False
         for i in range(a, b + 1):
             num = den = 0.0
@@ -470,8 +589,16 @@ def layer_a3(D: dict, P: dict) -> None:
             acc *= 1.0 + day / 100.0
         return (acc - 1.0) * 100.0 if seen else None
 
-    def pct_now(ser, win):
-        """롤링 ``win`` 일 합의 1년 분포에서 오늘 값의 백분위 — 동률은 중간순위."""
+    def pct_now(ser: list[float], win: int) -> float | None:
+        """롤링 ``win`` 일 합의 1년 분포에서 오늘 값의 백분위 — 동률은 중간순위.
+
+        Args:
+            ser: 일별 계열.
+            win: 롤링 창(거래일).
+
+        Returns:
+            0~100 백분위. 창이 계열보다 길거나 합이 2개 미만이면 None.
+        """
         n = min(len(ser), A3_PCT_LOOKBACK)
         if win > n:
             return None
@@ -490,7 +617,17 @@ def layer_a3(D: dict, P: dict) -> None:
     names = D.get("names") or {}
     stats: dict = {}          # 검사 이름 → [비교 수, 최대오차, 불일치 목록]
 
-    def cmp(name, label, got, want, tol):
+    def cmp(name: str, label: str, got: float | None, want: float | None,
+            tol: Callable[[float], float]) -> None:
+        """표 값과 재계산 값을 비교해 ``stats[name]`` 에 비교 수·최대오차·불일치를 쌓는다.
+
+        Args:
+            name: 검사 이름.
+            label: 불일치 줄에 붙일 칸 표지.
+            got: 표의 값.
+            want: 재계산 값.
+            tol: 재계산 값에서 허용오차를 내는 함수.
+        """
         st = stats.setdefault(name, [0, 0.0, []])
         if (got is None) != (want is None):
             st[2].append(f"{label} 표 {got} vs 재계산 {want}")
@@ -583,8 +720,20 @@ def layer_a3(D: dict, P: dict) -> None:
             cap = mine[sec]["cap"]
             ser = series(mkts, sec, "inst")
 
-            def piece(a, b_, _ser=ser, _sec=sec, _cap=cap):
-                """조각 [a,b] 의 (가속도, 수익률). 수익률이나 시총이 없으면 None."""
+            def piece(a: int, b_: int, _ser: list[float] = ser, _sec: str = sec,
+                      _cap: float = cap) -> tuple[float, float] | None:
+                """조각 [a,b] 의 (가속도, 수익률). 수익률이나 시총이 없으면 None.
+
+                Args:
+                    a: 첫 날 인덱스(포함).
+                    b_: 끝 날 인덱스(포함).
+                    _ser: 기관 일별 계열(루프 변수 고정용 기본값).
+                    _sec: 섹터 이름(루프 변수 고정용 기본값).
+                    _cap: 섹터 시총(억원, 루프 변수 고정용 기본값).
+
+                Returns:
+                    (가속도, 수익률 %). 수익률이나 시총이 없으면 None.
+                """
                 rr = comp_ret(mkts, _sec, a, b_)
                 if rr is None or not _cap:
                     return None
@@ -638,7 +787,11 @@ MIN_LAST_DAY_TV_RATIO = 0.5
 
 
 def check_market_presence(payload: dict) -> None:
-    """시장이 통째로 비었으면 **실패**다 — 없는 값을 건너뛰면 "검사 통과" 가 거짓이 된다."""
+    """시장이 통째로 비었으면 **실패**다 — 없는 값을 건너뛰면 "검사 통과" 가 거짓이 된다.
+
+    Args:
+        payload: ``payload.json`` 을 읽은 페이로드.
+    """
     secs, tv_days = payload["sectors"], len(payload["dates"])
     for m in payload["markets"]:
         cap = sum(payload["cap"].get(m, {}).get(s) or 0 for s in secs)
@@ -651,6 +804,13 @@ def check_market_presence(payload: dict) -> None:
 
 
 def layer_b(payload: dict, db: str | None, asof: "str | None" = None) -> None:
+    """B 층 — 페이로드와 DB 에서 들어온 것이 온전한지(기준일·커버리지·항등식·중복·단위) 본다.
+
+    Args:
+        payload: ``payload.json`` 을 읽은 페이로드.
+        db: DB 접속 문자열. None 이면 DB 대조를 건너뛰고 페이로드만 본다.
+        asof: 배치가 지정한 기준일(ISO 날짜). 있으면 DB 최신일 대신 이 날을 기준일로 본다.
+    """
     print("\nB. 데이터 — DB 에서 들어온 것이 온전한가")
     dates = payload["dates"]
     chk("B", "거래일 수", len(dates) >= 60, f"{len(dates)}일")
@@ -763,7 +923,7 @@ def layer_b(payload: dict, db: str | None, asof: "str | None" = None) -> None:
 TV_UNIT_BAND = (0.8, 1.25)
 
 
-def check_trade_value_units(cur, day: "str | None" = None, ph: str = "%s") -> None:
+def check_trade_value_units(cur: Any, day: "str | None" = None, ph: str = "%s") -> None:
     """단위 sanity — 페이로드의 거래대금(`acc_trde_qty × close`)이 보고된 거래대금과 **같은 단위**인가.
 
     예전엔 종목마다 ``|수량×종가 ÷ 거래대금 − 1| < 5%`` 인 비율이 90% 를 넘는지 봤다. 그건 **정의가
@@ -776,6 +936,11 @@ def check_trade_value_units(cur, day: "str | None" = None, ph: str = "%s") -> No
     단위가 묻는 것은 개별 종목의 근사 오차가 아니라 **배율**이다. 그래서 같은 행들의 합끼리
     비를 본다 — Σ(수량×종가)/1e6 ÷ Σ거래대금(백만원). 같은 실측에서 266일 전부 0.940~1.040
     (09-14 뒤 36일 0.969~1.032)이고, 단위 착오는 10³ 배다.
+
+    Args:
+        cur: DB-API 커서(sqlite3 또는 psycopg2).
+        day: 볼 기준일(ISO 날짜). None 이면 DB 최신일.
+        ph: SQL 자리표시자(sqlite 는 ``"?"``, Postgres 는 ``"%s"``).
     """
     # ``day`` 는 페이로드 기준일 — 재구성(--asof)에선 DB 최신일이 아니다. 없으면 DB 최신일.
     on = f"s.date={ph}" if day else "s.date=(SELECT max(date) FROM supply_demand)"
@@ -801,6 +966,13 @@ def window_blocks_identical(blocks: dict, n_dates: int) -> list[str]:
     두 키는 늘 시장이 달라 비교가 한 번도 일어나지 않았다(늘 통과, AUDIT_MASTER H-3). 그래서 시장별로 묶고 창을 숫자 순으로
     놓는다. 자료가 큰 창보다 짧으면 두 창이 같은 날들을 세어 같아도 버그가 아니고, 순매수가 전부 비었거나 0 이면 견줄
     값이 없어 건너뛴다.
+
+    Args:
+        blocks: numbers 데이터의 ``blocks``(``"<창>|<시장>"`` 키별 표).
+        n_dates: 페이로드 거래일 수.
+
+    Returns:
+        순매수 열이 똑같은 이웃 창 쌍 목록(``"<키> == <키>"``). 없으면 빈 목록.
     """
     by_mkt: dict[str, list[tuple[int, str]]] = {}
     for k in blocks:
@@ -830,6 +1002,11 @@ def layer_d(D: dict, P: dict, html: str) -> None:
       · 분모 집합 불일치 — 수익률은 지수 있는 시장만, 시총은 모든 시장(겹침 0인 섹터 2개)
       · 표 헤더 ≠ 셀 개수 — 같은 실수가 두 번(열이 한 칸씩 밀림)
       · 라벨 ≠ 실제 계산 — 민감도 config 는 바뀌는데 시뮬레이션은 동일
+
+    Args:
+        D: numbers.html 의 ``const D`` 데이터.
+        P: ``payload.json`` 을 읽은 페이로드.
+        html: numbers.html 본문(이 층에서는 쓰지 않는다).
     """
     print("\nD. 부류 — 두 값이 같은 집합·시점에서 나오는가")
 
@@ -959,6 +1136,9 @@ def layer_e(D: dict) -> None:
 
     ⚠️ 종목명·섹터명은 폭에 맞춰 `pad` 가 자른다(설계다). **숫자 열은 하나도
     잘리면 안 된다** — `-1,360` 이 `-1` 로 보이는 것이 이 검사의 표적이다.
+
+    Args:
+        D: numbers.html 의 ``const D`` 데이터.
     """
     print("\nE. 화면 — 그려진 글자가 값과 같은가")
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)),
@@ -973,6 +1153,16 @@ def layer_e(D: dict) -> None:
     bad_w, bad_v, seen = [], [], 0
 
     def cells(line: str, widths: list[int], i: int) -> str:
+        """그려진 줄에서 ``i`` 번째 열이 차지하는 칸의 글자를 꺼낸다(한글은 두 칸).
+
+        Args:
+            line: 그려진 표 한 줄.
+            widths: 열 폭 목록.
+            i: 열 번호.
+
+        Returns:
+            그 열 칸의 글자(앞뒤 공백 제거).
+        """
         a, w = FV.span_at(widths, i)
         cur, buf = 0, []
         for ch in line:
@@ -1149,11 +1339,21 @@ def layer_e(D: dict) -> None:
 LEDGER_WIDTHS = (48, 51, 71, 79, 80, 119, 120, 199)
 
 
-def comove_table(mo, windows, min_n: int, actors) -> tuple[dict, list[str]]:
+def comove_table(mo: Model, windows: tuple[int, ...], min_n: int,
+                 actors: tuple[tuple[str, str], ...]) -> tuple[dict, list[str]]:
     """시장×구간×주체의 (관측, 널) 음수쌍 비율[%]과 **못 잰 조합**.
 
     못 재는 것은 시장이 비어 상관을 낼 섹터가 2개 미만일 때다. 예전엔 ``None * 100`` 에서 검증 전체가
     트레이스백으로 죽었다. 건너뛰지 않고 호출자가 실패로 적게 돌려준다.
+
+    Args:
+        mo: 원장 화면 모델(``ledger_view.Model``). 시장·구간·주체 커서를 바꿔 가며 쓴다.
+        windows: 볼 구간들(거래일).
+        min_n: 이보다 짧은 구간은 건너뛴다.
+        actors: (주체 키, 한글 이름) 쌍들.
+
+    Returns:
+        (주체 한글 이름 → [(관측 %, 널 %, 시장, 구간)] , 못 잰 ``"시장/구간/주체"`` 목록).
     """
     obs: dict = {}
     empty: list[str] = []
@@ -1184,6 +1384,10 @@ def layer_g(P: dict, D: dict) -> None:
     ``flows`` 를 여기서 직접 더해 만들고(F 층과 같은 규율), 화면 값은 **그려진
     문자열을 다시 파싱해** 꺼낸다. 같은 함수를 두 번 부르면 같은 버그를 두 번
     통과시킨다.
+
+    Args:
+        P: ``payload.json`` 을 읽은 페이로드.
+        D: numbers.html 의 ``const D`` 데이터.
     """
     print("\nG. 원장 화면 — 값·그림·sw-flow 와의 대조")
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)),
@@ -1200,7 +1404,16 @@ def layer_g(P: dict, D: dict) -> None:
     dates, secs = P["dates"], P["sectors"]
 
     def span(line: str, a: int, w: int) -> str:
-        """줄에서 (시작 표시칸, 폭) 구간의 글자 — 한글 2칸을 센다."""
+        """줄에서 (시작 표시칸, 폭) 구간의 글자 — 한글 2칸을 센다.
+
+        Args:
+            line: 그려진 한 줄.
+            a: 시작 표시칸.
+            w: 폭(표시칸).
+
+        Returns:
+            그 구간의 글자(앞뒤 공백 제거).
+        """
         cur, buf = 0, []
         for ch in line:
             if a <= cur < a + w:
@@ -1209,10 +1422,30 @@ def layer_g(P: dict, D: dict) -> None:
         return "".join(buf).strip()
 
     def cells(line: str, widths: list[int], i: int) -> str:
+        """그려진 줄에서 ``i`` 번째 열 칸의 글자를 꺼낸다.
+
+        Args:
+            line: 그려진 한 줄.
+            widths: 열 폭 목록.
+            i: 열 번호.
+
+        Returns:
+            그 열 칸의 글자(앞뒤 공백 제거).
+        """
         return span(line, *FV.span_at(widths, i))
 
-    def series(mkts, sector, key, w):
-        """(시장들, 섹터)의 일별 계열 — **페이로드에서 직접** 더한다."""
+    def series(mkts: list[str], sector: str, key: str, w: int) -> list[float]:
+        """(시장들, 섹터)의 일별 계열 — **페이로드에서 직접** 더한다.
+
+        Args:
+            mkts: 합칠 시장들.
+            sector: 섹터 이름.
+            key: ``flows`` 의 열(주체 또는 ``"tv"``).
+            w: 끝에서 자를 거래일 수.
+
+        Returns:
+            마지막 ``w`` 거래일의 일별 합(억원).
+        """
         arr = [0.0] * len(dates)
         for m in mkts:
             c = P["flows"][m].get(sector)
@@ -1479,11 +1712,25 @@ def layer_g(P: dict, D: dict) -> None:
 
 
 def layer_c(D: dict, html: str) -> None:
+    """C 층 — numbers.html 표의 구조(열 정의 = 셀 개수)와 값이 정합한지 본다.
+
+    Args:
+        D: numbers.html 의 ``const D`` 데이터.
+        html: numbers.html 본문.
+    """
     print("\nC. 계산 — 표의 구조와 값이 정합한가")
     # ⚠️ 표가 둘 이상이므로 `rows.forEach` 로 찾으면 안 된다 — 종합 표(ctbl)가
     # 먼저 잡혀 본표(tbl)의 열 수와 어긋난다(실제로 한 번 오탐이 났다).
     # 각 표의 getElementById(...) 부터 t.append(tb) 까지를 구간으로 잡는다.
     def _cells(table_id: str) -> int:
+        """표 하나를 그리는 JS 구간에서 셀을 붙이는 호출(``x.append(``) 수를 센다.
+
+        Args:
+            table_id: 표의 DOM id(``"tbl"``·``"ctbl"`` 등).
+
+        Returns:
+            셀 호출 수. 구간을 못 찾으면 -1.
+        """
         m = re.search(
             r'getElementById\("' + table_id + r'"\)(.*?)\n\s*t\.append\(tb\)',
             html, re.S)
@@ -1557,6 +1804,10 @@ def layer_f(P: dict, db: str | None) -> None:
     ⚠️ 함정을 재현 쪽에서도 명시한다.
       · `supply_demand` 의 순매매는 **수량**이다 — 금액은 그날 종가를 곱해 만든다.
       · 수익률은 `flu_rt` 가 아니라 조정 종가 비다. 시총은 수정주가가 아니라 원 종가 × 주식수다.
+
+    Args:
+        P: ``payload.json`` 을 읽은 페이로드.
+        db: DB 접속 문자열. None 이면 건너뛴다.
     """
     print("\nF. 독립 재계산 — DB 원자료에서 다시 만든 값과 같은가")
     if not db:
@@ -1578,13 +1829,20 @@ def layer_f(P: dict, db: str | None) -> None:
     SRC = f"s.source={ph} AND s.date BETWEEN {ph} AND {ph}"
     args = ("kiwoom", d0, d1)
 
-    def cmp_abs(name, pairs, tol, min_n=1):
+    def cmp_abs(name: str, pairs: list[tuple[str, float | None, float | None]], tol: float,
+                min_n: int = 1) -> None:
         """(라벨, 페이로드값, 재계산값) 을 절대오차로 본다.
 
         **비교한 것이 없으면 실패다.** 예전엔 쌍이 0개여도 ``0/0 불일치`` 로 초록이었다 —
         페이로드가 비거나 SQL 이 아무것도 못 찾으면 이 층이 본 것이 없는데 통과로 읽힌다.
         ``min_n`` 은 양쪽 다 값이 있고 **둘 중 하나는 0 이 아닌** 쌍의 최소 개수다(전부 0 끼리의
         비교는 "DB 도 비었고 페이로드도 비었다" 와 구분되지 않는다).
+
+        Args:
+            name: 검사 이름.
+            pairs: (라벨, 페이로드값, 재계산값) 목록.
+            tol: 절대 허용오차.
+            min_n: 0 이 아닌 비교 쌍의 최소 개수.
         """
         bad, worst, live = [], 0.0, 0
         for label, x, y in pairs:
@@ -1680,7 +1938,16 @@ def layer_f(P: dict, db: str | None) -> None:
         if tpi & 256:
             rights_ex.setdefault(c, []).append((str(dt), r))
 
-    def shares_at(c: str, d: str):
+    def shares_at(c: str, d: str) -> float | None:
+        """그날 상장주식수 — ``d`` 이하 최신 스냅샷에 그 뒤 분할·병합·감자를 다시 센다.
+
+        Args:
+            c: 종목 코드.
+            d: 날짜(ISO).
+
+        Returns:
+            주식수. 스냅샷이 없거나 0 이하면 None.
+        """
         hist = sh_hist.get(c) or []
         k = bisect.bisect_right(hist, (d, float("inf"))) - 1
         if k < 0 or not hist[k][1] or hist[k][1] <= 0:
@@ -1691,7 +1958,17 @@ def layer_f(P: dict, db: str | None) -> None:
                 v /= 1.0 + r / 100.0
         return v
 
-    def cap_at(c: str, d: str, price):
+    def cap_at(c: str, d: str, price: float | None) -> float | None:
+        """원 종가 × 그날 주식수로 시총을 낸다.
+
+        Args:
+            c: 종목 코드.
+            d: 날짜(ISO).
+            price: 그날 원 종가(원).
+
+        Returns:
+            시총(원). 종가나 주식수가 없으면 None.
+        """
         sh = shares_at(c, d)
         return None if price is None or sh is None else price * sh
 
@@ -1958,10 +2235,16 @@ VF_KRX = (("거래소", "001"), ("코스닥", "101"))
 VF_UNIVERSE_GAP_MAX = 6.0
 
 
-def _f_universe_gap(cur, ph: str, d0: str, d1: str) -> None:
+def _f_universe_gap(cur: Any, ph: str, d0: str, d1: str) -> None:
     """유니버스 밖 거래대금 — **KRX 종합 거래대금 대비**. ``stocks`` 는 kind A(보통주)뿐이라 우선주·리츠 등은 DB 어느 표에도
     없다. 그래서 ``supply_demand`` 안에서 세면(위의 상장폐지 몫) 분모부터 좁다. ``sector_index`` 의 종합 행은 그 종목들까지 담은
     시장 전체라, 두 값의 차가 빠진 몫이다(2026-11-06 거래소 28.98조 − 27.94조 = 1.04조, 네이버 금융 시세 139종목 합과 일치).
+
+    Args:
+        cur: DB-API 커서.
+        ph: SQL 자리표시자.
+        d0: 구간 첫날(ISO).
+        d1: 구간 끝날(ISO).
     """
     try:
         cur.execute(f"SELECT code, sum(trade_value) FROM sector_index "
@@ -2019,6 +2302,15 @@ def external_skip_streak(folder: "str | None", asof: str, skip_mark: str = VF_SK
     VERIFY.txt 에 SKIP 표지가 있으면 센다, 대조 줄(``외부 참값:``)이 있으면 멈춘다. 둘 다 없는 폴더(잠정만 남은 날·
     DB 대조 없이 돈 검증·리포트가 없는 날)는 대조를 시도하지 않은 것이라 세지도 끊지도 않는다.
     네이버 대조(:func:`_vt_krx_truth`)도 표지만 바꿔 같은 규칙으로 센다.
+
+    Args:
+        folder: 검증 중인 리포트 폴더. None 이면 0 을 낸다.
+        asof: 이 리포트의 기준일(ISO). 이 날 미만의 옆 폴더만 본다.
+        skip_mark: VERIFY.txt 에서 SKIP 으로 셀 표지.
+        done_mark: 대조가 돌았다는 표지 — 만나면 멈춘다.
+
+    Returns:
+        최근부터 연달아 SKIP 한 폴더 수(최대 :data:`VF_SKIP_SCAN`).
     """
     if not folder:
         return 0
@@ -2042,7 +2334,12 @@ def external_skip_streak(folder: "str | None", asof: str, skip_mark: str = VF_SK
 
 
 def _external_skip(P: dict, why: str) -> None:
-    """외부 참값 대조를 건너뛴다 — 사유와 **연속 횟수**를 남기고, :data:`VF_SKIP_WARN` 회째부터 WARN."""
+    """외부 참값 대조를 건너뛴다 — 사유와 **연속 횟수**를 남기고, :data:`VF_SKIP_WARN` 회째부터 WARN.
+
+    Args:
+        P: 페이로드.
+        why: 건너뛴 사유.
+    """
     print(f"       {VF_SKIP_MARK} — {why}")
     streak = 1 + external_skip_streak(REPORT_DIR, P["dates"][-1])
     msg = f"{VF_SKIP_STREAK_MARK} {streak}회(이 리포트 포함, 확정 리포트만 센다)"
@@ -2054,19 +2351,33 @@ def _external_skip(P: dict, why: str) -> None:
 
 
 def cap_index_jumps(caps: dict, levels: dict) -> list:
-    """(날짜, 전 거래일 대비 시총/지수 비 변화[%]) — 시총과 지수가 다 있는 날끼리. ``caps``·``levels`` 는 {날짜: 값}."""
+    """(날짜, 전 거래일 대비 시총/지수 비 변화[%]) — 시총과 지수가 다 있는 날끼리. ``caps``·``levels`` 는 {날짜: 값}.
+
+    Args:
+        caps: {날짜: 시장 시총 합(억원)}.
+        levels: {날짜: 지수 종가}.
+
+    Returns:
+        (날짜, 비 변화 %) 목록 — 둘째 날부터.
+    """
     days = sorted(d for d, v in caps.items() if v and levels.get(d))
     ratio = [caps[d] / levels[d] for d in days]
     return [(d, (b / a - 1.0) * 100.0) for d, a, b in zip(days[1:], ratio, ratio[1:])]
 
 
-def _f_cap_index_ratio(P: dict, cur, ph: str, mcap: dict) -> None:
+def _f_cap_index_ratio(P: dict, cur: Any, ph: str, mcap: dict) -> None:
     """시장 시총 ÷ KRX 지수의 하루 변화 — 가격과 무관한 **주식수 쪽 점프**를 본다.
 
     둘이 같이 움직이므로 비는 거의 평평하다. 비가 하루에 튀면 시총의 주식수 쪽이 한꺼번에 바뀐 것이다 —
     2026-01-02(113종목 낡은 주식수 일괄 갱신) 코스닥 +10.5%, 07-09(주간 스냅샷 시작) +3.5%. 값이 틀렸다는 뜻은
     아니므로(그 스냅샷이 사실이다) 실패가 아니라 WARN 이고, 창 안의 옛 점프로 매일 울리지 않게 **기준일**만 경고한다.
     독립: 시총은 F 층이 원자료에서 다시 만든 것, 지수는 ``sector_index`` 다.
+
+    Args:
+        P: 페이로드.
+        cur: DB-API 커서.
+        ph: SQL 자리표시자.
+        mcap: {(시장, 날짜): 시총 합(억원)} — F 층이 원자료에서 다시 만든 것.
     """
     d1 = P["dates"][-1]
     for m, code in VF_KRX:
@@ -2093,8 +2404,17 @@ VF_BLOCK_SHARE_MIN = 0.01
 VF_BLOCK_MIN_COVER = 0.95
 
 
-def _f_block_suspects(P: dict, cur, ph: str, meta: dict, d1: str, bars: dict) -> None:
-    """분봉 밖 거래 큼 = DB 재계산 — 분봉 합·수량·종가에서 목록과 skip 을 다시 만든다. 옛 리포트(블록 없음)는 침묵."""
+def _f_block_suspects(P: dict, cur: Any, ph: str, meta: dict, d1: str, bars: dict) -> None:
+    """분봉 밖 거래 큼 = DB 재계산 — 분봉 합·수량·종가에서 목록과 skip 을 다시 만든다. 옛 리포트(블록 없음)는 침묵.
+
+    Args:
+        P: 페이로드.
+        cur: DB-API 커서.
+        ph: SQL 자리표시자.
+        meta: {종목 코드: (시장, 섹터)}.
+        d1: 기준일(ISO).
+        bars: {종목 코드: (거래량, 거래대금 백만원)} — 그날 일봉.
+    """
     got = (P.get("today") or {}).get("block_suspects")
     if got is None:
         return
@@ -2140,9 +2460,18 @@ def _f_block_suspects(P: dict, cur, ph: str, meta: dict, d1: str, bars: dict) ->
     chk("F", "분봉 밖 거래 큼 = DB 재계산(분봉 없음·미완이면 skip)", got.get("status") == "ok" and not bad, "; ".join(bad[:2]))
 
 
-def _f_today_context(P: dict, cur, ph: str, meta: dict, px: dict, cap_at) -> None:
+def _f_today_context(P: dict, cur: Any, ph: str, meta: dict, px: dict,
+                     cap_at: Callable[[str, str, float | None], float | None]) -> None:
     """F 층의 '오늘' 맥락 — KRX 지수 수익률·금액 근사 오차를 DB 에서 다시 재고(리뷰 7), 확정 모드면
     전 거래일의 자체 바구니를 **정규장 종가**(``regular_close``)로 다시 재어 KRX 지수와 맞춘다(리뷰 12, 외부 참값).
+
+    Args:
+        P: 페이로드.
+        cur: DB-API 커서.
+        ph: SQL 자리표시자.
+        meta: {종목 코드: (시장, 섹터)}.
+        px: {(종목 코드, 날짜): 원 종가(원) 또는 None}.
+        cap_at: (코드, 날짜, 원 종가) → 시총(원) 함수(F 층의 것).
     """
     T = P.get("today") or {}
     dates = P["dates"]
@@ -2277,8 +2606,18 @@ VT_MIN_LIVE = 0.25
 VT_DETAIL = ("fnnc_invt", "invtrt", "penfnd_etc")
 
 
-def _vt_series(P: dict, mks: list, sec: str, key: str):
-    """(시장들, 섹터, 주체)의 일별 순매수 — 소수 2자리. ``sector_flow._series`` 를 부르지 않는다."""
+def _vt_series(P: dict, mks: list, sec: str, key: str) -> list[float] | None:
+    """(시장들, 섹터, 주체)의 일별 순매수 — 소수 2자리. ``sector_flow._series`` 를 부르지 않는다.
+
+    Args:
+        P: 페이로드.
+        mks: 합칠 시장들.
+        sec: 섹터 이름.
+        key: 주체 키(``flows`` 또는 ``detail`` 의 열, ``"invpen"`` 은 투신+연기금).
+
+    Returns:
+        거래일 수 길이의 일별 순매수(억원, 소수 2자리). 그 열이 어느 시장에도 없으면 None.
+    """
     if key == "invpen":
         a = _vt_series(P, mks, sec, "invtrt")
         b = _vt_series(P, mks, sec, "penfnd_etc")
@@ -2291,8 +2630,16 @@ def _vt_series(P: dict, mks: list, sec: str, key: str):
     return [round(sum((a[i] or 0.0) for a in arrs), 2) for i in range(len(P["dates"]))]
 
 
-def _vt_pct(ser: list):
-    """마지막 값의 midrank 백분위 — 정렬 + 이분 탐색(producer 는 선형으로 센다)."""
+def _vt_pct(ser: list) -> float | None:
+    """마지막 값의 midrank 백분위 — 정렬 + 이분 탐색(producer 는 선형으로 센다).
+
+    Args:
+        ser: 일별 계열.
+
+    Returns:
+        최근 :data:`VT_LOOKBACK` 일 분포에서 마지막 값의 0~100 백분위. 표본이 2 미만이거나
+        0 이 아닌 날이 :data:`VT_MIN_LIVE` 몫에 못 미치면 None.
+    """
     import bisect  # noqa: PLC0415
     n = min(len(ser), VT_LOOKBACK)
     if n < 2:
@@ -2305,7 +2652,18 @@ def _vt_pct(ser: list):
     return 100.0 * (lo + (hi - lo - 1) / 2.0) / (n - 1)
 
 
-def _vt_ranks(P: dict, mks: list, actor: str, win: int):
+def _vt_ranks(P: dict, mks: list, actor: str, win: int) -> dict[str, int] | None:
+    """종목이 있는 섹터들을 ``win`` 일 순매수 합의 내림차순으로 순위 매긴다(동률은 섹터 이름 순).
+
+    Args:
+        P: 페이로드.
+        mks: 합칠 시장들.
+        actor: 주체 키.
+        win: 창(거래일).
+
+    Returns:
+        {섹터: 1 부터 센 순위}. 어느 섹터라도 계열이 없거나 짧으면 None.
+    """
     vals = {}
     for s in P["sectors"]:
         if not any((P.get("n_by_sector") or {}).get(m, {}).get(s) for m in mks):
@@ -2324,6 +2682,10 @@ def layer_t(P: dict, folder: "str | None" = None) -> None:
     1일 값은 일별 배열의 마지막 칸, 백분위는 그 1년 분포(정의는 위 상수), 시장 합계는 섹터 마지막 칸의 합,
     시장 수익률은 섹터 ``ret×retw`` 를 다시 가중한 것이다. producer 는 시장 합계·수익률을 **종목에서 바로**
     모으므로 경로가 다르다. 직전 대비는 옆 폴더의 직전 리포트가 있으면 그 순위까지 다시 센다.
+
+    Args:
+        P: 페이로드.
+        folder: 리포트 폴더. 있으면 옆 폴더의 직전·잠정 리포트와 대조한다.
     """
     print("\nT. 오늘 — 1일 값·1년 백분위·시장 합계·직전 리포트 대비")
     dates, mkts, secs = P["dates"], P["markets"], P["sectors"]
@@ -2547,10 +2909,28 @@ VT_KST = 9 * 3600
 
 
 def _vt_fp(Q: "dict | None") -> str:
+    """페이로드의 섹터 덮어쓰기 지문.
+
+    Args:
+        Q: 페이로드. None 이어도 된다.
+
+    Returns:
+        ``sector_override.fp``. 없으면 ``"none"``.
+    """
     return ((Q or {}).get("sector_override") or {}).get("fp") or "none"
 
 
-def _vt_extremes(Q: dict, mks: list, actor: str):
+def _vt_extremes(Q: dict, mks: list, actor: str) -> tuple[set[str], set[str]] | None:
+    """1일 1년 백분위가 극단(보이는 정수 ≥95 · ≤5)인 섹터들.
+
+    Args:
+        Q: 페이로드.
+        mks: 합칠 시장들.
+        actor: 주체 키.
+
+    Returns:
+        (상단 섹터 집합, 하단 섹터 집합). 그 시장이 페이로드에 없으면 None.
+    """
     if not set(mks) <= set(Q.get("markets") or []):
         return None
     hi, lo = set(), set()
@@ -2570,7 +2950,15 @@ def _vt_extremes(Q: dict, mks: list, actor: str):
 
 
 def _vt_final_diff(P: dict, prov: dict) -> dict:
-    """확정 ``P`` 와 잠정 ``prov`` 에서 다시 센 (바뀐 칸, 시장 합계, 1일 칸, 칸 수, 극단 들고 남)."""
+    """확정 ``P`` 와 잠정 ``prov`` 에서 다시 센 (바뀐 칸, 시장 합계, 1일 칸, 칸 수, 극단 들고 남).
+
+    Args:
+        P: 확정 페이로드.
+        prov: 옆 폴더의 잠정 페이로드.
+
+    Returns:
+        ``changed``·``totals``·``cells``·``n_cells``·``ext`` 키의 사전(값은 억원).
+    """
     changed, totals, cells, n_cells = {}, {}, {}, 0
     for m in P["markets"]:
         for a in VT_FD_ACTORS:
@@ -2598,8 +2986,17 @@ def _vt_final_diff(P: dict, prov: dict) -> dict:
             "ext": _vt_ext_moves(P, lambda mk, mks, a: _vt_extremes(prov, mks, a))}
 
 
-def _vt_ext_moves(P: dict, prov_lists) -> dict:
-    """``prov_lists(시장 키, 시장들, 주체)`` 가 주는 잠정 극단 목록 대비 ``P`` 의 들고 남."""
+def _vt_ext_moves(P: dict,
+                  prov_lists: Callable[[str, list[str], str], tuple[set[str], set[str]] | None]) -> dict:
+    """``prov_lists(시장 키, 시장들, 주체)`` 가 주는 잠정 극단 목록 대비 ``P`` 의 들고 남.
+
+    Args:
+        P: 확정 페이로드.
+        prov_lists: (시장 키, 시장들, 주체) → 잠정 (상단, 하단) 섹터 집합 또는 None.
+
+    Returns:
+        {시장 키: {주체: {``hi_in``·``hi_out``·``lo_in``·``lo_out``: 섹터 목록}}} — 들고 남이 있는 칸만.
+    """
     ext: dict = {}
     for mk, mks in [("전체", list(P["markets"]))] + [(m, [m]) for m in P["markets"]]:
         for a in VT_EXT_ACTORS:
@@ -2617,6 +3014,13 @@ def _vt_fd_self(Q: dict, F: dict) -> list:
     """잠정 없이도 보이는 어긋남 — 기록 안(``cells_1d`` ↔ 1일 ``changed`` ↔ 시장 합계)과 페이로드 ``Q`` 대비.
 
     생산자 ``_record_mismatch`` 의 짝이다. 정의를 그쪽 코드에서 읽지 않는다.
+
+    Args:
+        Q: 확정 페이로드.
+        F: 그 페이로드의 ``final_diff`` 기록.
+
+    Returns:
+        어긋남 설명 목록. 없으면 빈 목록.
     """
     bad, rows, tol = [], F.get("changed") or [], F.get("tol", VT_FD_TOL)
     wins = F.get("windows") or list(VT_FD_WINS)
@@ -2696,7 +3100,17 @@ def _vt_fd_self(Q: dict, F: dict) -> list:
     return bad
 
 
-def _vt_close(a, b, tol: float) -> bool:
+def _vt_close(a: float | None, b: float | None, tol: float) -> bool:
+    """둘 다 결측이거나, 둘 다 값이 있고 차이가 ``tol`` 이하인가.
+
+    Args:
+        a: 첫 값.
+        b: 둘째 값.
+        tol: 절대 허용오차.
+
+    Returns:
+        같다고 볼 수 있으면 True.
+    """
     return (a is None) == (b is None) and (a is None or abs(a - b) <= tol)
 
 
@@ -2711,6 +3125,14 @@ VT_STK_CUT, VT_STK_TOL, VT_STK_CAP, VT_STK_MIN = 80.0, 0.5, 200, 6
 
 
 def _vt_win1(Q: dict) -> dict:
+    """종목별 1일 집계를 모은다(시장·섹터가 있는 종목만).
+
+    Args:
+        Q: 페이로드.
+
+    Returns:
+        {종목 코드: (시장, 섹터, 종목명, 1일 집계 사전)}.
+    """
     out = {}
     for code, r in (Q.get("names") or {}).items():
         w = (r.get("win") or {}).get("1")
@@ -2720,6 +3142,14 @@ def _vt_win1(Q: dict) -> dict:
 
 
 def _vt_stk_drivers(w1: dict) -> set:
+    """(시장, 섹터)마다 1일 |기관| 큰 순 누적 기여율이 :data:`VT_STK_CUT` % 를 처음 넘긴 종목까지 고른다.
+
+    Args:
+        w1: :func:`_vt_win1` 의 결과.
+
+    Returns:
+        고른 종목 코드 집합(넘긴 행 포함).
+    """
     groups: dict = {}
     for code, (m, s, _n, w) in w1.items():
         groups.setdefault((m, s), []).append((abs(w.get("inst") or 0.0), code))
@@ -2738,6 +3168,14 @@ def _vt_stk_drivers(w1: dict) -> set:
 
 
 def _vt_stk_members(Q: dict) -> dict:
+    """(시장, 섹터)별 종목 코드 집합.
+
+    Args:
+        Q: 페이로드.
+
+    Returns:
+        {(시장, 섹터): 종목 코드 집합}.
+    """
     out: dict = {}
     for code, r in (Q.get("names") or {}).items():
         out.setdefault((r.get("market"), r.get("sector")), set()).add(code)
@@ -2747,7 +3185,16 @@ def _vt_stk_members(Q: dict) -> dict:
 def _vt_stock_diff(P: dict, prov: dict) -> "dict | None":
     """확정 ``P`` 와 잠정 ``prov`` 에서 다시 센 종목(기관상위) 행·요약 — ``final_diff["stocks"]`` 와 같은 정의.
 
-    어느 쪽이든 1일 종목 칸이 하나도 없으면(옛 형식 게시본) ``None`` — 종목 층을 말할 수 없다."""
+    어느 쪽이든 1일 종목 칸이 하나도 없으면(옛 형식 게시본) ``None`` — 종목 층을 말할 수 없다.
+
+    Args:
+        P: 확정 페이로드.
+        prov: 옆 폴더의 잠정 페이로드.
+
+    Returns:
+        ``n_stocks``·``n_cells``·``rel_median_pct``·``flips``·``top3_kept``·``top3_lists``·``n_rows``·
+        ``dropped_sectors``·``rows`` 키의 사전. 1일 종목 칸이 없으면 None.
+    """
     new1, old1 = _vt_win1(P), _vt_win1(prov)
     if not new1 or not old1:
         return None
@@ -2801,7 +3248,13 @@ def _vt_stock_diff(P: dict, prov: dict) -> "dict | None":
 
 
 def _vt_stock_final_check(P: dict, prov: dict, F: dict) -> None:
-    """확정 리포트의 ``final_diff["stocks"]`` 를 옆 잠정 리포트에서 다시 세어 대조한다."""
+    """확정 리포트의 ``final_diff["stocks"]`` 를 옆 잠정 리포트에서 다시 세어 대조한다.
+
+    Args:
+        P: 확정 페이로드.
+        prov: 옆 폴더의 잠정 페이로드.
+        F: 확정 페이로드의 ``final_diff`` 기록.
+    """
     S = F.get("stocks")
     W = _vt_stock_diff(P, prov)
     if W is None:
@@ -2831,7 +3284,14 @@ def _vt_stock_final_check(P: dict, prov: dict, F: dict) -> None:
 
 
 def _vt_heads(Q: dict) -> dict:
-    """(시장, 섹터, 주체, 창) → 순매수 — 잠정 대비가 보는 칸 전부."""
+    """(시장, 섹터, 주체, 창) → 순매수 — 잠정 대비가 보는 칸 전부.
+
+    Args:
+        Q: 페이로드.
+
+    Returns:
+        {(시장, 섹터, 주체, 창): 창 합 순매수(억원, 소수 2자리)}.
+    """
     out = {}
     for m in Q.get("markets") or []:
         for s in Q["sectors"]:
@@ -2845,11 +3305,27 @@ def _vt_heads(Q: dict) -> dict:
 
 
 def _vt_stk_cells(Q: dict) -> tuple:
-    """종목 층이 페이로드에서 읽는 것 — 종목별 (시장, 섹터, 네 주체 1일 칸)과 (시장, 섹터) 구성."""
+    """종목 층이 페이로드에서 읽는 것 — 종목별 (시장, 섹터, 네 주체 1일 칸)과 (시장, 섹터) 구성.
+
+    Args:
+        Q: 페이로드.
+
+    Returns:
+        ({종목 코드: (시장, 섹터, 주체별 1일 값 목록)}, {(시장, 섹터): 종목 코드 집합}).
+    """
     return ({c: (m, s, [w.get(a) for a in VT_STK_ACTORS]) for c, (m, s, _n, w) in _vt_win1(Q).items()}, _vt_stk_members(Q))
 
 
 def _vt_same_as_first_final(P: dict, prov: dict) -> bool:
+    """재시도한 확정 ``P`` 의 값이 옆 폴더의 첫 확정 ``prov`` 와 그대로인가.
+
+    Args:
+        P: 이번 확정 페이로드.
+        prov: 옆 폴더의 첫 확정 페이로드.
+
+    Returns:
+        섹터 칸·극단 목록(첫 확정에 종목 층이 있으면 종목 칸까지)이 같으면 True.
+    """
     if isinstance((prov.get("final_diff") or {}).get("stocks"), dict) and _vt_stk_cells(P) != _vt_stk_cells(prov):
         return False
     return _vt_heads(P) == _vt_heads(prov) and not _vt_final_diff(P, prov)["ext"]
@@ -2871,6 +3347,13 @@ def _vt_failed_record_why(sib: str, S: dict) -> "str | None":
 
     진짜 잠정과 다시 세어 통과한 ``OK`` 줄이 있고, 잠정 대비 ``FAIL`` 이 없어야 한다. 예외는 ``VT_CHECK_VALUES`` 가
     적은 건수 = 기록의 경계 칸 수일 때뿐 — 2026-11-09 전 코드의 거짓 실패다.
+
+    Args:
+        sib: 옆 기준일 폴더.
+        S: 그 폴더 페이로드의 ``final_diff`` 기록.
+
+    Returns:
+        믿지 말아야 할 이유(검사 이름 등). 믿어도 되면 None.
     """
     path = os.path.join(sib, "VERIFY_FAILED.txt")
     if not os.path.isfile(path):
@@ -2895,13 +3378,28 @@ def _vt_failed_record_why(sib: str, S: dict) -> "str | None":
 
 
 def _vt_filtered(S: dict) -> dict:
-    """옛 코드의 경계 칸(|차| = 문턱)을 뺀 기록 — 잇는 쪽이 이렇게 거른다."""
+    """옛 코드의 경계 칸(|차| = 문턱)을 뺀 기록 — 잇는 쪽이 이렇게 거른다.
+
+    Args:
+        S: ``final_diff`` 기록.
+
+    Returns:
+        ``changed``·``n_changed`` 만 바꾼 사본.
+    """
     rows = [r for r in S.get("changed") or [] if r.get("diff") is None or abs(r["diff"]) > VT_FD_TOL]
     return {**S, "changed": rows, "n_changed": len(rows)}
 
 
 def _vt_nothing_to_inherit(prov: dict, sib: str) -> bool:
-    """옆 폴더가 이미 확정인데 이을 수 없다 — 기록이 없거나, 확정끼리 견줬거나, 검증에 걸렸거나, 자기 안에서 어긋난다."""
+    """옆 폴더가 이미 확정인데 이을 수 없다 — 기록이 없거나, 확정끼리 견줬거나, 검증에 걸렸거나, 자기 안에서 어긋난다.
+
+    Args:
+        prov: 옆 폴더의 페이로드.
+        sib: 옆 기준일 폴더.
+
+    Returns:
+        이을 기록이 없으면 True. 옆 폴더가 잠정이면 False.
+    """
     S = prov.get("final_diff")
     if not prov.get("final"):
         return False
@@ -2911,12 +3409,29 @@ def _vt_nothing_to_inherit(prov: dict, sib: str) -> bool:
 
 
 def _vt_kst_mtime(path: str) -> str:
+    """파일 수정 시각을 KST 로 적는다.
+
+    Args:
+        path: 파일 경로.
+
+    Returns:
+        ``"YYYY-MM-DD HH:MM"`` (KST).
+    """
     from datetime import datetime, timezone  # noqa: PLC0415
     return datetime.fromtimestamp(os.path.getmtime(path) + VT_KST, timezone.utc).strftime("%Y-%m-%d %H:%M")
 
 
 def _vt_rebased(P: dict, S: dict, prov: dict) -> dict:
-    """값이 또 바뀐 재시도의 재계산 — 기록의 잠정 열 대 ``P`` 의 1일 칸(``_vt_final_diff`` 와 같은 꼴)."""
+    """값이 또 바뀐 재시도의 재계산 — 기록의 잠정 열 대 ``P`` 의 1일 칸(``_vt_final_diff`` 와 같은 꼴).
+
+    Args:
+        P: 이번 확정 페이로드.
+        S: 첫 확정의 ``final_diff`` 기록(경계 칸을 거른 것).
+        prov: 옆 폴더의 첫 확정 페이로드.
+
+    Returns:
+        ``changed``·``totals``·``cells``·``n_cells``·``ext`` 키의 사전(1일 창만).
+    """
     prov_col = {tuple(c[:3]): c[3] for c in S.get("cells_1d") or []}
     changed, totals, cells, n_cells = {}, {}, {}, 0
     for m in P["markets"]:
@@ -2938,7 +3453,17 @@ def _vt_rebased(P: dict, S: dict, prov: dict) -> dict:
             totals[(m, a, 1)] = (to, tn)
     moved = S.get("extremes_change") or {}
 
-    def prov_lists(mk, mks, a):
+    def prov_lists(mk: str, mks: list[str], a: str) -> tuple[set[str], set[str]] | None:
+        """첫 확정의 극단 목록에서 그 기록의 들고 남을 되돌려 잠정 시점의 목록을 낸다.
+
+        Args:
+            mk: 시장 키.
+            mks: 합칠 시장들.
+            a: 주체 키.
+
+        Returns:
+            잠정 시점의 (상단, 하단) 섹터 집합. 시장이 없으면 None.
+        """
         was = _vt_extremes(prov, mks, a)
         if was is None:
             return None
@@ -2951,7 +3476,15 @@ def _vt_rebased(P: dict, S: dict, prov: dict) -> dict:
 
 
 def _vt_inherited(P: dict, F: dict, prov: dict, sib: str, spath: str) -> None:
-    """옆 폴더가 이미 확정이다 — 확정끼리 견주지 않고 믿을 만한 첫 확정의 기록에서 이었는가."""
+    """옆 폴더가 이미 확정이다 — 확정끼리 견주지 않고 믿을 만한 첫 확정의 기록에서 이었는가.
+
+    Args:
+        P: 이번 확정 페이로드.
+        F: 이번 페이로드의 ``final_diff`` 기록.
+        prov: 옆 폴더의 첫 확정 페이로드.
+        sib: 옆 기준일 폴더.
+        spath: 옆 폴더의 ``payload.json`` 경로.
+    """
     S = prov.get("final_diff")
     S = S if isinstance(S, dict) else {}
     why = (_vt_failed_record_why(sib, S) or "; ".join(_vt_fd_self(prov, _vt_filtered(S))[:2])) if S else "기록 없음"
@@ -2982,6 +3515,12 @@ def _vt_inherited(P: dict, F: dict, prov: dict, sib: str, spath: str) -> None:
 
 
 def _vt_final_json(F: dict, folder: str) -> None:
+    """폴더의 ``final_diff.json`` 이 있으면 페이로드의 ``final_diff`` 와 같은지 본다.
+
+    Args:
+        F: 페이로드의 ``final_diff`` 기록.
+        folder: 리포트 폴더.
+    """
     fj = os.path.join(folder, "final_diff.json")
     if os.path.isfile(fj):
         try:
@@ -2992,7 +3531,16 @@ def _vt_final_json(F: dict, folder: str) -> None:
 
 
 def _vt_recount_bad(P: dict, F: dict, W: dict) -> list:
-    """``final_diff`` ``F`` 의 바뀐 칸·칸 수·시장 합계·1일 칸이 다시 센 ``W`` 와 다른 곳."""
+    """``final_diff`` ``F`` 의 바뀐 칸·칸 수·시장 합계·1일 칸이 다시 센 ``W`` 와 다른 곳.
+
+    Args:
+        P: 확정 페이로드.
+        F: 그 페이로드의 ``final_diff`` 기록.
+        W: :func:`_vt_final_diff` 나 :func:`_vt_rebased` 로 다시 센 것.
+
+    Returns:
+        어긋남 설명 목록. 없으면 빈 목록.
+    """
     bad = []
     got = {(r["market"], r["sector"], r["actor"], r["win"]): r for r in F.get("changed") or []}
     if set(got) != set(W["changed"]):
@@ -3024,6 +3572,14 @@ def _vt_recount_bad(P: dict, F: dict, W: dict) -> list:
 
 
 def _vt_final_vs_provisional(P: dict, folder: "str | None") -> None:
+    """확정 리포트의 잠정 대비(``final_diff``)를 바꿔 끼울 옆 폴더의 잠정 리포트에서 다시 세어 대조한다.
+
+    옆 폴더가 이미 확정이면 첫 확정의 기록을 이었는지(:func:`_vt_inherited`)를 본다. 잠정이거나 폴더가 없으면 건너뛴다.
+
+    Args:
+        P: 페이로드.
+        folder: 리포트 폴더(``<기준일>.building.<pid>``).
+    """
     F = P.get("final_diff")
     if not P.get("final") or not folder:
         return
@@ -3079,14 +3635,31 @@ VT_SEED_DIR = ".revision_seed"
 VT_SEED_LABEL = "시드: 아카이브 18:10 게시본 대 확정 재구성"
 
 
-def _vt_usable(fd, date: str):
+def _vt_usable(fd: Any, date: str) -> dict | None:
+    """잠정 대비 기록이 수정 폭 집계에 쓸 만한가 — 잠정과 견줬고 1일 칸이 있고 그날 잠정이 견줌 대상이어야 한다.
+
+    Args:
+        fd: ``final_diff`` 기록(사전이 아닐 수도 있다).
+        date: 그 기록의 기준일(ISO).
+
+    Returns:
+        쓸 만하면 ``fd`` 그대로, 아니면 None.
+    """
     if not isinstance(fd, dict) or fd.get("base_final") or fd.get("cells_1d") is None:
         return None
     return fd if str(fd.get("base_built") or "")[:10] == date else None
 
 
-def _vt_rev_cells(root: str, date: str):
-    """(잠정 대비 기록, 시드인가) — 확정 폴더의 기록이 먼저, 없으면 시드. 못 쓰면 (None, False)."""
+def _vt_rev_cells(root: str, date: str) -> tuple[dict | None, bool]:
+    """(잠정 대비 기록, 시드인가) — 확정 폴더의 기록이 먼저, 없으면 시드. 못 쓰면 (None, False).
+
+    Args:
+        root: 리포트 루트 폴더.
+        date: 볼 기준일(ISO).
+
+    Returns:
+        (쓸 만한 기록 또는 None, 시드에서 왔는가).
+    """
     d = os.path.join(root, date)
     if os.path.isfile(os.path.join(d, "FINAL.txt")) and not os.path.isfile(os.path.join(d, "VERIFY_FAILED.txt")):
         for name in ("final_diff.json", "payload.json"):
@@ -3115,7 +3688,14 @@ def _vt_rev_cells(root: str, date: str):
 
 
 def _vt_top3(cells: list) -> tuple[int, int]:
-    """(유지, 목록 수) — (시장·전체, 주체)마다 잠정 상위 3 ∩ 확정 상위 3."""
+    """(유지, 목록 수) — (시장·전체, 주체)마다 잠정 상위 3 ∩ 확정 상위 3.
+
+    Args:
+        cells: ``cells_1d`` 행들 — (시장, 섹터, 주체, 잠정값, 확정값).
+
+    Returns:
+        (두 상위 3 에 다 든 섹터 수의 합, 센 목록 수).
+    """
     vals: dict = {}
     bad: set = set()
     mkts = sorted({c[0] for c in cells})
@@ -3150,6 +3730,12 @@ def _vt_top3(cells: list) -> tuple[int, int]:
 
 
 def _vt_revision_check(P: dict, folder: "str | None") -> None:
+    """``revision_stats``(잠정→확정 수정 폭)를 옆 폴더들의 확정 기록·시드에서 다시 세어 대조한다.
+
+    Args:
+        P: 페이로드.
+        folder: 리포트 폴더. 없으면 건너뛴다.
+    """
     R = P.get("revision_stats")
     if not isinstance(R, dict) or not folder:
         return
@@ -3201,7 +3787,12 @@ def _vt_revision_check(P: dict, folder: "str | None") -> None:
 
 
 def _vt_stock_rev_check(R: dict, found: list) -> None:
-    """종목(기관상위) 집계 — 일별 ``final_diff["stocks"]`` 요약(칸·뒤집힘·유지는 합, 중앙값은 일별 중앙값의 중앙값)."""
+    """종목(기관상위) 집계 — 일별 ``final_diff["stocks"]`` 요약(칸·뒤집힘·유지는 합, 중앙값은 일별 중앙값의 중앙값).
+
+    Args:
+        R: 페이로드의 ``revision_stats``.
+        found: (기준일, 쓸 만한 ``final_diff`` 기록) 목록.
+    """
     sd, meds, sc, fl, kp, ls = 0, [], 0, 0, 0, 0
     for _d, fd in found:
         S = fd.get("stocks")
@@ -3237,7 +3828,14 @@ VT_RECENT_ACTORS = ("inst", "invpen", "forgn")
 
 
 def _vt_rarity(s: list) -> dict:
-    """순위는 정렬 + 이분 탐색, 더 큰 날은 오늘에서 거꾸로 훑는다(producer 는 앞에서 모은다)."""
+    """순위는 정렬 + 이분 탐색, 더 큰 날은 오늘에서 거꾸로 훑는다(producer 는 앞에서 모은다).
+
+    Args:
+        s: 시장 일별 배열(끝이 오늘).
+
+    Returns:
+        ``rank``(같은 방향 순위)·``n``(날 수)·``last_more``(더 큰 날까지 거래일 거리) 키의 사전.
+    """
     import bisect  # noqa: PLC0415
     n, cur = len(s), s[-1]
     if n < 2 or not cur or _vt_pct(s) is None:
@@ -3249,6 +3847,11 @@ def _vt_rarity(s: list) -> dict:
 
 
 def _vt_rarity_check(P: dict) -> None:
+    """'오늘 한 장' — 시장 일별 배열·같은 방향 순위·더 큰 날 거리·섹터 최근 20일 배열을 다시 센다.
+
+    Args:
+        P: 페이로드.
+    """
     T = P.get("today") or {}
     n = len(P["dates"])
     lb = min(n, VT_LOOKBACK)
@@ -3304,7 +3907,15 @@ VT_STREAK_ACTORS = ("inst", "invpen", "forgn", "indiv", "etc")
 
 
 def _vt_streak(ser: list, gross: list) -> dict:
-    """뒤에서부터 같은 부호를 센다(producer 는 앞에서 이어 센다). 백분위는 정렬 + 이분 탐색."""
+    """뒤에서부터 같은 부호를 센다(producer 는 앞에서 이어 센다). 백분위는 정렬 + 이분 탐색.
+
+    Args:
+        ser: 일별 순매수(억원).
+        gross: 같은 날들의 |순매수| 합(억원) — 부호를 세는 크기 문턱의 분모.
+
+    Returns:
+        ``sign``·``days``(연속 일수)·``sum``(연속 누적, 억원)·``pct``(연속 길이의 1년 백분위)·``times`` 키의 사전.
+    """
     import bisect  # noqa: PLC0415
     sg = [((v > 0) - (v < 0)) if g and abs(v) >= VT_STREAK_EPS * g else 0 for v, g in zip(ser, gross)]
     lens = []
@@ -3329,6 +3940,11 @@ def _vt_streak(ser: list, gross: list) -> dict:
 
 
 def _vt_streak_check(P: dict) -> None:
+    """``today.streaks``(연속 순매매)를 일별 배열에서 시장 합계·섹터·최장 섹터까지 다시 센다.
+
+    Args:
+        P: 페이로드.
+    """
     T = P.get("today") or {}
     S = T.get("streaks")
     chk("T", "연속 순매매 블록(today.streaks)이 있는가", isinstance(S, dict))
@@ -3338,7 +3954,17 @@ def _vt_streak_check(P: dict) -> None:
     nb = P.get("n_by_sector") or {}
     bad_m, bad_s, bad_l = [], [], []
 
-    def same(got, want, tol_sum):
+    def same(got: Any, want: dict, tol_sum: float) -> bool:
+        """실린 연속 칸이 다시 센 것과 같은가.
+
+        Args:
+            got: 페이로드의 연속 칸(사전이 아닐 수도 있다).
+            want: :func:`_vt_streak` 의 결과.
+            tol_sum: 누적 금액의 허용오차(억원).
+
+        Returns:
+            부호·일수·누적·백분위·횟수가 다 맞으면 True.
+        """
         return (isinstance(got, dict) and got.get("sign") == want["sign"] and got.get("days") == want["days"]
                 and abs((got.get("sum") or 0.0) - want["sum"]) <= tol_sum and _vt_close(got.get("pct"), want["pct"], 0.051)
                 and got.get("times") == want["times"])
@@ -3388,11 +4014,27 @@ VT_DAY_TOL = 0.006
 
 
 def _vt_visible(p: float) -> int:
+    """화면에 보이는 정수 %ile — 소수 1자리로 반올림한 뒤 반올림해 정수로 적는 규칙.
+
+    Args:
+        p: 백분위.
+
+    Returns:
+        보이는 정수(예: 94.5 → 95).
+    """
     return int(math.floor(round(p, 1) + 0.5 + 1e-9))
 
 
 def _vt_extreme_days(ser: list, hi: bool) -> int:
-    """그날까지의 일별 값으로 날마다 다시 잰 %ile 이 같은 쪽 극단인 연속 일수 — 앞에서 전부 세고 끝에서 읽는다."""
+    """그날까지의 일별 값으로 날마다 다시 잰 %ile 이 같은 쪽 극단인 연속 일수 — 앞에서 전부 세고 끝에서 읽는다.
+
+    Args:
+        ser: 일별 계열(마지막 칸이 오늘).
+        hi: 상단(≥95)을 세면 True, 하단(≤5)을 세면 False.
+
+    Returns:
+        오늘까지 이어진 극단 일수.
+    """
     run = 0
     for i in range(1, len(ser)):                     # 마지막 칸이 오늘
         p = _vt_pct(ser[:i + 1])
@@ -3402,7 +4044,11 @@ def _vt_extreme_days(ser: list, hi: bool) -> int:
 
 
 def _vt_day_change_check(P: dict) -> None:
-    """``today.day_change`` — 극단 지속 일수와 어제와 부호가 바뀐 섹터를 일별 배열에서 다시 센다."""
+    """``today.day_change`` — 극단 지속 일수와 어제와 부호가 바뀐 섹터를 일별 배열에서 다시 센다.
+
+    Args:
+        P: 페이로드.
+    """
     DC = (P.get("today") or {}).get("day_change")
     chk("T", "하루 단위 변화 블록(today.day_change)이 있는가", isinstance(DC, dict))
     if not isinstance(DC, dict):
@@ -3454,7 +4100,11 @@ def _vt_day_change_check(P: dict) -> None:
 
 
 def _vt_concentration_check(P: dict) -> None:
-    """``today.concentration`` — 거래대금 집중을 종목 1일 값과 일별 배열에서 다시 센다."""
+    """``today.concentration`` — 거래대금 집중을 종목 1일 값과 일별 배열에서 다시 센다.
+
+    Args:
+        P: 페이로드.
+    """
     C = (P.get("today") or {}).get("concentration")
     chk("T", "거래대금 집중 블록(today.concentration)이 있는가", isinstance(C, dict))
     if not isinstance(C, dict):
@@ -3514,7 +4164,13 @@ VT_KRX_LEAK_KEYS = ("official", "approx", "diff", "rows")
 
 
 def _vt_krx_skip(P: dict, folder: "str | None", why: str) -> None:
-    """네이버 대조를 건너뛴다 — 사유와 연속 횟수를 남기고 :data:`VF_SKIP_WARN` 회째부터 WARN(실패가 아니다)."""
+    """네이버 대조를 건너뛴다 — 사유와 연속 횟수를 남기고 :data:`VF_SKIP_WARN` 회째부터 WARN(실패가 아니다).
+
+    Args:
+        P: 페이로드.
+        folder: 리포트 폴더(옆 폴더의 VERIFY.txt 를 센다).
+        why: 건너뛴 사유.
+    """
     print(f"       {VT_SKIP_MARK} — {why}")
     streak = 1 + external_skip_streak(folder, P["dates"][-1], VT_SKIP_MARK, VT_DONE_MARK)
     msg = f"{VT_SKIP_STREAK_MARK} {streak}회(이 리포트 포함)"
@@ -3532,6 +4188,10 @@ def _vt_krx_truth(P: dict, folder: "str | None") -> None:
     시장 합계 오차·게이트·부호 반대·칩 판정(``hot``)을 따로 다시 센다. 기능이 꺼진 리포트(파일도 블록도 없음)는
     침묵, skip 블록은 SKIP 한 줄이고 연속이면 경고다 — 실패가 아니다(망·로그인 장벽은 리포트 품질이 아니다).
     파일은 있는데 블록이 없거나 수가 안 맞거나 공표 수치가 블록에 새면 실패다.
+
+    Args:
+        P: 페이로드.
+        folder: 리포트 폴더(``krx_truth.json`` 을 찾는다).
     """
     T = P.get("today") or {}
     kt = T.get("krx_truth")
@@ -3743,6 +4403,13 @@ def _w_oneday(D: dict, P: dict, out: dict, node: str, folder: str) -> None:
 
     요약 문장은 TUI 첫 화면·다이제스트가 같은 함수로 쓴다 — 셋이 같은 숫자를 말하는지 여기서 본다. 값 자체(순위·더 큰 날·
     같은 길이 횟수)는 T 층이 일별 배열에서 다시 센다. 부호는 웹 `−` 를 `-` 로 맞춘 뒤 견준다.
+
+    Args:
+        D: numbers.html 의 ``const D`` 데이터.
+        P: 페이로드.
+        out: numbers.html 을 node 로 그려 떠 온 결과(``_W_PROBE_NUMBERS``).
+        node: node 실행 파일 경로.
+        folder: 리포트 폴더(viewer.html 을 찾는다).
     """
     from sectorflow import summary as SUM
     T = D.get("today") or {}
@@ -3792,19 +4459,45 @@ def _w_oneday(D: dict, P: dict, out: dict, node: str, folder: str) -> None:
 
 
 def _w_viewer_expect(P: dict, w: int, m: str) -> dict:
-    """뷰어가 그릴 글자 — **템플릿 JS 를 읽지 않고** 페이로드에서 다시 계산한다(구간말 월 시총, 얇은 섹터 무관)."""
+    """뷰어가 그릴 글자 — **템플릿 JS 를 읽지 않고** 페이로드에서 다시 계산한다(구간말 월 시총, 얇은 섹터 무관).
+
+    Args:
+        P: 페이로드.
+        w: 창(거래일).
+        m: 시장 키(``"전체"`` 또는 시장 이름).
+
+    Returns:
+        ``tot``(시장 합계, 주체·tv 별)·``sec``(섹터별 주체·tv 합과 ``cap``) 키의 사전(억원).
+    """
     nd = len(P["dates"])
     i0, i1 = nd - w, nd - 1
     mks = list(P["markets"]) if m == "전체" else [m]
     ym = P["dates"][i1][:7]
     nb = P.get("n_by_sector") or {}
 
-    def tot(sec, k):
+    def tot(sec: str, k: str) -> float:
+        """섹터의 창 합 — 상쇄된 잔차(|합| < 1e-6)는 0.0 으로 지운다.
+
+        Args:
+            sec: 섹터 이름.
+            k: ``flows`` 의 열(주체 또는 ``"tv"``).
+
+        Returns:
+            창 합(억원).
+        """
         # 잔차 제거는 뷰어 `Z`·블록 `sector_numbers.zsum` 과 같은 문턱 — 상쇄된 0 의 부호를 맞춘다.
         t = sum(sum(((P["flows"].get(mk) or {}).get(sec) or {}).get(k, [0.0] * nd)[i0:i1 + 1]) for mk in mks)
         return 0.0 if abs(t) < 1e-6 else t
 
-    def cap(sec):
+    def cap(sec: str) -> float:
+        """섹터의 구간말 월 시총 합 — 그 달 칸이 없으면 기간말 시총으로 메운다.
+
+        Args:
+            sec: 섹터 이름.
+
+        Returns:
+            시총(억원).
+        """
         c = 0.0
         for mk in mks:
             bym = ((P.get("cap_by_month") or {}).get(mk) or {}).get(sec) or {}
@@ -3825,11 +4518,29 @@ def _w_viewer_expect(P: dict, w: int, m: str) -> dict:
 
 
 def _w_node() -> "str | None":
+    """node 실행 파일을 찾는다.
+
+    Returns:
+        PATH 의 node, 없으면 ``/usr/bin/node``(있을 때), 둘 다 없으면 None.
+    """
     import shutil
     return shutil.which("node") or ("/usr/bin/node" if os.path.exists("/usr/bin/node") else None)
 
 
 def _w_run(node: str, page: str, probe: str) -> dict:
+    """페이지 스크립트를 node 의 최소 DOM(``_W_HARNESS``)에서 돌리고 탐침이 떠 온 JSON 을 읽는다.
+
+    Args:
+        node: node 실행 파일 경로.
+        page: 그릴 HTML 파일 경로.
+        probe: 그린 뒤 돌릴 JS 탐침 소스.
+
+    Returns:
+        탐침이 ``__out`` 으로 낸 JSON.
+
+    Raises:
+        RuntimeError: node 가 0 이 아닌 코드로 끝났을 때(stderr 마지막 줄을 싣는다).
+    """
     import subprocess
     import tempfile
     with tempfile.TemporaryDirectory() as td:
@@ -3843,33 +4554,92 @@ def _w_run(node: str, page: str, probe: str) -> dict:
 
 
 def _w_rhu(v: float, nd: int = 0) -> float:
-    """표시 반올림 — 0.5 는 0 에서 먼 쪽. **producer 함수를 부르지 않고** 여기 다시 적는다."""
+    """표시 반올림 — 0.5 는 0 에서 먼 쪽. **producer 함수를 부르지 않고** 여기 다시 적는다.
+
+    Args:
+        v: 값.
+        nd: 소수 자릿수.
+
+    Returns:
+        반올림한 값.
+    """
     m = 10 ** nd
     q = math.floor(abs(v) * m + 0.5 + 1e-9) / m
     return q if v >= 0 else -q
 
 
-def _w_A(v) -> str:
+def _w_A(v: float | None) -> str:
+    """웹의 부호 붙은 금액 글자(정수, 천 단위 쉼표, 음수는 U+2212).
+
+    Args:
+        v: 금액(억원). None 이면 결측.
+
+    Returns:
+        ``"+1,234"``·``"−56"`` 꼴. 결측은 ``"—"``.
+    """
     return "—" if v is None else ("+" if v >= 0 else "−") + f"{abs(_w_rhu(v)):,.0f}"
 
 
-def _w_P(v, nd: int = 2) -> str:
+def _w_P(v: float | None, nd: int = 2) -> str:
+    """웹의 부호 붙은 소수 글자(음수는 U+2212).
+
+    Args:
+        v: 값. None 이면 결측.
+        nd: 소수 자릿수.
+
+    Returns:
+        ``"+1.23"``·``"−0.50"`` 꼴. 결측은 ``"—"``.
+    """
     return "—" if v is None else ("+" if v >= 0 else "−") + f"{abs(_w_rhu(v, nd)):.{nd}f}"
 
 
-def _w_N0(v) -> str:
+def _w_N0(v: float | None) -> str:
+    """웹의 부호 없는 정수 글자(천 단위 쉼표).
+
+    Args:
+        v: 값. None 이면 결측.
+
+    Returns:
+        ``"1,234"`` 꼴. 결측은 ``"—"``.
+    """
     return "—" if v is None else f"{_w_rhu(v):,.0f}"
 
 
-def _w_PI(p) -> str:
+def _w_PI(p: float | None) -> str:
+    """웹의 정수 %ile 글자.
+
+    Args:
+        p: 백분위. None 이면 결측.
+
+    Returns:
+        정수 글자. 결측은 ``"—"``.
+    """
     return "—" if p is None else str(int(_w_rhu(p)))
 
 
-def _w_pc(p) -> str:
+def _w_pc(p: float | None) -> str:
+    """웹의 괄호 친 정수 %ile 글자.
+
+    Args:
+        p: 백분위. None 이면 결측.
+
+    Returns:
+        ``"(95)"`` 꼴. 결측은 ``"(—)"``.
+    """
     return "(—)" if p is None else f"({int(_w_rhu(p))})"
 
 
 def _w_trusted(P: dict, mks: list, win: str) -> dict:
+    """섹터별 투신+연기금 순매수 합 — 종목 창 집계에서 다시 더한다.
+
+    Args:
+        P: 페이로드.
+        mks: 볼 시장들.
+        win: 창 키(``"5"`` 등 문자열).
+
+    Returns:
+        {섹터: 투신+연기금 합(억원)} — 상쇄 잔차는 소수 6자리 반올림으로 지운다.
+    """
     out: dict = {}
     for nm in (P.get("names") or {}).values():
         if nm.get("market") not in mks:
@@ -3892,11 +4662,27 @@ def _w_minus(text: str) -> str:
     통째 ``replace("-", "−")`` 는 이름 안의 하이픈까지 바꿔 ``S-Oil`` 이 ``S−Oil`` 이 되고, 같은 글자를
     불일치로 냈다(2026-09~11 재구성 13일, 화학 'S-Oil'·금속 '와이지-원'). 부호는 줄 처음이나 공백·괄호·
     ``[``·``·`` 바로 뒤에서 숫자 앞에만 온다 — 이름 속 하이픈은 글자 뒤에 붙는다.
+
+    Args:
+        text: TUI 가 그린 글자.
+
+    Returns:
+        숫자 앞 부호만 U+2212 로 바꾼 글자.
     """
     return _W_SIGN.sub(lambda m: m.group(1) + "−", text)
 
 
 def _w_day_stocks(P: dict, mks: list, actor: str) -> dict:
+    """섹터별 종목 1일 순매수 목록 — 큰 순(같으면 이름 순).
+
+    Args:
+        P: 페이로드.
+        mks: 볼 시장들.
+        actor: 주체 키(``"invpen"`` 은 투신+연기금).
+
+    Returns:
+        {섹터: [(종목명, 1일 순매수 억원)]}.
+    """
     out: dict = {}
     for nm in (P.get("names") or {}).values():
         if nm.get("market") not in mks:
@@ -3925,7 +4711,11 @@ W_COLS_EXPLORE = ("G", "exp", "x", "P", "xdot", "xddot")
 
 
 def _w_wording(folder: str) -> None:
-    """그날 만든 수치표·뷰어의 글(심은 데이터 줄 제외)에 금칙어가 없는가 — 표는 ``sectorflow.wording`` 하나다."""
+    """그날 만든 수치표·뷰어의 글(심은 데이터 줄 제외)에 금칙어가 없는가 — 표는 ``sectorflow.wording`` 하나다.
+
+    Args:
+        folder: 리포트 폴더.
+    """
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src"))
     from sectorflow.wording import rendered_page_hits
     for name in ("numbers.html", "viewer.html"):
@@ -3938,7 +4728,13 @@ def _w_wording(folder: str) -> None:
 
 
 def layer_w(D: dict, P: dict, folder: str) -> None:
-    """W. **웹 화면** — numbers.html(본표·'오늘' 패널)과 viewer.html(1일 종목 목록)을 node 로 그려 대조한다."""
+    """W. **웹 화면** — numbers.html(본표·'오늘' 패널)과 viewer.html(1일 종목 목록)을 node 로 그려 대조한다.
+
+    Args:
+        D: numbers.html 의 ``const D`` 데이터.
+        P: 페이로드.
+        folder: 리포트 폴더.
+    """
     print("\nW. 웹 — 그려진 페이지의 숫자가 페이로드·TUI 와 같은가")
     node = _w_node()
     # node 가 없는 것은 **환경** 실패다(코드 결함이 아니다) — 이름에 그렇게 적는다. 그래도 그려 보지 않은 채 초록을 내지 않는다.
@@ -3953,7 +4749,15 @@ def layer_w(D: dict, P: dict, folder: str) -> None:
     T = D.get("today") or {}
     mk_all = [m for m in out["mkts"] if m != "전체"]
 
-    def mkof(m):
+    def mkof(m: str) -> list[str]:
+        """시장 키를 실제 시장 목록으로 푼다.
+
+        Args:
+            m: 시장 키(``"전체"`` 또는 시장 이름).
+
+        Returns:
+            ``"전체"`` 면 그려진 페이지의 전 시장, 아니면 그 시장 하나.
+        """
         return mk_all if m == "전체" else [m]
     chk("W", "1일 탭이 있는가(오늘 블록이 있는 리포트)", (1 in out["wins"]) == bool(T.get("sectors")),
         f"탭 {out['wins']}")
@@ -4196,7 +5000,16 @@ def layer_w(D: dict, P: dict, folder: str) -> None:
                 # (2026-09-15 금융: LG·JB금융지주 둘 다 +37.9억). 금액 순서는 위에서 이미 봤다.
                 # 짝은 잘린 6개 안이 아니라 **그 쪽 전체**에서 찾는다 — 동률이 6번째 자리를 걸치면 뷰어는 잘린 밖의
                 # 종목을 고를 수 있다(2026-10-30 유통: −0.5억 셋 중 에스에이엠티, 2026-09-16 IT 서비스: +7.5억 둘 중 넥슨게임즈).
-                def _sub(iv, pf):
+                def _sub(iv: float | None, pf: float | None) -> str:
+                    """뷰어 종목 줄의 투신·연기금 보조 글자.
+
+                    Args:
+                        iv: 투신 1일 순매수(억원). None 이면 결측.
+                        pf: 연기금 1일 순매수(억원). None 이면 결측.
+
+                    Returns:
+                        ``"투신 +1 · 연기금 −2억"`` 꼴.
+                    """
                     return f"투신 {'—' if iv is None else _w_A(iv)} · 연기금 {'—' if pf is None else _w_A(pf)}억"
                 for g, (_n, v, _i, _p, _r) in zip(got, want):
                     peers = [(n, _sub(iv, pf), rt) for n, v2, iv, pf, rt in everyone if round(v2, 1) == round(v, 1)]
@@ -4210,8 +5023,16 @@ def layer_w(D: dict, P: dict, folder: str) -> None:
         _w_viewer_full(D, P, node, vpath, FV)
 
 
-def _w_viewer_full(D: dict, P: dict, node: str, vpath: str, FV) -> None:
-    """뷰어 전 화면(카드·막대·전체 표)의 숫자 = 페이로드(표시 반올림) = TUI 블록, 종목 층 표지 = TUI(창·주체별)."""
+def _w_viewer_full(D: dict, P: dict, node: str, vpath: str, FV: ModuleType) -> None:
+    """뷰어 전 화면(카드·막대·전체 표)의 숫자 = 페이로드(표시 반올림) = TUI 블록, 종목 층 표지 = TUI(창·주체별).
+
+    Args:
+        D: numbers.html 의 ``const D`` 데이터.
+        P: 페이로드.
+        node: node 실행 파일 경로.
+        vpath: viewer.html 경로.
+        FV: ``sectorflow.tui.flow_view`` 모듈.
+    """
     vo = _w_run(node, vpath, _W_PROBE_VIEWER_FULL)
     ACT = (("inst", "기관"), ("forgn", "외국인"), ("indiv", "개인"), ("etc", "기타법인"))
     bad_c, bad_tile, bad_bar, bad_tui, bad_ev = [], [], [], [], []
@@ -4341,6 +5162,12 @@ def _advertised(text: str) -> set:
     ``w:구간``·``v화면``·``g/G:처음/끝``·``q·Esc·?·Enter:닫기`` 를 전부 같은
     규칙으로 읽는다 — 콜론이나 한글이 나오면 거기서 끊고, 남은 것을 ``/``·``·``
     로 쪼갠다. 화면 문구를 고치면 이 파서가 따라온다(손으로 적은 목록이 아니다).
+
+    Args:
+        text: 푸터·도움말 한 줄.
+
+    Returns:
+        키 이름 집합(한 글자 키는 그 글자, 특수 키는 ``KEY_UP`` 등).
     """
     out = set()
     for tok in text.split():
@@ -4354,7 +5181,12 @@ def _advertised(text: str) -> set:
     return out
 
 
-def _key_ints():
+def _key_ints() -> dict[str, int]:
+    """키 이름 → ``handle_key`` 에 넣을 정수 코드(curses 상수 포함).
+
+    Returns:
+        {키 이름: 키 코드}.
+    """
     import curses
     d = {c: ord(c) for c in
          "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ?1"}
@@ -4367,7 +5199,8 @@ def _key_ints():
     return d
 
 
-def _live(make, apply, fields, keys, unseen: "list | None" = None, label: str = "") -> set:
+def _live(make: Callable[[], Any], apply: Callable[[Any, int], Any], fields: tuple[str, ...],
+          keys: dict[str, int], unseen: "list | None" = None, label: str = "") -> set:
     """실제로 **듣는** 키 — `handle_key` 를 태워 상태가 달라지는가로 판정한다.
 
     소스를 파싱하지 않는다. "위 공통 분기가 처리한다" 같은 주석은 거짓일 수 있고,
@@ -4378,11 +5211,38 @@ def _live(make, apply, fields, keys, unseen: "list | None" = None, label: str = 
     끝이어서 ↓·PgDn·G 를 "안 듣는다" 고 했고, 2행 목록엔 앱이 만들 수 없는 커서 3 을 박았다. 2행이면 ↑ 는 끝에서만,
     ↓ 는 처음에서만 움직이므로 출발점 하나로는 안 된다. 한 행뿐이면 이동 키는 볼 수 없다 — 통과로 세지 않고
     ``unseen`` 에 적는다.
+
+    Args:
+        make: 새 화면 상태를 만드는 함수.
+        apply: (상태, 키 코드) → 계속 여부(거짓이면 종료)를 내는 키 처리 함수.
+        fields: 상태 변화를 볼 필드 이름들.
+        keys: {키 이름: 키 코드}.
+        unseen: 한 행뿐이라 이동 키를 못 본 화면의 ``label`` 을 적을 목록.
+        label: 그 화면의 이름.
+
+    Returns:
+        듣는 키 이름 집합(한 행뿐이면 이동 키를 더한다).
     """
-    def snap(o):
+    def snap(o: Any) -> tuple:
+        """볼 필드들의 지금 값.
+
+        Args:
+            o: 화면 상태.
+
+        Returns:
+            ``fields`` 순서의 값 튜플.
+        """
         return tuple(getattr(o, f, None) for f in fields)
 
-    def at(row: int):
+    def at(row: int) -> Any:
+        """커서 필드를 모두 ``row`` 에 둔 새 상태를 만든다.
+
+        Args:
+            row: 출발 커서.
+
+        Returns:
+            새 화면 상태.
+        """
         o = make()
         for f in _CURSOR_FIELDS:
             if isinstance(getattr(o, f, None), int):
@@ -4417,10 +5277,16 @@ _CURSOR_FIELDS = ("row", "drow", "arow", "hrow", "crow", "help_row")
 _MOVE_KEYS = {"KEY_UP", "KEY_DOWN", "KEY_PPAGE", "KEY_NPAGE", "KEY_HOME", "KEY_END", "g", "G", "j", "k"}
 
 
-def _help_key_text(entries) -> str:
+def _help_key_text(entries: Iterable[tuple[str, str]]) -> str:
     """도움말의 **키 절**(`── 키 ──` 부터 다음 구역 전까지) 전체 글자.
 
     라벨만 보면 안 된다 — `G`(끝)·`Home`·`PgUp` 은 설명 쪽에 적혀 있다.
+
+    Args:
+        entries: 도움말 (라벨, 설명) 줄들.
+
+    Returns:
+        키 절의 라벨·설명을 공백으로 이은 글자.
     """
     out, on = [], False
     for name, desc in entries:
@@ -4457,17 +5323,38 @@ _COMPAT_TO_JAMO.update({"ㅛ": "\u116d", "ㅜ": "\u116e", "ㅠ": "\u1172",
                         "ㅡ": "\u1173", "ㅣ": "\u1175"})
 
 
-def _DUBEOL_JAMO(key: str):
-    """ASCII 키 → 그 자리에서 나오는 자모들(호환·첫가끝). 없는 자리면 빈 목록."""
+def _DUBEOL_JAMO(key: str) -> list[str]:
+    """ASCII 키 → 그 자리에서 나오는 자모들(호환·첫가끝). 없는 자리면 빈 목록.
+
+    Args:
+        key: ASCII 한 글자 키.
+
+    Returns:
+        호환 자모와(있으면) 첫가끝 자모 목록.
+    """
     c = _DUBEOL.get(key)
     if not c:
         return []
     return [c] + ([_COMPAT_TO_JAMO[c]] if c in _COMPAT_TO_JAMO else [])
 
 
-def _synth_flow():
-    """(이름, ``numbers.html`` 의 D 와 같은 모양의 dict) 목록."""
-    def name(code, sector, pick_ok=True):
+def _synth_flow() -> list[tuple[str, dict[str, Any]]]:
+    """(이름, ``numbers.html`` 의 D 와 같은 모양의 dict) 목록.
+
+    Returns:
+        경계 사례 이름과 합성 D 의 쌍 목록.
+    """
+    def name(code: str, sector: str, pick_ok: bool = True) -> tuple[str, dict[str, Any]]:
+        """합성 종목 한 개.
+
+        Args:
+            code: 종목 코드.
+            sector: 섹터 이름.
+            pick_ok: 기관 20일 순매수를 양수로 둘까.
+
+        Returns:
+            (종목 코드, ``names`` 항목).
+        """
         return (code, {"name": f"종목{code}", "sector": sector, "market": "전체",
                        "cap": 1000.0,
                        "win": {"20": {"inst": 10.0 if pick_ok else -10.0,
@@ -4475,7 +5362,16 @@ def _synth_flow():
                                       "tv": 500.0, "invtrt": 5.0,
                                       "penfnd_etc": 5.0, "ret": 1.0}}})
 
-    def row(sector, **kw):
+    def row(sector: str, **kw: Any) -> dict[str, Any]:
+        """합성 섹터 행 하나 — 기본값 위에 ``kw`` 를 덮는다.
+
+        Args:
+            sector: 섹터 이름.
+            **kw: 덮어쓸 열.
+
+        Returns:
+            블록 ``rows`` 의 한 행.
+        """
         base = {"sector": sector, "inst": 100.0, "forgn": -50.0, "indiv": -40.0,
                 "etc": -10.0, "tv": 5000.0, "cap": 200000.0, "cap_idx": 200000.0,
                 "accel": 0.05, "ret": 1.5, "n_all": 42, "thin": False,
@@ -4485,7 +5381,16 @@ def _synth_flow():
         base.update(kw)
         return base
 
-    def doc(rows, names):
+    def doc(rows: list[dict[str, Any]], names: Iterable[tuple[str, dict[str, Any]]]) -> dict[str, Any]:
+        """합성 D 하나 — ``20|전체`` 블록 하나와 종목들.
+
+        Args:
+            rows: 블록 행들.
+            names: (종목 코드, ``names`` 항목) 쌍들.
+
+        Returns:
+            ``numbers.html`` 의 D 와 같은 모양의 사전.
+        """
         return {"asof": "2026-01-31", "finalized": True,
                 "dates": ["2026-01-%02d" % (i + 1) for i in range(31)],
                 "n_by_sector": {}, "names": dict(names),
@@ -4526,6 +5431,10 @@ def layer_h(D: dict, P: dict) -> None:
     두 방향을 다 본다. **적혔는데 안 듣는 키**가 더 나쁘다 — 없는 기능을 찾아
     누르게 만들기 때문이다. 반대로 **듣는데 안 적힌 키**는 발견 불가능한 기능이라
     없는 것과 같다(이 저장소가 `r`·`G` 에서 이미 밟았다).
+
+    Args:
+        D: numbers.html 의 ``const D`` 데이터.
+        P: 페이로드.
     """
     print("\nH. 화면·키 — 듣는 키와 적힌 키가 같은가")
     import curses
@@ -4546,8 +5455,21 @@ def layer_h(D: dict, P: dict) -> None:
     LF = ("wi", "mi", "ai", "si", "vi", "row", "crow", "hrow", "help_row", "help",
           "detrend")
 
-    def fst(**kw):
-        def mk():
+    def fst(**kw: Any) -> Callable[[], Any]:
+        """flow 화면 상태 생성기를 만든다 — 커서는 3, 나머지는 ``kw`` 로 덮는다.
+
+        Args:
+            **kw: 덮어쓸 ``State`` 필드.
+
+        Returns:
+            새 ``flow_app.State`` 를 내는 함수.
+        """
+        def mk() -> Any:
+            """새 flow 화면 상태.
+
+            Returns:
+                ``flow_app.State``.
+            """
             st = FA.State(D)
             st.row = st.drow = st.arow = st.hrow = 3
             for k, v in kw.items():
@@ -4555,8 +5477,22 @@ def layer_h(D: dict, P: dict) -> None:
             return st
         return mk
 
-    def lmo(view, help_=False):
-        def mk():
+    def lmo(view: str, help_: bool = False) -> Callable[[], Model]:
+        """원장 화면 모델 생성기를 만든다 — 커서는 3.
+
+        Args:
+            view: 원장 화면 이름(``"ledger"``·``"timeline"``·``"comove"``·``"limits"``).
+            help_: 도움말을 연 상태로 둘까.
+
+        Returns:
+            새 ``ledger_view.Model`` 을 내는 함수.
+        """
+        def mk() -> Model:
+            """새 원장 화면 모델.
+
+            Returns:
+                ``ledger_view.Model``.
+            """
             mo = LV.Model(P)
             mo.vi = [v for v, _ in LV.VIEWS].index(view)
             mo.row = mo.crow = mo.hrow = mo.help_row = 3
@@ -4770,11 +5706,18 @@ def layer_h(D: dict, P: dict) -> None:
                 "도움말": ("hrow", lambda st: max(
                     FV.help_lines(80, 0, 10**6, FV.help_entries(st))[1] - 10, 0) + 1)}
 
-    def populated(name, mk):
+    def populated(name: str, mk: Callable[[], Any]) -> tuple[Callable[[], Any], int]:
         """(상태 생성기, 목록 크기) — 목록이 빈 날은 **찬 구간·시장**을 찾는다.
 
         커서는 `min(3, 끝)` 에 둔다. 3 은 "0 이 아닌 중간" 이라는 뜻이지 행 수에
         대한 가정이 아니다 — 2행짜리 목록에 커서 3 은 앱이 만들 수 없는 상태다.
+
+        Args:
+            name: flow 화면 이름(``flow_cur`` 의 키).
+            mk: 그 화면의 상태 생성기.
+
+        Returns:
+            (찬 구간·시장에 커서를 둔 상태 생성기, 목록 크기). 찬 곳이 없으면 크기 0.
         """
         cur, size = flow_cur[name]
         base = mk()
@@ -4792,18 +5735,32 @@ def layer_h(D: dict, P: dict) -> None:
         else:
             wi, mi, n = base.wi, base.mi, 0
 
-        def make():
+        def make() -> Any:
+            """찬 구간·시장에 커서를 ``min(3, 끝)`` 으로 둔 새 상태.
+
+            Returns:
+                flow 화면 상태.
+            """
             o = mk()
             o.wi, o.mi = wi, mi
             setattr(o, cur, min(3, max(n - 1, 0)))
             return o
         return make, n
 
-    def ledger_last(mk, cur, name):
+    def ledger_last(mk: Callable[[], Model], cur: str, name: str) -> int:
         """원장 화면의 끝 — **그리는 쪽이 정한다.** 커서를 한참 넘겨 두고 한 번
         그리면 `screen()` 이 끝으로 잘라 되돌려 적는다(행·스크롤 화면 공통).
         도움말은 모달이라 `screen()` 이 안 자른다 — 키 처리의 하한(`_key` 의
-        page=10)을 그대로 쓴다."""
+        page=10)을 그대로 쓴다.
+
+        Args:
+            mk: 원장 모델 생성기.
+            cur: 커서 필드 이름.
+            name: 원장 화면 이름.
+
+        Returns:
+            끝 커서 값.
+        """
         if name == "도움말":
             return max(LV.help_total() - 10, 0)
         e = mk()
@@ -5028,7 +5985,17 @@ def layer_h(D: dict, P: dict) -> None:
     # 하나도 잘리면 안 된다(`-1,360` 이 `-1` 로 보이는 것이 표적이다).
     TEXT = {"종목", "섹터"}
 
-    def cells(line, widths, i):
+    def cells(line: str, widths: list[int], i: int) -> str:
+        """그려진 줄에서 ``i`` 번째 열 칸의 글자를 꺼낸다(한글은 두 칸).
+
+        Args:
+            line: 그려진 한 줄.
+            widths: 열 폭 목록.
+            i: 열 번호.
+
+        Returns:
+            그 열 칸의 글자(앞뒤 공백 제거).
+        """
         a, wd = FV.span_at(widths, i)
         cur, buf = 0, []
         for ch in line:
@@ -5139,19 +6106,52 @@ VX_CAPS, VX_RANKS = (4, 2, 1, 0), (3, 2, 1)
 
 
 def _vx_rhu(v: float) -> float:
+    """정수 표시 반올림 — 0.5 는 0 에서 먼 쪽.
+
+    Args:
+        v: 값.
+
+    Returns:
+        반올림한 값.
+    """
     q = math.floor(abs(v) + 0.5 + 1e-9)
     return q if v >= 0 else -q
 
 
-def _vx_amt(v) -> str:
+def _vx_amt(v: float | None) -> str:
+    """다이제스트의 부호 붙은 금액 글자(정수, 천 단위 쉼표, ASCII 부호).
+
+    Args:
+        v: 금액(억원). None 이면 결측.
+
+    Returns:
+        ``"+1,234"``·``"-56"`` 꼴. 결측은 ``"—"``.
+    """
     return "—" if v is None else ("+" if v >= 0 else "-") + f"{abs(_vx_rhu(v)):,.0f}"
 
 
-def _vx_tag(p) -> str:
+def _vx_tag(p: float | None) -> str:
+    """다이제스트의 괄호 친 정수 %ile 글자.
+
+    Args:
+        p: 백분위. None 이면 결측.
+
+    Returns:
+        ``"(95)"`` 꼴. 결측은 ``"(—)"``.
+    """
     return "(—)" if p is None else f"({int(_vx_rhu(p))})"
 
 
 def _vx_capped(xs: list, cap: int) -> str:
+    """목록을 ``cap`` 개까지 잇고 나머지는 ``외 N`` 으로 적는다(다이제스트가 줄인 판).
+
+    Args:
+        xs: 항목 글자들.
+        cap: 보일 개수. 0 이면 개수만 적는다.
+
+    Returns:
+        이은 글자. 빈 목록은 ``"없음"``.
+    """
     if not xs:
         return "없음"
     if cap == 0:
@@ -5159,7 +6159,15 @@ def _vx_capped(xs: list, cap: int) -> str:
     return " · ".join(xs[:cap]) + (f" 외 {len(xs) - cap}" if len(xs) > cap else "")
 
 
-def _vx_run(days) -> str:
+def _vx_run(days: int | None) -> str:
+    """극단 지속 일수 꼬리표.
+
+    Args:
+        days: 지속 일수. 없으면 None 또는 0.
+
+    Returns:
+        ``""``·``"·신규"``·``"·N일째"``.
+    """
     return "" if not days else "·신규" if days == 1 else f"·{days}일째"
 
 
@@ -5170,6 +6178,14 @@ def digest_mismatches(P: dict, F: dict, md: str) -> dict[str, list[str]]:
     1년 %ile 극단(보이는 정수 ≥95·≤5, 며칠째는 ``day_change``), 부호 바뀐 섹터·20일 상위 변동(페이로드 그대로).
     요약 문장은 화면과 같은 ``sectorflow.summary`` 의 글자, 극단 목록은 TUI 목록(웹이 같은지는 W 층)과도 같아야 한다.
     글은 길이가 넘치면 목록을 줄이므로(``digest.TRIM_LADDER``) 줄인 어느 판이든 받는다.
+
+    Args:
+        P: 페이로드.
+        F: ``digest.json`` 사실.
+        md: ``digest.md`` 글.
+
+    Returns:
+        :data:`VX_CHECKS` 의 키마다 어긋남 설명 목록.
     """
     from sectorflow import summary as SUM
     from sectorflow.basis import status_label
@@ -5218,7 +6234,16 @@ def digest_mismatches(P: dict, F: dict, md: str) -> dict[str, list[str]]:
         if [tuple(t) for t in s.get("top") or []] != top or [tuple(t) for t in s.get("bottom") or []] != bottom:
             out["rank"].append(f"{ko} 상·하위 {[t[0] for t in s.get('top') or []]} vs {[t[0] for t in top]}")
 
-        def row(xs, k):
+        def row(xs: list[tuple[str, float, float | None]], k: int) -> str:
+            """상·하위 줄의 글자 — (섹터, 금액, %ile) 를 ``k`` 개까지 잇는다.
+
+            Args:
+                xs: (섹터, 금액 억원, 백분위) 목록.
+                k: 보일 개수.
+
+            Returns:
+                이은 글자. 빈 목록은 ``"없음"``.
+            """
             return " · ".join(f"{n} {_vx_amt(v)}{_vx_tag(p)}" for n, v, p in xs[:k]) or "없음"
         tops = {"  상위: " + row(top, k) for k in VX_RANKS}
         bots = {"  하위: " + row(bottom, k) for k in VX_RANKS}
@@ -5269,6 +6294,13 @@ VX_CHECKS = (("head", "기준일·값의 지위 = 페이로드"),
 
 
 def layer_x(P: dict, d: str, required: bool) -> None:
+    """X 층 — ``digest.md``·``digest.json`` 이 페이로드·화면과 같은 말을 하는지 본다.
+
+    Args:
+        P: 페이로드.
+        d: 리포트 폴더.
+        required: 다이제스트가 없으면 실패로 볼까(``--layers X`` 로 고른 때). 거짓이면 없을 때 건너뛴다.
+    """
     print("\nX. 다이제스트 — digest.md·digest.json 이 페이로드·화면과 같은 말을 하는가")
     md_p, js_p = os.path.join(d, "digest.md"), os.path.join(d, "digest.json")
     if not (os.path.isfile(md_p) and os.path.isfile(js_p)):
@@ -5312,12 +6344,33 @@ VM_STREAM_TOL = 0.06
 VM_LINK_KEYS = ("links", "pairs", "source", "target", "matrix", "between")
 
 
-def _vm_span(vals, i0: int, i1: int) -> float:
+def _vm_span(vals: list[float | None] | None, i0: int, i1: int) -> float:
+    """일별 배열의 [i0, i1] 합 — None 칸은 뺀다.
+
+    Args:
+        vals: 일별 배열. None 이면 빈 배열로 본다.
+        i0: 첫 날 색인(포함).
+        i1: 끝 날 색인(포함).
+
+    Returns:
+        구간 합(억원).
+    """
     return float(sum(v for v in (vals or ())[i0:i1 + 1] if v is not None))
 
 
 def _vm_sums(P: dict, markets: list[str], i0: int, i1: int, det_keys: list[str]) -> dict[str, dict[str, float]]:
-    """섹터 → 주체(4주체·잔여·``inst:<세부>``·``inst:inst_other``) → 억원, 날짜 색인 양끝 포함. None 은 0."""
+    """섹터 → 주체(4주체·잔여·``inst:<세부>``·``inst:inst_other``) → 억원, 날짜 색인 양끝 포함. None 은 0.
+
+    Args:
+        P: 페이로드.
+        markets: 합칠 시장들.
+        i0: 첫 날 색인(포함).
+        i1: 끝 날 색인(포함).
+        det_keys: 기관 세부 키들(``inst:`` 접두어 포함). 비면 세부를 싣지 않는다.
+
+    Returns:
+        {섹터: {주체: 구간 합(억원)}}.
+    """
     out = {}
     for s in P["sectors"]:
         row = {a: 0.0 for a in VM_ACTORS}
@@ -5337,18 +6390,44 @@ def _vm_sums(P: dict, markets: list[str], i0: int, i1: int, det_keys: list[str])
     return out
 
 
-def _vm_close(a, b) -> bool:
+def _vm_close(a: Any, b: Any) -> bool:
+    """둘 다 수이고 차이가 :data:`TOL_FLOW` 이하인가.
+
+    Args:
+        a: 첫 값(수가 아닐 수도 있다).
+        b: 둘째 값(수가 아닐 수도 있다).
+
+    Returns:
+        같다고 볼 수 있으면 True.
+    """
     return isinstance(a, (int, float)) and isinstance(b, (int, float)) and abs(a - b) <= TOL_FLOW
 
 
 def _vm_split(row: dict) -> tuple[dict, dict]:
+    """섹터 한 줄을 넘긴 쪽(음수)·넘겨받은 쪽(양수) 주체로 가른다.
+
+    Args:
+        row: {주체(잔여 포함): 구간 합(억원)}.
+
+    Returns:
+        ({주체: 넘긴 금액(양수)}, {주체: 넘겨받은 금액}) — |값| 이 :data:`VM_EPS` 이하인 주체는 뺀다.
+    """
     give = {a: -row[a] for a in VM_NODES if row[a] < -VM_EPS}
     take = {a: row[a] for a in VM_NODES if row[a] > VM_EPS}
     return give, take
 
 
 def _vm_dict_diff(tag: str, got: dict, want: dict) -> list[str]:
-    """두 주체 → 금액 사전이 같은 키·같은 값(절대 허용오차)인가. 0 근처 키는 있든 없든 같다."""
+    """두 주체 → 금액 사전이 같은 키·같은 값(절대 허용오차)인가. 0 근처 키는 있든 없든 같다.
+
+    Args:
+        tag: 어긋남 줄에 붙일 표지.
+        got: 지도에 실린 사전(None 이어도 된다).
+        want: 다시 센 사전.
+
+    Returns:
+        어긋남 설명 목록.
+    """
     out = []
     for a in sorted(set(got or {}) | set(want), key=str):
         g, w = (got or {}).get(a, 0.0), want.get(a, 0.0)
@@ -5358,7 +6437,14 @@ def _vm_dict_diff(tag: str, got: dict, want: dict) -> list[str]:
 
 
 def _vm_exchange(tag: str, G: dict, sums: dict, out: dict) -> None:
-    """보기 1 한 장 — 간선·주체 노드·보존식·꼬리."""
+    """보기 1 한 장 — 간선·주체 노드·보존식·꼬리.
+
+    Args:
+        tag: 어긋남 줄에 붙일 표지.
+        G: 지도의 보기 1 한 장.
+        sums: :func:`_vm_sums` 로 다시 센 섹터 → 주체 → 억원.
+        out: 검사 키 → 어긋남 목록(여기에 더한다).
+    """
     want = {s: _vm_split(r) for s, r in sums.items()}
     live = {s for s, (g, t) in want.items() if g or t}
     shown = [r.get("name") for r in G.get("sectors") or []]
@@ -5393,7 +6479,16 @@ def _vm_exchange(tag: str, G: dict, sums: dict, out: dict) -> None:
 
 
 def _vm_pairs_diff(tag: str, got: list, want: dict[str, float]) -> list[str]:
-    """[[섹터, 금액], …] 이 다시 센 섹터 → 금액과 같은가(그 목록에 실린 섹터만)."""
+    """[[섹터, 금액], …] 이 다시 센 섹터 → 금액과 같은가(그 목록에 실린 섹터만).
+
+    Args:
+        tag: 어긋남 줄에 붙일 표지.
+        got: 지도에 실린 [섹터, 금액] 목록.
+        want: 다시 센 {섹터: 금액(억원)}.
+
+    Returns:
+        어긋남 설명 목록.
+    """
     out = []
     for item in got or []:
         s, v = item[0], item[1]
@@ -5403,7 +6498,15 @@ def _vm_pairs_diff(tag: str, got: list, want: dict[str, float]) -> list[str]:
 
 
 def _vm_actor(tag: str, A: dict, sums: dict, actor: str, out: dict) -> None:
-    """보기 2 한 주체 — 넘긴·넘겨받은 섹터 값, 꼬리 합, 순매수 합계."""
+    """보기 2 한 주체 — 넘긴·넘겨받은 섹터 값, 꼬리 합, 순매수 합계.
+
+    Args:
+        tag: 어긋남 줄에 붙일 표지.
+        A: 지도의 보기 2 한 주체.
+        sums: :func:`_vm_sums` 로 다시 센 섹터 → 주체 → 억원.
+        actor: 주체 키.
+        out: 검사 키 → 어긋남 목록(여기에 더한다).
+    """
     vals = {s: r.get(actor, 0.0) for s, r in sums.items()}
     gave = {s: -v for s, v in vals.items() if v < -VM_EPS}
     took = {s: v for s, v in vals.items() if v > VM_EPS}
@@ -5425,12 +6528,29 @@ def _vm_actor(tag: str, A: dict, sums: dict, actor: str, out: dict) -> None:
 
 
 def _vm_big(v: float) -> str:
+    """지도 머리글의 큰 금액 글자 — ``summary.fmt_big`` 에 음수 부호만 U+2212 로.
+
+    Args:
+        v: 금액(억원).
+
+    Returns:
+        큰 금액 글자.
+    """
     from sectorflow import summary as SUM
     return SUM.fmt_big(v).replace("-", "−")
 
 
 def _vm_headline(tag: str, H: dict, sums: dict, market: str, win: int, out: dict) -> None:
-    """머리글 — 가장 큰 순매도·순매수 주체(``summary.dominant`` 를 부호별로)와 |간선| 큰 순 사실 3줄. 주변합만."""
+    """머리글 — 가장 큰 순매도·순매수 주체(``summary.dominant`` 를 부호별로)와 |간선| 큰 순 사실 3줄. 주변합만.
+
+    Args:
+        tag: 어긋남 줄에 붙일 표지.
+        H: 지도의 머리글(``lead``·``facts``). None 이어도 된다.
+        sums: :func:`_vm_sums` 로 다시 센 섹터 → 주체 → 억원.
+        market: 시장 키.
+        win: 창(거래일).
+        out: 검사 키 → 어긋남 목록(여기에 더한다).
+    """
     from sectorflow import summary as SUM
     from sectorflow.josa import josa
 
@@ -5451,7 +6571,13 @@ def _vm_headline(tag: str, H: dict, sums: dict, market: str, win: int, out: dict
 
 
 def _vm_stream(P: dict, M: dict, out: dict) -> None:
-    """시간 흐름 — 시장 × 4주체마다 섹터별 하루 순매수 띠. 구간 Σ|값| 큰 순 :data:`VM_STREAM_TOP` 개 + 나머지를 날마다 더한 '기타' 띠."""
+    """시간 흐름 — 시장 × 4주체마다 섹터별 하루 순매수 띠. 구간 Σ|값| 큰 순 :data:`VM_STREAM_TOP` 개 + 나머지를 날마다 더한 '기타' 띠.
+
+    Args:
+        P: 페이로드.
+        M: 지도 데이터(``map.html`` 의 ``const D``).
+        out: 검사 키 → 어긋남 목록(``stream`` 에 더한다).
+    """
     dates = P.get("dates") or []
     n = min(VM_STREAM_N, len(dates))
     S = M.get("stream") or {}
@@ -5492,10 +6618,23 @@ def _vm_stream(P: dict, M: dict, out: dict) -> None:
 
 
 def _vm_no_links(M: dict, sectors: set, out: dict) -> None:
-    """섹터→섹터·주체→주체 구조가 없는가 — 간선 칸의 키는 주체뿐, 목록 칸은 [섹터, 금액], 섹터 아래 섹터 없음, 잇는 이름 없음."""
+    """섹터→섹터·주체→주체 구조가 없는가 — 간선 칸의 키는 주체뿐, 목록 칸은 [섹터, 금액], 섹터 아래 섹터 없음, 잇는 이름 없음.
+
+    Args:
+        M: 지도 데이터.
+        sectors: 페이로드의 섹터 이름 집합.
+        out: 검사 키 → 어긋남 목록(``structure`` 에 더한다).
+    """
     nodes = set(VM_NODES)
 
-    def walk(o, path, under_sector):
+    def walk(o: Any, path: str, under_sector: bool) -> None:
+        """지도 데이터를 재귀로 훑으며 잇는 구조를 ``out["structure"]`` 에 적는다.
+
+        Args:
+            o: 지금 칸(사전·목록·값).
+            path: 그 칸의 경로 표지.
+            under_sector: 섹터 칸 아래인가.
+        """
         if isinstance(o, dict):
             for k, v in o.items():
                 if k in VM_LINK_KEYS:
@@ -5529,7 +6668,15 @@ def _vm_no_links(M: dict, sectors: set, out: dict) -> None:
 
 def _vm_text(html: str, M: dict) -> list[str]:
     """사람이 읽는 글의 금칙어·지도용 피할 말 — 템플릿 글(심은 데이터 줄 밖)과 데이터 안의 머리글·라벨.
-    섹터 이름은 벤더 고유명사라 사실 줄에서 뗀다(``wording.rendered_page_hits`` 와 같은 이유)."""
+    섹터 이름은 벤더 고유명사라 사실 줄에서 뗀다(``wording.rendered_page_hits`` 와 같은 이유).
+
+    Args:
+        html: ``map.html`` 본문.
+        M: 지도 데이터.
+
+    Returns:
+        ``wording.map_hits`` 가 찾은 말 목록.
+    """
     from sectorflow.wording import map_hits
 
     text = re.sub(r"^const D = .*$", "", html, flags=re.M)
@@ -5542,7 +6689,17 @@ def _vm_text(html: str, M: dict) -> list[str]:
 
 
 def map_data_of(html: str) -> dict:
-    """``map.html`` 에 심은 지도 데이터 — ``const D = {...};`` 한 줄. 없으면 ValueError."""
+    """``map.html`` 에 심은 지도 데이터 — ``const D = {...};`` 한 줄. 없으면 ValueError.
+
+    Args:
+        html: ``map.html`` 본문.
+
+    Returns:
+        지도 데이터 사전.
+
+    Raises:
+        ValueError: 데이터 줄이 없을 때(JSON 이 깨졌을 때도 ``json`` 의 ValueError 가 그대로 나간다).
+    """
     m = re.search(r"^const D = (\{.*\});$", html, re.M)
     if not m:
         raise ValueError("map.html 에 'const D = {...};' 데이터 줄이 없다")
@@ -5552,7 +6709,18 @@ def map_data_of(html: str) -> dict:
 def map_mismatches(P: dict, html: str) -> dict[str, list[str]]:
     """지도 페이지(``html``)의 데이터·글이 페이로드 ``P`` 와 어긋난 곳 — 검사 키(:data:`VM_CHECKS`) → 어긋남.
 
-    ``sectorflow.flowmap`` 을 부르지 않는다. 창 합은 :func:`_vm_sums` 가 일별 배열에서 다시 센다."""
+    ``sectorflow.flowmap`` 을 부르지 않는다. 창 합은 :func:`_vm_sums` 가 일별 배열에서 다시 센다.
+
+    Args:
+        P: 페이로드.
+        html: ``map.html`` 본문.
+
+    Returns:
+        :data:`VM_CHECKS` 의 키마다 어긋남 설명 목록.
+
+    Raises:
+        ValueError: 지도 데이터 줄이 없을 때(:func:`map_data_of`).
+    """
     out: dict[str, list[str]] = {k: [] for k, _n in VM_CHECKS}
     M = map_data_of(html)
     dates = P.get("dates") or []
@@ -5622,6 +6790,13 @@ VM_CHECKS = (("frame", "창·시장·기준일·데모 표지 = 페이로드"),
 
 
 def layer_m(P: dict, html: "str | None", required: bool = False) -> None:
+    """M 층 — ``map.html`` 의 숫자가 페이로드 일별 배열에서 다시 센 값과 같은지 본다.
+
+    Args:
+        P: 페이로드.
+        html: ``map.html`` 본문. 없으면 None.
+        required: 지도가 없으면 실패로 볼까(``--layers M`` 으로 고른 때). 거짓이면 없을 때 건너뛴다.
+    """
     print("\nM. 수급 지도 — map.html 의 숫자가 페이로드 일별 배열에서 다시 센 값과 같은가")
     if html is None:
         if required:
@@ -5639,10 +6814,15 @@ def layer_m(P: dict, html: "str | None", required: bool = False) -> None:
 LAYERS = ("A", "A3", "B", "C", "D", "E", "G", "H", "T", "W", "F", "X", "M")
 
 
-def run_layer(layer: str, fn, *args) -> None:
+def run_layer(layer: str, fn: Callable[..., None], *args: Any) -> None:
     """한 층이 터져도 나머지 층은 돈다 — 터진 것은 그 층의 **실패**로 적는다.
 
     생 트레이스백으로 끝나면 VERIFY.txt 에 실패 목록이 안 남고, 뒤 층은 검사도 못 한다.
+
+    Args:
+        layer: 층 이름.
+        fn: 층 함수.
+        *args: ``fn`` 에 넘길 인자.
     """
     try:
         fn(*args)
@@ -5656,6 +6836,9 @@ def write_claims(d: str) -> None:
 
     VERIFY_FAILED 와 따로 두는 이유는 :func:`claim` 머리말. 이 파일이 있다는 것은 "숫자는 맞고
     도움말·한계 절의 실측 인용이 오늘 데이터와 어긋났다 — 글을 고쳐라" 이다.
+
+    Args:
+        d: 리포트 폴더.
     """
     path = os.path.join(d, "CLAIMS.txt")
     if not CLAIMS:
@@ -5671,6 +6854,14 @@ def write_claims(d: str) -> None:
 
 
 def main() -> int:
+    """명령행을 읽어 리포트 폴더를 층별로 검증하고 요약을 찍는다.
+
+    Returns:
+        실패(``FAILS``)가 없으면 0, 있으면 1. 문서 주장 어긋남·경고는 종료코드를 바꾸지 않는다.
+
+    Raises:
+        SystemExit: 인자가 틀렸거나 모르는 층 이름을 받았을 때(``argparse``).
+    """
     ap = argparse.ArgumentParser()
     ap.add_argument("--dir", required=True, help="리포트 폴더(numbers.html·payload.json)")
     ap.add_argument("--db-check", action="store_true")
@@ -5688,7 +6879,14 @@ def main() -> int:
         # 부분 결과가 전 층 통과로 읽히지 않게 맨 앞에 적는다.
         print(f"부분 검증 — 층 {','.join(x for x in LAYERS if x in want)} 만 돈다(전 층이 아니다)")
 
-    def go(layer: str, fn, *args) -> None:
+    def go(layer: str, fn: Callable[..., None], *args: Any) -> None:
+        """``--layers`` 로 골랐거나 고른 게 없으면 그 층을 돌린다.
+
+        Args:
+            layer: 층 이름.
+            fn: 층 함수.
+            *args: ``fn`` 에 넘길 인자.
+        """
         if not want or layer in want:
             run_layer(layer, fn, *args)
 

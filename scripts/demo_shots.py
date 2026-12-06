@@ -23,6 +23,10 @@ import time
 import unicodedata
 from html import escape
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from types import ModuleType
 
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "src"))
@@ -49,7 +53,14 @@ OTHER = re.compile(r"\x1b\[[0-9;?]*[A-Za-ln-z]|\x1b[()][B0]|\x0f|\x0e")
 
 
 def xterm(n: int) -> str:
-    """xterm-256 팔레트 번호 → 색. 16 은 앱의 배경색이라 페이지 배경과 같아야 상자가 안 생긴다."""
+    """xterm-256 팔레트 번호 → 색. 16 은 앱의 배경색이라 페이지 배경과 같아야 상자가 안 생긴다.
+
+    Args:
+        n: xterm-256 팔레트 번호(0~255).
+
+    Returns:
+        ``#rrggbb`` 색.
+    """
     if n == 16:
         return BG
     if n < 16:
@@ -63,13 +74,26 @@ def xterm(n: int) -> str:
 
 
 class Pen:
-    """SGR 상태 — 줄을 넘어 이어진다."""
+    """SGR 상태 — 줄을 넘어 이어진다.
+
+    Attributes:
+        fg: 글자색(``#rrggbb``). None 이면 기본색.
+        bg: 배경색(``#rrggbb``). None 이면 기본색.
+        bold: 굵게.
+        rev: 글자색·배경색 뒤집기.
+    """
 
     def __init__(self) -> None:
+        """기본 상태(기본색, 굵게·뒤집기 꺼짐)로 둔다."""
         self.fg = self.bg = None
         self.bold = self.rev = False
 
     def css(self) -> str:
+        """지금 상태를 인라인 CSS 로 적는다. 기본값과 같은 속성은 뺀다.
+
+        Returns:
+            ``;`` 로 이은 CSS 선언. 모두 기본값이면 빈 문자열.
+        """
         fg, bg = self.fg or FG, self.bg or BG
         if self.rev:
             fg, bg = bg, fg
@@ -77,6 +101,11 @@ class Pen:
                         + (["font-weight:700"] if self.bold else []))
 
     def apply(self, params: str) -> None:
+        """SGR 매개변수 하나를 상태에 반영한다(16색·256색·24비트 색, 굵게, 뒤집기, 초기화).
+
+        Args:
+            params: ``ESC[`` 와 ``m`` 사이의 ``;`` 로 이은 숫자. 비면 초기화(0).
+        """
         ps = [int(x) if x else 0 for x in params.split(";")] if params else [0]
         i = 0
         while i < len(ps):
@@ -107,7 +136,14 @@ class Pen:
 
 
 def _chars(text: str) -> str:
-    """비 ASCII 는 표시 폭만큼의 격자에 가둔다 — 표의 열이 어긋나지 않게."""
+    """비 ASCII 는 표시 폭만큼의 격자에 가둔다 — 표의 열이 어긋나지 않게.
+
+    Args:
+        text: 제어 문자를 걷어낸 글.
+
+    Returns:
+        이스케이프한 HTML. 비 ASCII 글자는 폭 1·2 칸 ``span`` 에 든다.
+    """
     out = []
     for ch in text:
         if ord(ch) < 128:
@@ -119,9 +155,23 @@ def _chars(text: str) -> str:
 
 
 def _line_html(line: str, pen: Pen) -> str:
+    """ANSI 한 줄을 HTML 로. SGR 상태는 ``pen`` 에 남아 다음 줄로 이어진다.
+
+    Args:
+        line: ``capture-pane -e`` 의 한 줄.
+        pen: 이어지는 SGR 상태(이 함수가 고친다).
+
+    Returns:
+        줄의 HTML. 비면 ``&nbsp;``.
+    """
     spans, pos = [], 0
 
     def flush(seg: str) -> None:
+        """SGR 사이의 글 조각을 지금 상태의 ``span`` 으로 더한다.
+
+        Args:
+            seg: SGR 사이의 글 조각.
+        """
         seg = OTHER.sub("", seg)
         if seg:
             css = pen.css()
@@ -135,7 +185,15 @@ def _line_html(line: str, pen: Pen) -> str:
 
 
 def ansi_html(raw: str, trim: bool = False) -> str:
-    """``capture-pane -e`` 글 → 한 쪽 HTML."""
+    """``capture-pane -e`` 글 → 한 쪽 HTML.
+
+    Args:
+        raw: ``capture-pane -e`` 출력.
+        trim: True 면 끝의 빈 줄을 지운다.
+
+    Returns:
+        완결된 HTML 문서.
+    """
     lines = raw.split("\n")
     if lines and lines[-1] == "":
         lines.pop()
@@ -153,12 +211,36 @@ font-family:"Noto Sans KR","DejaVu Sans Mono",monospace}} .g1{{width:1ch;font-fa
 # ── 그림 ──────────────────────────────────────────────────────────────────────────────
 
 def _tmux(*args: str) -> str:
+    """이 프로세스 전용 tmux 서버에 명령을 보낸다.
+
+    Args:
+        *args: ``tmux`` 명령과 인자.
+
+    Returns:
+        tmux 의 표준 출력.
+
+    Raises:
+        subprocess.CalledProcessError: tmux 가 실패하면.
+        subprocess.TimeoutExpired: 30초 안에 안 끝나면.
+    """
     return subprocess.run(["tmux", "-L", f"sf-shots-{os.getpid()}", "-u", *args], check=True, capture_output=True,
                           text=True, timeout=30).stdout
 
 
-def capture(cmd: list[str], keys: tuple) -> str:
-    """별도 tmux 서버에서 화면을 띄워 키를 보내고 ANSI 를 뜬다 — 사용자의 tmux 를 건드리지 않는다."""
+def capture(cmd: list[str], keys: tuple[str, ...]) -> str:
+    """별도 tmux 서버에서 화면을 띄워 키를 보내고 ANSI 를 뜬다 — 사용자의 tmux 를 건드리지 않는다.
+
+    Args:
+        cmd: 띄울 화면 명령.
+        keys: 차례로 보낼 ``tmux send-keys`` 인자.
+
+    Returns:
+        ``capture-pane -e`` 의 ANSI 글.
+
+    Raises:
+        subprocess.CalledProcessError: tmux 가 실패하면.
+        subprocess.TimeoutExpired: tmux 가 30초 안에 안 끝나면.
+    """
     env = {k: v for k, v in os.environ.items() if k not in ("TMUX", "KR_QUANT_DB")}
     shell = " ".join(["env", "TERM=xterm-256color", "LANG=C.UTF-8", *cmd, ";", "sleep", "30"])
     subprocess.run(["tmux", "-L", f"sf-shots-{os.getpid()}", "-u", "new-session", "-d", "-s", "s",
@@ -182,6 +264,12 @@ MIN_COLORS = {"map-demo.png": 128}
 
 
 def _quantize(path: Path, colors: int = 128) -> None:
+    """PNG 의 색 수를 줄여 제자리에 다시 쓰고 크기를 찍는다. :data:`MIN_COLORS` 보다 줄이지 않는다.
+
+    Args:
+        path: 줄일 PNG.
+        colors: 색 수.
+    """
     from PIL import Image  # noqa: PLC0415 — 그림을 찍을 때만
 
     colors = max(colors, MIN_COLORS.get(path.name, 0))
@@ -189,7 +277,12 @@ def _quantize(path: Path, colors: int = 128) -> None:
     print(f"{path.name}: {Image.open(path).size}, {path.stat().st_size:,} bytes")
 
 
-def _web_smoke():
+def _web_smoke() -> ModuleType:
+    """``scripts/web_smoke.py`` 를 모듈로 불러온다(브라우저 띄우기를 같이 쓴다).
+
+    Returns:
+        불러온 모듈.
+    """
     spec = importlib.util.spec_from_file_location("_shots_web_smoke", REPO / "scripts" / "web_smoke.py")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
@@ -197,6 +290,12 @@ def _web_smoke():
 
 
 def shoot(report: Path, out: Path) -> None:
+    """터미널·웹·수급 지도 그림을 찍어 ``out`` 에 PNG 로 남긴다.
+
+    Args:
+        report: 합성 데모 리포트 폴더.
+        out: 그림을 쓸 폴더.
+    """
     from playwright.sync_api import sync_playwright  # noqa: PLC0415 — 그림을 찍을 때만
 
     bin_dir = Path(sys.executable).parent
@@ -254,7 +353,12 @@ def shoot(report: Path, out: Path) -> None:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
-def _map_video():
+def _map_video() -> ModuleType:
+    """``scripts/map_video.py`` 를 모듈로 불러온다.
+
+    Returns:
+        불러온 모듈.
+    """
     spec = importlib.util.spec_from_file_location("_shots_map_video", REPO / "scripts" / "map_video.py")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
@@ -262,6 +366,17 @@ def _map_video():
 
 
 def _git(*args: str) -> str:
+    """레포에서 git 을 불러 앞뒤 공백을 뗀 표준 출력을 돌려준다.
+
+    Args:
+        *args: ``git`` 뒤에 붙일 인자.
+
+    Returns:
+        표준 출력(앞뒤 공백 제거).
+
+    Raises:
+        subprocess.CalledProcessError: git 이 실패하면.
+    """
     return subprocess.run(["git", "-C", str(REPO), *args], check=True, capture_output=True, text=True).stdout.strip()
 
 
@@ -270,11 +385,30 @@ ROW = re.compile(r"^(\|\s*docs/images/(?!days/)\S+?\.(?:png|gif)\s*\|\s*(\S+?)\s
 
 
 def watched(text: str) -> list[str]:
+    """원장의 감시 경로들.
+
+    Args:
+        text: ``docs/SCREENSHOTS.md`` 전문.
+
+    Returns:
+        끝 ``/`` 를 뗀 감시 경로, 정렬·중복 제거.
+    """
     return sorted({m.group(2).rstrip("/") for m in ROW.finditer(text)})
 
 
 def stamp_manifest(text: str, sha: str) -> str:
-    """원장의 모든 행을 ``sha`` 로 — 찍을 때 체크아웃한 커밋."""
+    """원장의 모든 행을 ``sha`` 로 — 찍을 때 체크아웃한 커밋.
+
+    Args:
+        text: ``docs/SCREENSHOTS.md`` 전문.
+        sha: 적을 커밋 sha(40자).
+
+    Returns:
+        커밋 칸을 바꾼 원장.
+
+    Raises:
+        SystemExit: 원장 행을 하나도 못 읽으면.
+    """
     new, n = ROW.subn(lambda m: f"{m.group(1)}{sha}{m.group(3)}", text)
     if not n:
         raise SystemExit("원장 행을 하나도 못 읽었다 — docs/SCREENSHOTS.md 표 형식이 바뀌었나")
@@ -282,6 +416,17 @@ def stamp_manifest(text: str, sha: str) -> str:
 
 
 def main(argv: "list[str] | None" = None) -> int:
+    """명령행 진입점. 데모 폴더로 그림과 GIF 를 찍고 원장 sha 를 HEAD 로 고친다.
+
+    Args:
+        argv: 명령행 인자. None 이면 ``sys.argv[1:]``.
+
+    Returns:
+        종료 코드 — 0 성공, 2 감시 경로에 커밋 안 한 변경이 있거나 GIF 를 못 만든다.
+
+    Raises:
+        SystemExit: 인자가 잘못되거나 원장 행을 못 읽으면.
+    """
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--demo-dir", help="이미 만든 합성 데모 폴더 — 없으면 임시로 만든다")
     a = ap.parse_args(argv)

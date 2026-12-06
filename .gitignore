@@ -23,6 +23,7 @@ dist/
 .venv/
 .pytest_cache/
 .ruff_cache/
+.mypy_cache/
 
 # 에이전트·앱 로컬 상태
 .claude/worktrees/

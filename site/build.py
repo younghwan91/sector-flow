@@ -28,6 +28,10 @@ import sys
 import tempfile
 from html import escape
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from types import ModuleType
 
 REPO = Path(__file__).resolve().parent.parent
 SITE = REPO / "site"
@@ -51,7 +55,14 @@ _LOCAL_REF = re.compile(r"""(?:href|src|srcset)="([^"#:]+?)(?:#[^"]*)?\"""")
 
 
 def demo_problems(folder: Path) -> list[str]:
-    """공개해도 되는 합성 데모 폴더가 아닌 까닭들 — 비면 통과."""
+    """공개해도 되는 합성 데모 폴더가 아닌 까닭들 — 비면 통과.
+
+    Args:
+        folder: 검사할 데모 폴더.
+
+    Returns:
+        문제 설명 목록. 비었으면 통과다.
+    """
     out = []
     if not (folder / MARKER).is_file():
         out.append(f"{MARKER} 표식이 없다 — sector-flow-demo 가 지은 폴더가 아니다")
@@ -70,16 +81,36 @@ def demo_problems(folder: Path) -> list[str]:
 
 
 def local_refs(html: str) -> list[str]:
-    """HTML 이 가리키는 상대 경로(외부 주소·같은 쪽 안 링크·``./`` 는 뺀다). 폴더(``d/``)는 그 ``index.html`` 로 센다."""
+    """HTML 이 가리키는 상대 경로(외부 주소·같은 쪽 안 링크·``./`` 는 뺀다). 폴더(``d/``)는 그 ``index.html`` 로 센다.
+
+    Args:
+        html: 검사할 HTML.
+
+    Returns:
+        중복 없이 정렬한 상대 경로 목록.
+    """
     return sorted({r + "index.html" if r.endswith("/") else r for r in _LOCAL_REF.findall(html)
                    if r not in ("./", ".") and not r.startswith(("/", "../"))})
 
 
 def permalink(day: str) -> str:
+    """날짜 영구 링크의 절대 주소.
+
+    Args:
+        day: 기준일(``YYYY-MM-DD``).
+
+    Returns:
+        ``<URL>d/<날짜>/`` 주소.
+    """
     return f"{URL}d/{day}/"
 
 
-def _caption():
+def _caption() -> ModuleType:
+    """``sectorflow.caption`` 을 불러온다(``src`` 를 경로에 넣고).
+
+    Returns:
+        ``sectorflow.caption`` 모듈.
+    """
     sys.path.insert(0, str(REPO / "src"))
     from sectorflow import caption  # noqa: PLC0415
 
@@ -99,6 +130,20 @@ footer{margin-top:28px;color:var(--muted);font-size:13.5px}"""
 
 
 def _meta(title: str, desc: str, url: str, image: str, alt: str, w: int, h: int) -> str:
+    """링크 미리보기 머리 태그(description·og·twitter·canonical).
+
+    Args:
+        title: 쪽 제목.
+        desc: 설명.
+        url: 이 쪽의 절대 주소.
+        image: 미리보기 그림의 절대 주소.
+        alt: 그림 대체 글.
+        w: 그림 너비(px).
+        h: 그림 높이(px).
+
+    Returns:
+        ``<head>`` 에 넣을 ``<meta>``·``<link>`` 줄들.
+    """
     t, d, a = escape(title), escape(desc), escape(alt)
     return (f'<meta name="description" content="{d}">\n<meta property="og:type" content="website">\n'
             f'<meta property="og:site_name" content="sector-flow">\n<meta property="og:locale" content="ko_KR">\n'
@@ -112,6 +157,16 @@ def _meta(title: str, desc: str, url: str, image: str, alt: str, w: int, h: int)
 
 
 def _page(head: str, body: str, title: str) -> str:
+    """날짜 쪽의 HTML 문서 한 장 — 합성 데모 띠와 꼬리 고지를 붙인다.
+
+    Args:
+        head: ``<head>`` 에 넣을 태그.
+        body: ``<main>`` 의 본문.
+        title: 쪽 제목.
+
+    Returns:
+        HTML 문서 전문.
+    """
     from sectorflow.basis import DEMO_MARK, DEMO_NOTICE  # noqa: PLC0415
 
     return (f'<!DOCTYPE html>\n<html lang="ko">\n<head>\n<meta charset="utf-8">\n'
@@ -122,8 +177,17 @@ def _page(head: str, body: str, title: str) -> str:
             f'<a href="https://github.com/younghwan91/sector-flow">GitHub</a></p></footer>\n</main>\n</body>\n</html>\n')
 
 
-def day_pages(payload: dict, images: Path, sm) -> dict[str, bytes]:
-    """날짜 영구 링크 ``d/<날짜>/{index.html,map.html,card.png}`` 와 목록 ``d/index.html`` — 데모의 마지막 몇 거래일."""
+def day_pages(payload: dict[str, Any], images: Path, sm: ModuleType) -> dict[str, bytes]:
+    """날짜 영구 링크 ``d/<날짜>/{index.html,map.html,card.png}`` 와 목록 ``d/index.html`` — 데모의 마지막 몇 거래일.
+
+    Args:
+        payload: 데모 페이로드.
+        images: 날짜 카드(``days/<날짜>.png``)가 있는 그림 폴더.
+        sm: ``scripts/sector_map.py`` 모듈.
+
+    Returns:
+        사이트 안 상대 경로 → 파일 바이트.
+    """
     cap = _caption()
     days = payload["dates"][-cap.PERMALINK_DAYS:]
     template = Path(sm.TEMPLATE).read_text("utf-8")
@@ -159,7 +223,12 @@ def day_pages(payload: dict, images: Path, sm) -> dict[str, bytes]:
     return files
 
 
-def _sector_map():
+def _sector_map() -> ModuleType:
+    """``scripts/sector_map.py`` 를 파일 경로로 불러온다.
+
+    Returns:
+        ``sector_map`` 모듈.
+    """
     spec = importlib.util.spec_from_file_location("_site_sector_map", REPO / "scripts" / "sector_map.py")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
@@ -167,7 +236,20 @@ def _sector_map():
 
 
 def build(demo_dir: Path, out: Path, *, images: Path = REPO / "docs" / "images", preview: Path = PREVIEW) -> list[str]:
-    """``out`` 을 새로 짓는다 → 쓴 파일 이름. 문제가 있으면 :class:`SystemExit`(코드 2) — 그때 ``out`` 은 손대지 않았다."""
+    """``out`` 을 새로 짓는다 → 쓴 파일 이름. 문제가 있으면 :class:`SystemExit`(코드 2) — 그때 ``out`` 은 손대지 않았다.
+
+    Args:
+        demo_dir: 합성 데모 폴더.
+        out: 지을 폴더(통째로 바꾼다).
+        images: 데모 그림 폴더.
+        preview: 링크 미리보기 그림.
+
+    Returns:
+        쓴 파일의 상대 경로(정렬).
+
+    Raises:
+        SystemExit: 데모가 아니거나, ``out`` 이 이 도구가 지은 폴더가 아니거나, 링크가 깨졌을 때.
+    """
     bad = demo_problems(demo_dir)
     if bad:
         raise SystemExit("공개 사이트는 합성 데모로만 짓는다 — " + "; ".join(bad))
@@ -211,6 +293,14 @@ def build(demo_dir: Path, out: Path, *, images: Path = REPO / "docs" / "images",
 
 
 def main(argv: "list[str] | None" = None) -> int:
+    """명령줄 진입점 — 데모 폴더(없으면 임시로 짓는다)로 사이트를 짓는다.
+
+    Args:
+        argv: 명령줄 인자. None 이면 ``sys.argv[1:]``.
+
+    Returns:
+        종료 코드. 0 지음, 2 데모가 아니거나 링크가 깨짐.
+    """
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--demo", help="sector-flow-demo --out 으로 지은 합성 데모 폴더(없으면 임시로 짓는다)")
     ap.add_argument("--out", default=str(REPO / "_site"), help="지을 폴더(기본: 저장소의 _site/, gitignore)")

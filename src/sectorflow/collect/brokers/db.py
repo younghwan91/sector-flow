@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import time
 from collections import Counter
+from typing import Any, Callable
 
 from .. import fetch
 from ..auth import load_pair
@@ -53,14 +54,33 @@ CAPABILITY = Capability(
 )
 
 
-def _net(r: dict, keys: tuple[str, str]) -> "int | None":
+def _net(r: dict[str, Any], keys: tuple[str, str]) -> "int | None":
+    """순매수 수량 = 매수 − 매도.
+
+    Args:
+        r: ``Out`` 행 하나.
+        keys: (매수 수량 키, 매도 수량 키).
+
+    Returns:
+        순매수 수량(주). 둘 중 하나라도 비면 None.
+    """
     buy, sell = opt_int(r.get(keys[0])), opt_int(r.get(keys[1]))
     return None if buy is None or sell is None else buy - sell
 
 
-def flow_rows(code: str, rows: list[dict], start: str, end: str) -> list[dict]:
-    """``Out`` 행 → 수급 행(``start``~``end``). 순매수 = 매수 − 매도, 둘 중 하나라도 비면 NULL."""
-    out: dict[str, dict] = {}
+def flow_rows(code: str, rows: list[dict[str, Any]], start: str, end: str) -> list[dict[str, Any]]:
+    """``Out`` 행 → 수급 행(``start``~``end``). 순매수 = 매수 − 매도, 둘 중 하나라도 비면 NULL.
+
+    Args:
+        code: 6자리 종목코드.
+        rows: DB증권 응답 ``Out`` 행들.
+        start: 첫날(YYYY-MM-DD).
+        end: 끝날(YYYY-MM-DD).
+
+    Returns:
+        날짜 내림차순 수급 행 목록. 같은 날이 두 번 오면 처음 것.
+    """
+    out: dict[str, dict[str, Any]] = {}
     for r in rows:
         dt = str(r.get("Date", "")).strip()
         if len(dt) != 8 or not dt.isdigit():
@@ -76,38 +96,88 @@ def flow_rows(code: str, rows: list[dict], start: str, end: str) -> list[dict]:
 
 
 class DbBroker:
+    """DB증권 REST 세션 하나(토큰 하나).
+
+    Attributes:
+        name: 어댑터 이름 ``"db"``.
+        capability: :data:`CAPABILITY`.
+        list_label: 종목 목록 TR(:data:`LIST_TR`).
+        flow_label: 수급 TR(:data:`FLOW_TR`).
+        lists_stocks: 전 종목 목록을 준다(True).
+        http: 전송 회계를 맡은 HTTP 세션.
+    """
+
     name = NAME
     capability = CAPABILITY
     list_label = LIST_TR
     flow_label = FLOW_TR
     lists_stocks = True
 
-    def __init__(self, app_key: str, app_secret: str, http: HttpSession, *, wall=None):
+    def __init__(self, app_key: str, app_secret: str, http: HttpSession, *,
+                 wall: "Callable[[], float] | None" = None) -> None:
+        """어댑터를 만든다. 토큰은 첫 요청 때 받는다.
+
+        Args:
+            app_key: 앱키.
+            app_secret: 앱 시크릿.
+            http: HTTP 세션.
+            wall: 벽시계(epoch 초). None 이면 ``time.time``.
+        """
         self._key, self._secret, self.http = app_key, app_secret, http
         self._wall = wall or time.time
         self._token: "str | None" = None
         self._expires: "float | None" = None
 
     def __repr__(self) -> str:
+        """키·토큰 없이 요청 수만 적는다.
+
+        Returns:
+            ``DbBroker(calls=<수>)``.
+        """
         return f"DbBroker(calls={self.total_calls})"
 
     @property
-    def calls(self) -> Counter:
+    def calls(self) -> Counter[str]:
+        """요청 칸 이름별 요청 수.
+
+        Returns:
+            HTTP 세션의 ``calls``.
+        """
         return self.http.calls
 
     @property
-    def retries(self) -> Counter:
+    def retries(self) -> Counter[str]:
+        """요청 칸 이름별 재시도 수.
+
+        Returns:
+            HTTP 세션의 ``retries``.
+        """
         return self.http.retries
 
     @property
     def reissues(self) -> int:
+        """토큰을 다시 받은 횟수.
+
+        Returns:
+            HTTP 세션의 ``reissues``.
+        """
         return self.http.reissues
 
     @property
     def total_calls(self) -> int:
+        """이 세션의 요청 수 합(토큰 발급 포함).
+
+        Returns:
+            HTTP 세션의 ``total_calls``.
+        """
         return self.http.total_calls
 
     def _issue(self) -> None:
+        """토큰을 폼 본문으로 받아 두고 메시지에서 가리며 만료 시각(``expires_in``)을 적는다.
+
+        Raises:
+            BrokerError: 발급 응답이 200 이 아니거나 토큰이 없을 때.
+        """
         status, _, data = self.http.send(
             "POST", TOKEN_PATH, {"content-type": "application/x-www-form-urlencoded"},
             {"grant_type": "client_credentials", "appkey": self._key, "appsecretkey": self._secret, "scope": "oob"},
@@ -123,7 +193,22 @@ class DbBroker:
         except (KeyError, TypeError, ValueError):
             self._expires = None
 
-    def _post(self, path: str, tr: str, body: dict, cont: "str | None" = None) -> "tuple[dict, dict]":
+    def _post(self, path: str, tr: str, body: dict[str, Any],
+              cont: "str | None" = None) -> "tuple[dict[str, Any], dict[str, str]]":
+        """TR 한 번 — 토큰이 없거나 만료 5분 전이면 먼저 받고, 401 이면 한 번 다시 받아 되풀이한다.
+
+        Args:
+            path: 요청 경로.
+            tr: TR 이름(원장의 요청 칸 이름).
+            body: JSON 본문.
+            cont: 연속조회 키(``cont_key``). None 이면 첫 쪽.
+
+        Returns:
+            (응답 본문, 응답 머리).
+
+        Raises:
+            BrokerError: 토큰 발급 실패, 또는 응답이 200 이 아닐 때.
+        """
         refreshed = False
         while True:
             if self._token is None or (self._expires is not None and self._wall() >= self._expires - 300):
@@ -142,13 +227,31 @@ class DbBroker:
             return data, rh
 
     @staticmethod
-    def _more(rh: dict) -> "str | None":
+    def _more(rh: dict[str, str]) -> "str | None":
+        """응답 머리의 다음 연속조회 키.
+
+        Args:
+            rh: 응답 머리.
+
+        Returns:
+            ``cont_yn`` 이 ``Y`` 면 ``cont_key``(비면 None), 아니면 None.
+        """
         if str(rh.get("cont_yn", "")).upper() != "Y":
             return None
         return rh.get("cont_key", "") or None
 
-    def universe(self) -> list[dict]:
-        rows: list[dict] = []
+    def universe(self) -> list[dict[str, Any]]:
+        """``JCODES`` → 거래소·코스닥 보통주. 섹터는 주지 않는다.
+
+        Returns:
+            ``stocks`` 행 목록(``sector`` 빈 값).
+
+        Raises:
+            TruncatedResponse: 20쪽에서도 연속조회가 끝나지 않았을 때.
+            EmptyResponse: 보통주가 0개일 때.
+            BrokerError: 응답 오류일 때.
+        """
+        rows: list[dict[str, Any]] = []
         cont = None
         for _ in range(20):
             data, rh = self._post(LIST_PATH, LIST_TR, {"In": {"InputCondMrktDivCode": MARKET_DIV}}, cont)
@@ -170,8 +273,32 @@ class DbBroker:
         return out
 
     def investor_daily(self, code: str, start: str, end: str, *, days: "int | None" = None,
-                       info: "dict | None" = None) -> list[dict]:
-        def page(anchor: str, cont):
+                       info: "dict[str, Any] | None" = None) -> list[dict[str, Any]]:
+        """``DAYSTOCKTJJ`` 를 ``end`` 부터 과거로 ``start`` 까지 이어 받는다(:func:`.base.walk_back`).
+
+        Args:
+            code: 6자리 종목코드.
+            start: 첫날(YYYY-MM-DD).
+            end: 끝날(YYYY-MM-DD).
+            days: 구간의 거래일 수 힌트.
+            info: 주면 ``pages``·``more`` 를 채운다.
+
+        Returns:
+            날짜 내림차순 수급 행 목록(개인·외국인·기관계만, 나머지 칸 None).
+
+        Raises:
+            BrokerError: 응답 오류일 때.
+        """
+        def page(anchor: str, cont: "str | None") -> "tuple[list[dict[str, Any]], list[str], str | None]":
+            """한 쪽 — ``start``~``anchor``.
+
+            Args:
+                anchor: 끝 기준일(YYYYMMDD).
+                cont: 연속조회 키. None 이면 첫 쪽.
+
+            Returns:
+                (``Out`` 행, 그 날짜들, 다음 연속조회 키 또는 None).
+            """
             body = {"In": {"InputCondMrktDivCode": MARKET_DIV, "InputIscd1": code,
                            "InputDate1": start.replace("-", ""), "InputDate2": anchor}}
             data, rh = self._post(FLOW_PATH, FLOW_TR, body, cont)
@@ -184,6 +311,17 @@ class DbBroker:
 
 
 def make(s: Settings) -> DbBroker:
+    """설정 → DB증권 어댑터.
+
+    Args:
+        s: 어댑터 설정. ``rate`` 는 초당 2건을 넘지 않게 자른다.
+
+    Returns:
+        DB증권 어댑터.
+
+    Raises:
+        MissingKeys: ``DB_APP_KEY``·``DB_APP_SECRET`` 가 없을 때.
+    """
     key, secret = load_pair(s.env_file, KEY_ENV, SECRET_ENV)
     rate = DEFAULT_RATE if s.rate is None else min(s.rate, DEFAULT_RATE)
     http = HttpSession(NAME, PROD_URL, allowed=ALLOWED, limits=LIMITS, rate=rate, max_calls=s.max_calls,

@@ -20,8 +20,12 @@ import json
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 from sectorflow.storage import INVESTOR_COLUMNS, connect
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
 
 SCHEMA_VERSION = 4
 #: 사용자 섹터 표(``sector-flow-collect sectors --csv``)의 출처 머리. 이 출처의 섹터는 증권사 목록이 덮지 않는다.
@@ -65,6 +69,17 @@ _IDX_COLS = ("code", "name", "date", "open", "high", "low", "close", "volume", "
 
 
 def open_db(path: "str | Path") -> sqlite3.Connection:
+    """BYO sqlite 를 열고 BYO 표를 만들며 스키마 판을 앞으로만 올린다.
+
+    Args:
+        path: sqlite 파일 경로. Postgres DSN 은 받지 않는다.
+
+    Returns:
+        ``BYO_DDL`` 과 열 마이그레이션을 마치고 커밋한 연결.
+
+    Raises:
+        ValueError: ``path`` 가 ``postgres://``·``postgresql://`` 로 시작할 때(kr_quant 는 읽기 전용).
+    """
     p = str(path)
     if p.startswith(("postgres://", "postgresql://")):
         raise ValueError("BYO 수집기는 sqlite 에만 쓴다 — kr_quant 는 읽기 전용이다")
@@ -89,6 +104,17 @@ def open_db(path: "str | Path") -> sqlite3.Connection:
 
 
 def _upsert(con: sqlite3.Connection, table: str, cols: tuple[str, ...], rows: list[tuple]) -> int:
+    """``INSERT OR REPLACE`` 로 행들을 쓴다(커밋하지 않는다).
+
+    Args:
+        con: sqlite 연결.
+        table: 표 이름.
+        cols: 열 이름(행 튜플 순서와 같다).
+        rows: 쓸 행 튜플 목록.
+
+    Returns:
+        넘긴 행 수.
+    """
     if not rows:
         return 0
     ph = ",".join("?" * len(cols))
@@ -105,6 +131,14 @@ def resolve_sector(old: "tuple[str | None, str | None] | None", sector: str,
     3. 들어온 섹터가 없고 **다른 출처**가 준 섹터가 저장돼 있으면 그대로 — 섹터를 안 주는 증권사로 목록을 받아도 키움 키로
        받아 둔 업종이 지워지지 않는다.
     4. 같은 출처가 이제 섹터를 비웠으면 비운다(옛 동작).
+
+    Args:
+        old: 저장된 ``(섹터, 출처)``. 종목이 ``stocks`` 에 없으면 ``None``.
+        sector: 들어온 섹터(빈 값이면 섹터를 안 준 것).
+        source: 들어온 섹터의 출처.
+
+    Returns:
+        쓸 ``(섹터, 출처)``. 섹터가 비면 출처는 ``None``.
     """
     sector = sector or ""
     if old is not None:
@@ -114,8 +148,16 @@ def resolve_sector(old: "tuple[str | None, str | None] | None", sector: str,
     return sector, (source if sector else None)
 
 
-def stored_sectors(con, codes) -> dict[str, tuple]:
-    """``{code: (sector, sector_source)}`` — ``codes`` 중 ``stocks`` 에 있는 것."""
+def stored_sectors(con: sqlite3.Connection, codes: Iterable[str]) -> dict[str, tuple]:
+    """``{code: (sector, sector_source)}`` — ``codes`` 중 ``stocks`` 에 있는 것.
+
+    Args:
+        con: BYO sqlite 연결.
+        codes: 찾을 종목코드들(500개씩 나눠 묻는다).
+
+    Returns:
+        종목코드 → ``(sector, sector_source)`` 사전. 없는 종목은 빠진다.
+    """
     codes = list(codes)
     out: dict[str, tuple] = {}
     for k in range(0, len(codes), 500):
@@ -125,8 +167,16 @@ def stored_sectors(con, codes) -> dict[str, tuple]:
     return out
 
 
-def with_stored_sectors(con, rows: list[dict]) -> list[dict]:
-    """종목 목록 행의 섹터·출처를 :func:`resolve_sector` 로 고친 사본 — ``--sectors`` 조각을 고르기 전에 쓴다."""
+def with_stored_sectors(con: sqlite3.Connection, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """종목 목록 행의 섹터·출처를 :func:`resolve_sector` 로 고친 사본 — ``--sectors`` 조각을 고르기 전에 쓴다.
+
+    Args:
+        con: BYO sqlite 연결.
+        rows: 종목 목록 행(``code``·``sector`` 필수, ``sector_source`` 선택).
+
+    Returns:
+        ``sector``·``sector_source`` 를 고친 새 행 목록. 입력은 바꾸지 않는다.
+    """
     old = stored_sectors(con, [r["code"] for r in rows])
     out = []
     for r in rows:
@@ -135,17 +185,33 @@ def with_stored_sectors(con, rows: list[dict]) -> list[dict]:
     return out
 
 
-def upsert_stocks(con, rows: list[dict]) -> int:
-    """종목 목록 → ``stocks``. 이름·시장·종류는 늘 새 값, 섹터·출처는 :func:`resolve_sector`."""
+def upsert_stocks(con: sqlite3.Connection, rows: list[dict[str, Any]]) -> int:
+    """종목 목록 → ``stocks``. 이름·시장·종류는 늘 새 값, 섹터·출처는 :func:`resolve_sector`.
+
+    Args:
+        con: BYO sqlite 연결.
+        rows: 종목 목록 행(``code``·``name``·``market``·``sector``·``kind``, 선택 ``sector_source``).
+
+    Returns:
+        쓴 행 수.
+    """
     rows = with_stored_sectors(con, rows)
     return _upsert(con, "stocks", ("code", "name", "market", "sector", "kind", "sector_source"),
                    [(r["code"], r["name"], r["market"], r["sector"], r["kind"], r["sector_source"]) for r in rows])
 
 
-def import_sectors(con, table: dict[str, str], label: str) -> dict:
+def import_sectors(con: sqlite3.Connection, table: dict[str, str], label: str) -> dict[str, Any]:
     """사용자 섹터 표(종목코드 → 섹터) → ``stocks``. 출처 ``csv:<label>`` — 뒤의 증권사 목록이 덮지 않는다.
 
     ``stocks`` 에 있는 종목만 바꾼다(이름·시장은 종목 목록이 준다). ``{"updated": n, "unknown": [코드…]}``.
+
+    Args:
+        con: BYO sqlite 연결(커밋하지 않는다).
+        table: 종목코드 → 섹터 이름. 빈 섹터는 건너뛴다.
+        label: 출처 이름(``csv:<label>`` 로 적힌다).
+
+    Returns:
+        ``{"updated": 바꾼 행 수, "unknown": stocks 에 없는 코드 정렬 목록}``.
     """
     have = {r[0] for r in con.execute("SELECT code FROM stocks").fetchall()}
     hit = [(sec, CSV_SOURCE + label, code) for code, sec in table.items() if code in have and sec]
@@ -153,58 +219,149 @@ def import_sectors(con, table: dict[str, str], label: str) -> dict:
     return {"updated": len(hit), "unknown": sorted(c for c in table if c not in have)}
 
 
-def upsert_supply_demand(con, rows: list[tuple]) -> int:
+def upsert_supply_demand(con: sqlite3.Connection, rows: list[tuple]) -> int:
+    """수급 행 → ``supply_demand``.
+
+    Args:
+        con: BYO sqlite 연결.
+        rows: ``_SD_COLS`` 순서의 행(주체 열은 순매매 수량).
+
+    Returns:
+        쓴 행 수.
+    """
     return _upsert(con, "supply_demand", _SD_COLS, rows)
 
 
-def upsert_bars(con, rows: list[tuple]) -> int:
+def upsert_bars(con: sqlite3.Connection, rows: list[tuple]) -> int:
+    """무수정 일봉 행 → ``daily_bars``.
+
+    Args:
+        con: BYO sqlite 연결.
+        rows: ``_BAR_COLS`` 순서의 행(``trade_value`` 는 백만원).
+
+    Returns:
+        쓴 행 수.
+    """
     return _upsert(con, "daily_bars", _BAR_COLS, rows)
 
 
-def upsert_adjusted(con, rows: list[tuple]) -> int:
-    """수정주가 한 응답의 종가 → ``daily_bars_adjusted``(설계 §2.3: 한 응답 안은 이음매가 없다)."""
+def upsert_adjusted(con: sqlite3.Connection, rows: list[tuple]) -> int:
+    """수정주가 한 응답의 종가 → ``daily_bars_adjusted``(설계 §2.3: 한 응답 안은 이음매가 없다).
+
+    Args:
+        con: BYO sqlite 연결.
+        rows: ``_BAR_COLS`` 앞쪽 순서의 수정주가 일봉 행. 종가가 비거나 0 인 행은 버린다.
+
+    Returns:
+        쓴 행 수.
+    """
     return _upsert(con, "daily_bars_adjusted", ("code", "date", "open", "high", "low", "close"),
                    [(r[0], r[1], float(r[2]), float(r[3]), float(r[4]), float(r[5])) for r in rows if r[5]])
 
 
-def upsert_raw(con, rows: list[tuple]) -> int:
+def upsert_raw(con: sqlite3.Connection, rows: list[tuple]) -> int:
+    """무수정 일봉 행의 종가 → ``daily_bars_raw``(시총에 쓰는 원 종가).
+
+    Args:
+        con: BYO sqlite 연결.
+        rows: ``_BAR_COLS`` 앞쪽 순서의 무수정 일봉 행. 종가가 비거나 0 인 행은 버린다.
+
+    Returns:
+        쓴 행 수.
+    """
     return _upsert(con, "daily_bars_raw", ("code", "date", "close"),
                    [(r[0], r[1], r[5]) for r in rows if r[5]])
 
 
-def replace_events(con, code: str, rows: list[tuple], lo: str, hi: str) -> int:
+def replace_events(con: sqlite3.Connection, code: str, rows: list[tuple], lo: str, hi: str) -> int:
     """``corporate_actions`` 는 sqlite 에 PK 가 없다 — 응답이 덮은 ``[lo, hi]`` 의 그 종목 행만 지우고 다시 쓴다(멱등).
 
     범위 밖(이전 실행이 받은 더 오래된 이벤트)은 남긴다. 증분 실행의 짧은 응답이 과거 분할·병합을 지우면
     시드·시총 배율이 조용히 틀린다.
+
+    Args:
+        con: BYO sqlite 연결.
+        code: 종목코드.
+        rows: ``(code, date, upd_stkpc_tp, upd_rt)`` 이벤트 행. 같은 ``(code, date)`` 는 뒤의 것 하나만 남긴다.
+        lo: 응답이 덮은 첫날(ISO 문자열, 포함).
+        hi: 응답이 덮은 끝날(ISO 문자열, 포함).
+
+    Returns:
+        쓴 행 수.
     """
     con.execute("DELETE FROM corporate_actions WHERE code = ? AND date >= ? AND date <= ?", (code, lo, hi))
     seen = {(r[0], r[1]): r for r in rows}  # 수정·무수정 응답이 같은 이벤트를 둘 다 싣는다
     return _upsert(con, "corporate_actions", ("code", "date", "upd_stkpc_tp", "upd_rt"), list(seen.values()))
 
 
-def upsert_index(con, rows: list[tuple]) -> int:
+def upsert_index(con: sqlite3.Connection, rows: list[tuple]) -> int:
+    """업종지수 행 → ``sector_index``.
+
+    Args:
+        con: BYO sqlite 연결.
+        rows: ``_IDX_COLS`` 순서의 행.
+
+    Returns:
+        쓴 행 수.
+    """
     return _upsert(con, "sector_index", _IDX_COLS, rows)
 
 
-def upsert_shares(con, rows: list[tuple[str, str, int]], source: str) -> int:
+def upsert_shares(con: sqlite3.Connection, rows: list[tuple[str, str, int]], source: str) -> int:
+    """주식수 행 → ``shares_outstanding_history``, 출처 → ``shares_provenance``.
+
+    Args:
+        con: BYO sqlite 연결.
+        rows: ``(code, date, 주식수)`` 행.
+        source: 출처(``kiwoom``·``seed``·``dart``).
+
+    Returns:
+        쓴 주식수 행 수.
+    """
     n = _upsert(con, "shares_outstanding_history", ("code", "date", "shares_outstanding"), rows)
     _upsert(con, "shares_provenance", ("code", "date", "source"), [(c, d, source) for c, d, _ in rows])
     return n
 
 
 def _now() -> str:
+    """현재 UTC 시각.
+
+    Returns:
+        초 단위 ISO 8601 문자열.
+    """
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-def start_run(con, kind: str, asof: "str | None" = None) -> int:
+def start_run(con: sqlite3.Connection, kind: str, asof: "str | None" = None) -> int:
+    """``collect_runs`` 에 실행 한 줄을 열고 커밋한다.
+
+    Args:
+        con: BYO sqlite 연결.
+        kind: 실행 종류(``backfill``·``daily`` 등 CLI 명령 이름).
+        asof: 기준일(ISO 문자열). 시작 때 모르면 ``None``.
+
+    Returns:
+        새 ``run_id``.
+    """
     cur = con.execute("INSERT INTO collect_runs(started_at, kind, asof) VALUES (?,?,?)", (_now(), kind, asof))
     con.commit()
     return int(cur.lastrowid)
 
 
-def finish_run(con, run_id: int, *, calls: dict, rows: dict, failed: list, ok: bool,
+def finish_run(con: sqlite3.Connection, run_id: int, *, calls: dict, rows: dict, failed: list, ok: bool,
                asof: "str | None" = None, notes: "list | None" = None) -> None:
+    """실행 줄을 닫는다 — 끝난 시각·호출 수·행 수·실패·메모를 JSON 으로 적고 커밋한다.
+
+    Args:
+        con: BYO sqlite 연결.
+        run_id: :func:`start_run` 이 준 번호.
+        calls: TR(api-id)별 호출 수.
+        rows: 표별 쓴 행 수.
+        failed: ``[code, tr, 이유]`` 실패 목록.
+        ok: 실행이 성공으로 끝났는가.
+        asof: 기준일. ``None`` 이면 저장된 값을 그대로 둔다.
+        notes: 실패는 아닌 ``[code, tr, 메모]`` 목록.
+    """
     con.execute("UPDATE collect_runs SET finished_at=?, calls=?, rows=?, failed=?, ok=?, "
                 "asof=COALESCE(?, asof), notes=? WHERE run_id=?",
                 (_now(), json.dumps(calls, sort_keys=True), json.dumps(rows, sort_keys=True),
@@ -213,9 +370,26 @@ def finish_run(con, run_id: int, *, calls: dict, rows: dict, failed: list, ok: b
     con.commit()
 
 
-def mark_done(con, code: str, asof: str, run_id: int) -> None:
+def mark_done(con: sqlite3.Connection, code: str, asof: str, run_id: int) -> None:
+    """그 기준일에 끝난 종목으로 적는다(커밋하지 않는다) — ``backfill --resume`` 이 건너뛴다.
+
+    Args:
+        con: BYO sqlite 연결.
+        code: 종목코드.
+        asof: 기준일(ISO 문자열).
+        run_id: 이 종목을 끝낸 실행 번호.
+    """
     con.execute("INSERT OR REPLACE INTO collect_done VALUES (?,?,?,?)", (code, asof, run_id, _now()))
 
 
-def done_codes(con, asof: str) -> set[str]:
+def done_codes(con: sqlite3.Connection, asof: str) -> set[str]:
+    """그 기준일에 이미 끝난 종목코드.
+
+    Args:
+        con: BYO sqlite 연결.
+        asof: 기준일(ISO 문자열).
+
+    Returns:
+        종목코드 집합.
+    """
     return {r[0] for r in con.execute("SELECT code FROM collect_done WHERE asof = ?", (asof,)).fetchall()}

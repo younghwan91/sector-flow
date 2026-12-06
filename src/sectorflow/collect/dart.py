@@ -33,11 +33,14 @@ import urllib.request
 import zipfile
 from collections import Counter
 from datetime import date, datetime, timedelta, timezone
-from typing import Callable
+from typing import TYPE_CHECKING, Any, Callable
 from xml.etree import ElementTree as ET
 
 from .auth import mask
 from .kiwoom import CallBudgetExceeded
+
+if TYPE_CHECKING:
+    import sqlite3
 
 BASE_URL = "https://opendart.fss.or.kr/api"
 #: 이 도구가 부르는 DART 경로 전부. 늘릴 때는 ``tests/test_collect_dart.py`` 의 허용 목록 검사를 같이 고친다.
@@ -63,14 +66,33 @@ Transport = Callable[[str, float], "tuple[int, bytes]"]
 
 
 class DartError(RuntimeError):
-    """DART 가 실행을 멈춰야 하는 status 를 줬다(일한도 소진·키 오류). 메시지에 키는 없다."""
+    """DART 가 실행을 멈춰야 하는 status 를 줬다(일한도 소진·키 오류). 메시지에 키는 없다.
 
-    def __init__(self, status: str, message: str):
+    Attributes:
+        status: DART status 코드, ``"HTTP nnn"``, 또는 ``"net"``(통신 오류).
+    """
+
+    def __init__(self, status: str, message: str) -> None:
+        """예외를 만든다. 메시지는 ``"DART status={status}: {message}"`` 꼴이다.
+
+        Args:
+            status: DART status 또는 ``"HTTP nnn"``·``"net"``.
+            message: 사람이 읽는 설명(키는 부르는 쪽이 가린다).
+        """
         self.status = status
         super().__init__(f"DART status={status}: {message}")
 
 
 def urllib_transport(url: str, timeout: float) -> tuple[int, bytes]:
+    """기본 전송 — GET. HTTP 오류도 예외 대신 ``(status, 본문)`` 으로 돌려준다.
+
+    Args:
+        url: 요청 URL(키가 쿼리에 있다 — 로그에 싣지 않는다).
+        timeout: 소켓 제한 시간[초].
+
+    Returns:
+        ``(HTTP 상태, 본문 바이트)``.
+    """
     req = urllib.request.Request(url, headers={"User-Agent": "sector-flow-collect"}, method="GET")
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 — 고정 https 호스트
@@ -86,13 +108,34 @@ class DartClient:
         rate: 지속 속도[req/s]. 기본 1.0.
         max_calls: 이 세션의 총 호출 상한(재시도 포함). 넘으면 :class:`CallBudgetExceeded` — 요청을 보내지 않았다.
         retries: 통신 오류·HTTP 5xx 재시도 횟수.
+
+    Attributes:
+        min_interval: 최소 전송 간격[초](``1 / rate``, ``rate`` 가 0 이면 0).
+        max_calls: 총 호출 상한. ``None`` 이면 무제한.
+        retries: 재시도 횟수.
+        backoff: 재시도 대기 기본값[초] — ``backoff × 시도 번호``.
+        timeout: 요청 하나의 제한 시간[초].
+        calls: 경로별 전송 수.
     """
 
     def __init__(self, key: str, *, rate: float = 1.0, max_calls: "int | None" = 1000,
                  retries: int = 2, backoff: float = 2.0, timeout: float = 30.0,
                  transport: "Transport | None" = None,
                  clock: Callable[[], float] = time.monotonic,
-                 sleep: Callable[[float], None] = time.sleep):
+                 sleep: Callable[[float], None] = time.sleep) -> None:
+        """세션을 만든다(요청은 보내지 않는다).
+
+        Args:
+            key: OpenDART 인증키.
+            rate: 지속 속도[req/s].
+            max_calls: 총 호출 상한(재시도 포함).
+            retries: 통신 오류·HTTP 5xx 재시도 횟수.
+            backoff: 재시도 대기 기본값[초].
+            timeout: 요청 하나의 제한 시간[초].
+            transport: 전송 함수. 기본 :func:`urllib_transport`.
+            clock: 간격 계산용 단조 시계[초].
+            sleep: 대기 함수.
+        """
         self._key = key
         self.min_interval = 1.0 / rate if rate else 0.0
         self.max_calls, self.retries, self.backoff, self.timeout = max_calls, retries, backoff, timeout
@@ -102,13 +145,31 @@ class DartClient:
         self.calls: Counter = Counter()
 
     def __repr__(self) -> str:
+        """호출 수만 싣는 표현(키는 싣지 않는다).
+
+        Returns:
+            ``DartClient(calls=n)`` 문자열.
+        """
         return f"DartClient(calls={self.total_calls})"
 
     @property
     def total_calls(self) -> int:
+        """이 세션의 총 전송 수(재시도 포함).
+
+        Returns:
+            ``calls`` 의 합.
+        """
         return sum(self.calls.values())
 
     def _spend(self, path: str) -> None:
+        """전송 한 번을 센다 — 호출 상한을 보고 속도에 맞춰 기다린다.
+
+        Args:
+            path: 셀 경로 이름.
+
+        Raises:
+            CallBudgetExceeded: 총 호출 수가 ``max_calls`` 에 닿았을 때.
+        """
         if self.max_calls is not None and self.total_calls >= self.max_calls:
             raise CallBudgetExceeded(f"DART 호출 상한 {self.max_calls} 에 닿았다({dict(self.calls)})")
         if self._last is not None and self.min_interval:
@@ -119,7 +180,20 @@ class DartClient:
         self.calls[path] += 1
 
     def get(self, path: str, params: "dict | None" = None) -> bytes:
-        """``path`` 한 번(재시도 포함). 본문 바이트. 통신 오류가 끝까지 나면 :class:`DartError`("net")."""
+        """``path`` 한 번(재시도 포함). 본문 바이트. 통신 오류가 끝까지 나면 :class:`DartError`("net").
+
+        Args:
+            path: :data:`PATHS` 안의 경로.
+            params: ``crtfc_key`` 밖의 쿼리 인자.
+
+        Returns:
+            HTTP 200 응답 본문 바이트.
+
+        Raises:
+            ValueError: ``path`` 가 :data:`PATHS` 밖일 때(요청 전).
+            DartError: 200·5xx 가 아닌 HTTP 상태이거나 재시도를 다 써도 통신 오류·5xx 일 때.
+            CallBudgetExceeded: 호출 상한에 닿았을 때.
+        """
         if path not in PATHS:
             raise ValueError(f"허용 목록(PATHS) 밖의 DART 경로: {path}")
         query = urllib.parse.urlencode({"crtfc_key": self._key, **(params or {})})
@@ -142,7 +216,19 @@ class DartClient:
             return body
         raise DartError("net", f"{path} 재시도 {self.retries}회 뒤에도 실패({err})")
 
-    def get_json(self, path: str, params: dict) -> dict:
+    def get_json(self, path: str, params: dict[str, str]) -> dict[str, Any]:
+        """``path`` 의 JSON 응답 — 멈춰야 하는 status 는 :func:`check` 가 던진다.
+
+        Args:
+            path: :data:`PATHS` 안의 JSON 경로.
+            params: ``crtfc_key`` 밖의 쿼리 인자.
+
+        Returns:
+            응답 사전. JSON 이 아니면 ``{"status": "parse", ...}``.
+
+        Raises:
+            DartError: 일한도 소진·키 오류 status, 또는 :meth:`get` 이 던질 때.
+        """
         body = self.get(path, params)
         try:
             data = json.loads(body.decode("utf-8"))
@@ -151,8 +237,19 @@ class DartClient:
         return check(data, self._key)
 
 
-def check(data: dict, key: str = "") -> dict:
-    """실행을 멈춰야 하는 status(일한도 020·키 오류)는 :class:`DartError`, 나머지는 그대로 돌려준다."""
+def check(data: dict[str, Any], key: str = "") -> dict[str, Any]:
+    """실행을 멈춰야 하는 status(일한도 020·키 오류)는 :class:`DartError`, 나머지는 그대로 돌려준다.
+
+    Args:
+        data: DART JSON 응답.
+        key: 메시지에서 가릴 인증키.
+
+    Returns:
+        ``data`` 그대로.
+
+    Raises:
+        DartError: status 가 :data:`QUOTA` 이거나 :data:`AUTH_ERRORS` 안일 때.
+    """
     st = str(data.get("status", ""))
     if st == QUOTA or st in AUTH_ERRORS:
         raise DartError(st, mask(str(data.get("message", "")), key))
@@ -160,7 +257,17 @@ def check(data: dict, key: str = "") -> dict:
 
 
 def parse_corp_codes(body: bytes) -> dict[str, str]:
-    """``corpCode.xml`` ZIP → ``{종목코드: corp_code}``. ZIP 이 아니면(오류 JSON) :class:`DartError`."""
+    """``corpCode.xml`` ZIP → ``{종목코드: corp_code}``. ZIP 이 아니면(오류 JSON) :class:`DartError`.
+
+    Args:
+        body: ``corpCode.xml`` 응답 본문 바이트.
+
+    Returns:
+        종목코드 → DART 고유번호 사전(종목코드가 없는 회사는 빠진다).
+
+    Raises:
+        DartError: 본문이 ZIP 이 아닐 때.
+    """
     try:
         with zipfile.ZipFile(io.BytesIO(body)) as zf:
             xml = zf.read(zf.namelist()[0])
@@ -181,10 +288,29 @@ def parse_corp_codes(body: bytes) -> dict[str, str]:
 
 
 def corp_codes(client: DartClient) -> dict[str, str]:
+    """``corpCode.xml`` 을 받아 종목코드 → DART 고유번호 사전으로.
+
+    Args:
+        client: DART 세션.
+
+    Returns:
+        종목코드 → ``corp_code`` 사전.
+
+    Raises:
+        DartError: 받지 못했거나 본문이 ZIP 이 아닐 때.
+    """
     return parse_corp_codes(client.get("corpCode.xml"))
 
 
 def _iso(yyyymmdd: str) -> str:
+    """``YYYYMMDD`` → ``YYYY-MM-DD``. 그 꼴이 아니면 공백만 뗀 채 그대로.
+
+    Args:
+        yyyymmdd: 날짜 문자열.
+
+    Returns:
+        ISO 날짜 문자열 또는 공백을 뗀 원래 값.
+    """
     s = yyyymmdd.strip()
     if len(s) == 8 and s.isdigit():
         return f"{s[:4]}-{s[4:6]}-{s[6:]}"
@@ -192,6 +318,14 @@ def _iso(yyyymmdd: str) -> str:
 
 
 def _int(v: object) -> int:
+    """천 단위 쉼표가 든 숫자 문자열 → int. 못 읽으면 0(``-`` 로 비운 칸 포함).
+
+    Args:
+        v: DART 응답 값.
+
+    Returns:
+        정수. 못 읽으면 0.
+    """
     try:
         return int(str(v).replace(",", "").strip())
     except ValueError:
@@ -206,13 +340,19 @@ LABEL_EXCLUDE = ("합계", "비고", "우선", "종류", "기타", "의결권없
 LABEL_COMMON = ("보통주", "의결권있는주식")
 
 
-def parse_shares(data: dict) -> "tuple[int, str, str] | None":
+def parse_shares(data: dict[str, Any]) -> "tuple[int, str, str] | None":
     """``stockTotqySttus`` 응답 → ``(보통주 발행주식총수, 기준일 YYYY-MM-DD, 접수번호)``. 못 찾으면 ``None``.
 
     ``se``(구분) 표기가 회사마다 다르다(2026-11-08 실측 96종목 중 5종목이 ``보통주`` 가 아니었다). 라벨 규칙은
     krx-fundamentals-client ``_parse_shares_outstanding`` 과 같다 — kr_quant 와 같은 값을 받으려면 같아야 한다.
     **추측하지 않는다**: 보통주 후보가 둘 이상이거나 어느 쪽도 아닌 라벨(``유통주식`` 등)이 있으면 버린다.
     기준일이 없는 값도 쓰지 않는다 — as-of 조회에 놓을 자리가 없다.
+
+    Args:
+        data: ``stockTotqySttus`` JSON 응답.
+
+    Returns:
+        ``(발행주식총수[주], 기준일 ISO 문자열, 접수번호)``. status 가 000 이 아니거나 보통주 행을 가릴 수 없으면 ``None``.
     """
     if str(data.get("status")) != OK:
         return None
@@ -233,16 +373,42 @@ def parse_shares(data: dict) -> "tuple[int, str, str] | None":
 
 
 def _month_end(y: int, m: int) -> date:
+    """그 달의 말일.
+
+    Args:
+        y: 연도.
+        m: 월(1~12).
+
+    Returns:
+        ``y`` 년 ``m`` 월의 마지막 날.
+    """
     return date(y + m // 12, m % 12 + 1, 1) - timedelta(days=1)
 
 
 def _shift_quarter(y: int, m: int, k: int) -> tuple[int, int]:
+    """``(y, m)`` 에서 ``k`` 분기(3개월 × k) 옮긴 ``(연, 월)``.
+
+    Args:
+        y: 연도.
+        m: 월(1~12).
+        k: 옮길 분기 수(음수면 과거로).
+
+    Returns:
+        ``(연도, 월)``.
+    """
     n = y * 12 + (m - 1) + 3 * k
     return n // 12, n % 12 + 1
 
 
 def quarter_end(d: date) -> date:
-    """``d`` 이하의 가장 늦은 분기말."""
+    """``d`` 이하의 가장 늦은 분기말.
+
+    Args:
+        d: 기준 날짜.
+
+    Returns:
+        ``d`` 와 같거나 이른 분기말(3·6·9·12월 말일).
+    """
     y, m = d.year, (d.month // 3) * 3
     if m == 0:
         y, m = y - 1, 12
@@ -255,6 +421,13 @@ def periods(start: str, end: str) -> list[tuple[int, str, str]]:
     """``start`` 를 덮는 분기말(그 이하 가장 늦은 것)부터 ``end`` 이하 마지막 분기말까지 ``(사업연도, 보고서 코드, 분기말)``.
 
     12월 결산이 아닌 회사도 같은 코드로 묻는다 — 저장 날짜는 요청한 분기말이 아니라 응답의 ``stlm_dt`` 다.
+
+    Args:
+        start: 구간 첫날(ISO 문자열).
+        end: 구간 끝날(ISO 문자열).
+
+    Returns:
+        ``(사업연도, 보고서 코드, 분기말 ISO 문자열)`` 목록(이른 것부터).
     """
     q = quarter_end(date.fromisoformat(start))
     last = quarter_end(date.fromisoformat(end))
@@ -266,7 +439,15 @@ def periods(start: str, end: str) -> list[tuple[int, str, str]]:
 
 
 def settled(period_end: str, fetched_at: str) -> bool:
-    """이때 받은 "공시 없음"(013)을 확정으로 칠 수 있는가 — 보고서 기한이 지났는가."""
+    """이때 받은 "공시 없음"(013)을 확정으로 칠 수 있는가 — 보고서 기한이 지났는가.
+
+    Args:
+        period_end: 물은 분기말(ISO 문자열).
+        fetched_at: 받은 시각(ISO 문자열, 앞 10자리만 본다).
+
+    Returns:
+        받은 날이 분기말 + :data:`SETTLE_DAYS` 일 이후면 참.
+    """
     return date.fromisoformat(fetched_at[:10]) >= date.fromisoformat(period_end) + timedelta(days=SETTLE_DAYS)
 
 
@@ -275,6 +456,13 @@ def drop_unit_errors(points: list[tuple[str, int]], reference: "list[int] | tupl
     """``(남길 점, 버린 점)`` — 회사가 주식 총수를 천 주·백만 주 단위로 잘못 낸 값을 뺀다(나눠서 고치지 않는다).
 
     ``points`` = ``[(기준일, 주식수)]``, ``reference`` = 그 종목의 다른 원천 값(키움 스냅숏) — 점이 하나뿐일 때 기준이 된다.
+
+    Args:
+        points: ``(기준일, 주식수)`` DART 점 목록.
+        reference: 중앙값 계산에 더할 다른 원천의 주식수.
+
+    Returns:
+        ``(남길 점, 버린 점)`` — 둘 다 ``points`` 의 순서를 지킨다.
     """
     pool = sorted([n for _, n in points] + list(reference))
     median = pool[len(pool) // 2] if pool else 0
@@ -305,6 +493,12 @@ def align_to_listing(points: list[tuple[str, int]], kiwoom: list[tuple[str, int]
     겹쳐 어느 쪽과도 안 맞으면) 손대지 않는다 — 추측하지 않는다. 그런 점의 날짜는 ``unresolved`` 에 더한다(병합 뒤 값이면
     ×N 오류가 남을 수 있다 — 원장 메모로 드러낸다). 뒤 점부터 본다(옮긴 점이 앞 점의 ``q`` 가 된다).
     Returns: ``[(날짜, 주식수, "dart"|"dart_moved")]`` — 키움 날짜와 겹치게 옮겨질 점은 뺀다.
+
+    Args:
+        points: ``(기준일, 주식수)`` DART 점 목록(단위 오류를 뺀 것).
+        kiwoom: ``(날짜, 주식수)`` 키움 스냅숏 행.
+        events: ``(date, upd_stkpc_tp, upd_rt)`` 수정주가 이벤트.
+        unresolved: 주면 손대지 못한 점의 날짜를 여기에 더한다(제자리에서 바꾼다).
     """
     from .shares import _c_at, _share_event
 
@@ -336,16 +530,34 @@ def align_to_listing(points: list[tuple[str, int]], kiwoom: list[tuple[str, int]
 
 
 def _now() -> str:
+    """현재 UTC 시각.
+
+    Returns:
+        초 단위 ISO 8601 문자열.
+    """
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-def fetch_history(con, client: DartClient, codes: list[str], plan: list[tuple[int, str, str]], *,
+def fetch_history(con: sqlite3.Connection, client: DartClient, codes: list[str], plan: list[tuple[int, str, str]], *,
                   corp_map: "dict[str, str] | None" = None, now: Callable[[], str] = _now,
-                  progress: "Callable[[str], None] | None" = None) -> dict:
+                  progress: "Callable[[str], None] | None" = None) -> dict[str, Any]:
     """``codes`` × ``plan`` 을 묻고 ``dart_fetch`` 원장에 쓴다. 이미 확정된 칸(000, 기한 지난 013·no_common)은 건너뛴다.
 
     corpCode 는 물을 칸이 하나라도 남았을 때만 받는다(할 일이 없는데 DART 가용성에 기대지 않는다).
     Returns: ``{"asked": n, "status": {status: n}, "no_corp": [code…], "skipped": n}``.
+
+    Args:
+        con: BYO sqlite 연결. 칸마다 커밋한다.
+        client: DART 세션.
+        codes: 물을 종목코드.
+        plan: :func:`periods` 의 ``(사업연도, 보고서 코드, 분기말)`` 목록.
+        corp_map: 종목코드 → ``corp_code``. ``None`` 이면 할 일이 있을 때 ``corpCode.xml`` 을 받는다.
+        now: 원장에 적을 현재 시각 함수.
+        progress: 50칸마다와 끝에 진행 한 줄을 받을 함수.
+
+    Raises:
+        DartError: 일한도 소진·키 오류·통신 실패(그대로 올린다 — 받은 칸은 커밋돼 있다).
+        CallBudgetExceeded: DART 호출 상한에 닿았을 때.
     """
     done = {(c, y, r) for c, y, r, st, at, pe in con.execute(
         "SELECT code, bsns_year, reprt_code, status, fetched_at, period_end FROM dart_fetch").fetchall()
@@ -378,7 +590,7 @@ def fetch_history(con, client: DartClient, codes: list[str], plan: list[tuple[in
     return stats
 
 
-def apply_history(con, codes: "list[str] | None" = None) -> dict:
+def apply_history(con: sqlite3.Connection, codes: "list[str] | None" = None) -> dict[str, Any]:
     """``dart_fetch`` 의 값 → ``shares_outstanding_history``(출처 ``dart``). 멱등 — 옛 ``dart`` 행은 지우고 다시 쓴다.
 
     - 같은 기준일 값이 여럿이면(사업보고서와 정정·다른 보고서) 접수번호가 가장 늦은 것.
@@ -388,6 +600,10 @@ def apply_history(con, codes: "list[str] | None" = None) -> dict:
     - 이미 반영한 병합·감자를 다시 세지 않게 변경상장일로 옮긴다(:func:`align_to_listing`).
     Returns: ``{"rows": n, "dropped": [(code, date, shares)…], "moved": n, "unresolved": [(code, date)…]}`` —
     ``unresolved`` 는 그 뒤 이벤트를 다시 세도 안 세도 다음 실측과 안 맞는 점(병합과 증자가 겹친 구간).
+
+    Args:
+        con: BYO sqlite 연결. 끝에 커밋한다.
+        codes: 적용할 종목코드. ``None`` 이면 ``dart_fetch`` 에 있는 전 종목.
     """
     from . import write
 

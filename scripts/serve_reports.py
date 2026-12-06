@@ -25,6 +25,7 @@ import errno
 import gzip
 import html
 import json
+import logging
 import os
 import re
 import shutil
@@ -37,6 +38,13 @@ from datetime import date
 from email.utils import formatdate, parsedate_to_datetime
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
+
+#: 서버 자신의 기동·기동 실패 줄. ``main`` 이 stdout 에 ``%(message)s`` 그대로 쓰도록 한 번 설정한다(시각은 문구 안에 있다).
+log = logging.getLogger("serve_reports")
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -74,7 +82,14 @@ _GZ_LOCK = threading.Lock()
 
 
 def _file_type(rest: list[str]) -> str | None:
-    """기준일 폴더 안 경로(조각들)의 Content-Type — 허용 목록에 없으면 ``None``(404)."""
+    """기준일 폴더 안 경로(조각들)의 Content-Type — 허용 목록에 없으면 ``None``(404).
+
+    Args:
+        rest: URL 에서 기준일 뒤의 경로 조각들(예: ``["numbers.html"]``, ``["validation", "x.md"]``).
+
+    Returns:
+        내보낼 Content-Type, 허용 목록 밖이면 None.
+    """
     if len(rest) == 1:
         return FILES.get(rest[0])
     if len(rest) == 2 and rest[0] == DOCS_DIR and DOC_RE.match(rest[1]):
@@ -83,6 +98,14 @@ def _file_type(rest: list[str]) -> str | None:
 
 
 def report_dates(root: str) -> list[str]:
+    """리포트 루트 아래 기준일 이름(YYYY-MM-DD)의 폴더들 — 늦은 날부터.
+
+    Args:
+        root: 기준일 폴더들의 부모(리포트 루트).
+
+    Returns:
+        기준일 폴더 이름 목록(내림차순). 루트가 없으면 빈 목록.
+    """
     try:
         names = os.listdir(root)
     except FileNotFoundError:
@@ -96,6 +119,12 @@ def latest_problem(root: str) -> str | None:
 
     끊긴 링크에도 목록·``latest_date`` 는 가장 늦은 폴더로 넘어가 멀쩡해 보이는데, ``reports/latest`` 를 여는 화면(sw-flow·sw-ledger)과
     게시 경로는 죽어 있다. 바꿔 끼우는 순간(배치가 옆에 짓고 옮긴다)은 짧게 기다려 넘긴다.
+
+    Args:
+        root: 기준일 폴더들의 부모(리포트 루트).
+
+    Returns:
+        문제를 말하는 한 줄, 문제가 없으면 None.
     """
     link = os.path.join(root, "latest")
     why = None
@@ -114,7 +143,14 @@ def latest_problem(root: str) -> str | None:
 
 
 def latest_date(root: str) -> str | None:
-    """``latest`` 링크가 가리키는 기준일. 링크가 없거나 이상하면 가장 늦은 폴더."""
+    """``latest`` 링크가 가리키는 기준일. 링크가 없거나 이상하면 가장 늦은 폴더.
+
+    Args:
+        root: 기준일 폴더들의 부모(리포트 루트).
+
+    Returns:
+        기준일(YYYY-MM-DD). ``numbers.html`` 이 있는 폴더가 하나도 없으면 None.
+    """
     for wait in (0, *SWAP_RETRY):
         time.sleep(wait)
         try:
@@ -131,7 +167,15 @@ def latest_date(root: str) -> str | None:
 
 
 def rebuilt_field(path: str, key: str) -> str | None:
-    """``REBUILT.txt`` 의 ``key: 값`` 줄(daily_report.sh 재구성이 쓴다). 없거나 못 읽으면 ``None``."""
+    """``REBUILT.txt`` 의 ``key: 값`` 줄(daily_report.sh 재구성이 쓴다). 없거나 못 읽으면 ``None``.
+
+    Args:
+        path: ``REBUILT.txt`` 경로.
+        key: 찾을 키(예: ``"finalize"``).
+
+    Returns:
+        처음 맞은 줄의 값(앞뒤 공백 뺌), 없으면 None.
+    """
     try:
         with open(path, encoding="utf-8", errors="replace") as f:
             for line in f:
@@ -152,6 +196,13 @@ def day_tags(root: str, d: str) -> list[str]:
 
     ``재구성`` 은 지난 기준일을 나중 코드·확정 데이터로 다시 만든 날(``REBUILT.txt``)이다 — 그날 저녁에
     게시된 그대로가 아니라는 표시라 ``확정`` 과 함께 단다.
+
+    Args:
+        root: 기준일 폴더들의 부모(리포트 루트).
+        d: 기준일(YYYY-MM-DD).
+
+    Returns:
+        표 HTML 조각(``<a class="tag …">`` 또는 ``<span class="tag …">``) 목록.
     """
     p = os.path.join(root, d)
     has = {f: os.path.exists(os.path.join(p, f)) for f in FILES}
@@ -187,7 +238,15 @@ INDEX_LEGEND = """<p class=dim>평일 18:10 리포트는 그날 <b>잠정치</b>
 
 
 def _demo_notice(root: str, day: "str | None") -> "str | None":
-    """그 기준일이 합성 데모면 안내 문구(``DEMO.txt`` 첫 줄) — 목록도 실 리포트처럼 읽히면 안 된다."""
+    """그 기준일이 합성 데모면 안내 문구(``DEMO.txt`` 첫 줄) — 목록도 실 리포트처럼 읽히면 안 된다.
+
+    Args:
+        root: 기준일 폴더들의 부모(리포트 루트).
+        day: 기준일(YYYY-MM-DD). None 이면 루트 바로 아래 ``DEMO.txt`` 를 본다.
+
+    Returns:
+        안내 문구(첫 줄이 비었으면 ``"[합성 데모]"``), 데모가 아니면 None.
+    """
     try:
         with open(os.path.join(root, day or "", "DEMO.txt"), encoding="utf-8") as f:
             return f.readline().strip() or "[합성 데모]"
@@ -196,6 +255,15 @@ def _demo_notice(root: str, day: "str | None") -> "str | None":
 
 
 def index_html(root: str, today: date | None = None) -> str:
+    """``/`` 의 기준일 목록 페이지 — 최신 단추, 날마다 페이지 고리와 상태 표.
+
+    Args:
+        root: 기준일 폴더들의 부모(리포트 루트).
+        today: 오래된 리포트 경고(:data:`STALE_DAYS`)를 셀 오늘. None 이면 ``date.today()``.
+
+    Returns:
+        완성된 HTML 문서 문자열.
+    """
     today = today or date.today()
     latest = latest_date(root)
     demo = _demo_notice(root, latest) if latest else None
@@ -257,6 +325,15 @@ ul.days li.latest{{background:#eef3fd;border-left:4px solid #2457c5;font-weight:
 
 
 def _gzip(path: str, st: os.stat_result) -> bytes:
+    """파일의 gzip 본 — 경로마다 (경로, 수정 시각, 크기) 가 같으면 메모리에 둔 것을 다시 쓴다.
+
+    Args:
+        path: 압축할 파일 경로.
+        st: 그 파일의 ``os.stat`` 결과(캐시 키에 쓴다).
+
+    Returns:
+        gzip 으로 누른 바이트(``mtime=0`` 이라 같은 내용이면 같은 바이트).
+    """
     key = (path, st.st_mtime_ns, st.st_size)
     with _GZ_LOCK:
         hit = _GZ.get(path)
@@ -271,7 +348,17 @@ def _gzip(path: str, st: os.stat_result) -> bytes:
 
 def soft_fail(root: str, msg: str) -> int:
     """곧 저절로 풀릴 수 있는 기동 실패(Tailscale 미기동·포트 점유). 연달아 센 횟수가
-    :data:`SOFT_FAIL_ALERT_EVERY` 의 배수일 때만 1 — 그때만 크론 래퍼가 알린다."""
+    :data:`SOFT_FAIL_ALERT_EVERY` 의 배수일 때만 1 — 그때만 크론 래퍼가 알린다.
+
+    연속 횟수는 ``<root>/.serve.misses`` 에 센다. 이유와 횟수를 시각을 붙여 한 줄 남긴다(:data:`log`).
+
+    Args:
+        root: 리포트 루트 — 횟수 파일을 둘 곳.
+        msg: 기동 실패 이유(운영자 문구, docs/runbook.md 에 줄이 있다).
+
+    Returns:
+        알릴 차례면 1, 아니면 0.
+    """
     path = os.path.join(root, ".serve.misses")
     try:
         with open(path, encoding="utf-8") as f:
@@ -283,24 +370,53 @@ def soft_fail(root: str, msg: str) -> int:
             f.write(str(n))
     except OSError:
         pass
-    print(f"[{time.strftime('%F %T')}] {msg} — 다음 크론에 다시 본다({n}회째)", flush=True)
+    log.info(f"[{time.strftime('%F %T')}] {msg} — 다음 크론에 다시 본다({n}회째)")
     return 1 if n % SOFT_FAIL_ALERT_EVERY == 0 else 0
 
 
 class Handler(BaseHTTPRequestHandler):
+    """리포트 루트를 허용 목록대로만 내보내는 읽기 전용 요청 처리기.
+
+    Attributes:
+        root: 기준일 폴더들의 부모(리포트 루트). ``main`` 이 ``--root`` 로 바꿔 둔다.
+        timeout: 연결 하나의 소켓 대기 상한(초).
+        server_version: 응답 ``Server`` 머리의 이름.
+        sys_version: ``Server`` 머리에 붙는 파이썬 판 — 비워 둔다.
+    """
+
     root = os.path.join(REPO, "reports")
     #: 연결만 열고 요청을 안 보내는 클라이언트가 스레드를 무기한 잡지 않게.
     timeout = 30
     server_version = "sector-flow"
     sys_version = ""
 
-    def log_message(self, fmt, *args):  # 접속 기록은 남기지 않는다(모듈 설명)
+    def log_message(self, fmt: str, *args: Any) -> None:  # 접속 기록은 남기지 않는다(모듈 설명)
+        """접속 기록을 버린다(모듈 설명).
+
+        Args:
+            fmt: ``%`` 형식 문자열(쓰지 않는다).
+            *args: 형식 인자(쓰지 않는다).
+        """
         pass
 
-    def log_error(self, fmt, *args):
+    def log_error(self, fmt: str, *args: Any) -> None:
+        """오류만 시각·클라이언트 주소를 붙여 stderr 에 한 줄 남긴다.
+
+        Args:
+            fmt: ``%`` 형식 문자열.
+            *args: 형식 인자.
+        """
         sys.stderr.write(f"[{time.strftime('%F %T')}] {self.address_string()} {fmt % args}\n")
 
-    def _head(self, code, ctype, length, extra=()):
+    def _head(self, code: int, ctype: str, length: int, extra: Iterable[tuple[str, str]] = ()) -> None:
+        """응답 줄과 공통 머리(형식·길이·nosniff·no-referrer)와 ``extra`` 를 보낸다.
+
+        Args:
+            code: HTTP 상태 코드(``HTTPStatus``).
+            ctype: Content-Type.
+            length: 본문 바이트 수.
+            extra: 더 붙일 (머리 이름, 값) 쌍들.
+        """
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(length))
@@ -310,23 +426,43 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header(k, v)
         self.end_headers()
 
-    def _send(self, code, ctype, body: bytes, extra=()):
+    def _send(self, code: int, ctype: str, body: bytes, extra: Iterable[tuple[str, str]] = ()) -> None:
+        """머리를 보내고 HEAD 가 아니면 본문도 보낸다.
+
+        Args:
+            code: HTTP 상태 코드(``HTTPStatus``).
+            ctype: Content-Type.
+            body: 본문 바이트.
+            extra: 더 붙일 (머리 이름, 값) 쌍들.
+        """
         self._head(code, ctype, len(body), extra)
         if self.command != "HEAD":
             self.wfile.write(body)
 
-    def _redirect(self, to: str):
+    def _redirect(self, to: str) -> None:
+        """302 로 넘긴다 — 캐시하지 않는다(``latest`` 가 날마다 바뀐다).
+
+        Args:
+            to: 넘길 경로(``Location``).
+        """
         self._send(HTTPStatus.FOUND, "text/plain; charset=utf-8", b"",
                    (("Location", to), ("Cache-Control", "no-store")))
 
-    def _not_found(self, why="없는 경로다"):
+    def _not_found(self, why: str = "없는 경로다") -> None:
+        """404 와 이유 한 줄을 보낸다.
+
+        Args:
+            why: 본문에 적을 이유.
+        """
         self._send(HTTPStatus.NOT_FOUND, "text/plain; charset=utf-8",
                    f"404 — {why}. 목록: /\n".encode())
 
-    def do_HEAD(self):
+    def do_HEAD(self) -> None:
+        """GET 과 같은 머리를 보내고 본문은 뺀다(:meth:`_send` 가 가른다)."""
         self.do_GET()
 
-    def do_GET(self):
+    def do_GET(self) -> None:
+        """경로를 허용 목록대로 가른다 — 목록·``/healthz``·``/latest`` 넘김·기준일 파일(ETag·gzip)."""
         path = self.path.split("?", 1)[0].split("#", 1)[0]
         if path == "/healthz":
             return self._healthz()
@@ -386,7 +522,7 @@ class Handler(BaseHTTPRequestHandler):
             body = f.read()
         return self._send(HTTPStatus.OK, ctype, body, cache)
 
-    def _healthz(self):
+    def _healthz(self) -> None:
         """대답만이 아니라 **보여 줄 수 있나**를 본다 — 리포트 루트를 읽을 수 있고 목록이 그려지고 latest 가 살아 있나(수 ms).
 
         예전엔 프로세스가 대답하면 200 이었다. 루트가 지워지거나(마운트 빠짐) 권한이 바뀌어도, 목록이 예외로
@@ -404,7 +540,15 @@ class Handler(BaseHTTPRequestHandler):
                               f"unhealthy — {sick}\n".encode())
         return self._send(HTTPStatus.OK, "text/plain; charset=utf-8", b"ok\n")
 
-    def _not_modified_since(self, st) -> bool:
+    def _not_modified_since(self, st: os.stat_result) -> bool:
+        """``If-Modified-Since`` 로 304 를 줄 수 있나. ``If-None-Match`` 가 있으면 그쪽(ETag)만 본다.
+
+        Args:
+            st: 보낼 파일의 ``os.stat`` 결과.
+
+        Returns:
+            파일 수정 시각이 요청의 시각 이하면 True. 머리가 없거나 못 읽으면 False.
+        """
         ims = self.headers.get("If-Modified-Since")
         if not ims or self.headers.get("If-None-Match"):
             return False
@@ -415,7 +559,12 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def _exit_when_redeployed(server: ThreadingHTTPServer, interval: float = 60.0) -> None:
-    """이 파일이 바뀌면 끝낸다 — 배포(07:50 pull)가 옛 코드로 계속 도는 서버를 남기지 않게."""
+    """이 파일이 바뀌면 끝낸다 — 배포(07:50 pull)가 옛 코드로 계속 도는 서버를 남기지 않게.
+
+    Args:
+        server: 끝낼 서버.
+        interval: 파일 수정 시각을 다시 보는 간격(초).
+    """
     me = os.path.abspath(__file__)
     born = os.stat(me).st_mtime_ns
     while True:
@@ -435,6 +584,15 @@ def single_report_root(path: str) -> str:
 
     목록은 기준일 이름의 하위 폴더만 본다 — 안 받으면 멀쩡한 폴더에 '리포트가 아직 없다' 와 ``/latest`` 404 가 뜬다.
     옆 임시 폴더에 ``<기준일>``·``latest`` 링크를 만들어 다른 경로와 같은 길로 낸다(원본 폴더엔 안 쓴다).
+
+    Args:
+        path: ``--root`` 로 받은 경로(절대 경로).
+
+    Returns:
+        ``path`` 에 ``numbers.html`` 이 없으면 ``path`` 그대로, 있으면 링크를 만든 임시 폴더(끝날 때 지운다).
+
+    Raises:
+        SystemExit: 리포트 한 벌인데 ``payload.json`` 에서 기준일을 못 읽었을 때.
     """
     if not os.path.exists(os.path.join(path, "numbers.html")):
         return path
@@ -453,7 +611,19 @@ def single_report_root(path: str) -> str:
     return view
 
 
-def main(argv=None) -> int:
+def main(argv: list[str] | None = None) -> int:
+    """서버를 띄워 끝날 때까지 돈다. 묶지 못하거나 ``--soft-fail`` 이면 기동 실패만 센다.
+
+    Args:
+        argv: 명령행 인자. None 이면 ``sys.argv[1:]``.
+
+    Returns:
+        정상 종료(SIGTERM·Ctrl-C·재배포 포함)면 0, 기동 실패는 :func:`soft_fail` 의 값(알릴 차례면 1).
+
+    Raises:
+        SystemExit: 인자가 잘못되었거나(argparse) 리포트 한 벌의 기준일을 못 읽었을 때(:func:`single_report_root`).
+        OSError: 주소·포트 점유가 아닌 이유로 소켓을 못 묶었을 때.
+    """
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--root", default=os.path.join(REPO, "reports"),
                     help="기준일 폴더들의 부모(reports) 또는 리포트 한 벌(sector-flow-demo --out 의 폴더)")
@@ -461,6 +631,8 @@ def main(argv=None) -> int:
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--soft-fail", metavar="이유", help="띄우지 않고 기동 실패만 센다(serve.sh 가 쓴다)")
     a = ap.parse_args(argv)
+    # 서버 자신의 줄(기동·기동 실패)은 예전 print 와 같은 바이트로 stdout 에 — 크론 래퍼가 serve.log 로 받는다.
+    logging.basicConfig(stream=sys.stdout, format="%(message)s", level=logging.INFO)
     Handler.root = os.path.abspath(a.root)
     if a.soft_fail:
         return soft_fail(Handler.root, a.soft_fail)
@@ -485,7 +657,7 @@ def main(argv=None) -> int:
     # 재부팅·손으로 끈 것(SIGTERM)은 고장이 아니다 — 0 으로 끝나 알림을 안 보낸다.
     signal.signal(signal.SIGTERM, lambda *_: threading.Thread(target=srv.shutdown, daemon=True).start())
     threading.Thread(target=_exit_when_redeployed, args=(srv,), daemon=True).start()
-    print(f"[{time.strftime('%F %T')}] http://{a.host}:{a.port}/ — {Handler.root}", flush=True)
+    log.info(f"[{time.strftime('%F %T')}] http://{a.host}:{a.port}/ — {Handler.root}")
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

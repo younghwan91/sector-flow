@@ -34,6 +34,10 @@ import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
 
 ROOT = Path(__file__).resolve().parent.parent
 DOCS = ("docs/formulas.md", "README.md", "docs/reading-guide.md")
@@ -50,6 +54,20 @@ _AFTER = re.compile(r"^\s*\(`([^`\n]+)`")
 
 @dataclass
 class Ref:
+    """문서 안의 코드 인용 하나.
+
+    Attributes:
+        line: 문서의 줄(1-기반).
+        start: 그 줄 안에서 인용 스팬의 시작(문자).
+        end: 그 줄 안에서 인용 스팬의 끝(문자).
+        path: 인용한 파일(레포 뿌리 기준).
+        n1: 인용한 첫 줄.
+        n2: 인용한 끝 줄(한 줄이면 ``n1`` 과 같다).
+        sym: 짝 지은 기호. 없으면 None.
+        defn: `def X`·`class X` 꼴이면 True — 정의 줄이어야 한다.
+        ranged: `N-M` 꼴로 적혔으면 True.
+    """
+
     line: int           # 문서의 줄(1-기반)
     start: int          # 그 줄 안에서 인용 스팬의 시작·끝(문자)
     end: int
@@ -61,12 +79,28 @@ class Ref:
     ranged: bool        # `N-M` 꼴로 적혔나
 
     def span(self, n1: int | None = None, n2: int | None = None) -> str:
+        """인용 스팬을 다시 적는다. 줄을 주면 그 줄로 바꿔 적는다.
+
+        Args:
+            n1: 새 첫 줄. None 이면 지금 값.
+            n2: 새 끝 줄. None 이면 지금 값.
+
+        Returns:
+            백틱을 포함한 `` `path:N` `` 또는 `` `path:N-M` `` 글.
+        """
         a, b = (self.n1 if n1 is None else n1), (self.n2 if n2 is None else n2)
         return f"`{self.path}:{a}" + ("" if a == b and not self.ranged else f"-{b}") + "`"
 
 
 def _symbol(span: str) -> tuple[str, bool] | None:
-    """코드 스팬 → (기호, 정의 꼴인가). 앞의 키워드는 건너뛴다(`def load(path)` → `load`)."""
+    """코드 스팬 → (기호, 정의 꼴인가). 앞의 키워드는 건너뛴다(`def load(path)` → `load`).
+
+    Args:
+        span: 백틱 안의 글.
+
+    Returns:
+        (식별자의 마지막 성분, ``def``·``class`` 로 시작했나). 인용 자체이거나 식별자로 시작하지 않으면 None.
+    """
     if REF.fullmatch(f"`{span}`"):
         return None
     s, defn = span, False
@@ -81,6 +115,14 @@ def _symbol(span: str) -> tuple[str, bool] | None:
 
 
 def refs(text: str) -> list[Ref]:
+    """문서의 모든 코드 인용과 짝 지은 기호를 뽑는다. 뒤의 `` (`기호`) `` 를 앞의 `` `기호` `` 보다 먼저 본다.
+
+    Args:
+        text: 문서 전문.
+
+    Returns:
+        문서에 나온 순서대로의 인용.
+    """
     out = []
     for lineno, line in enumerate(text.splitlines(), 1):
         for m in REF.finditer(line):
@@ -99,18 +141,47 @@ def refs(text: str) -> list[Ref]:
     return out
 
 
-def _sym_re(sym: str, defn: bool) -> re.Pattern:
+def _sym_re(sym: str, defn: bool) -> re.Pattern[str]:
+    """기호를 찾는 정규식. 정의 꼴이면 ``def``·``class`` 줄만 맞춘다.
+
+    Args:
+        sym: 찾을 기호.
+        defn: 정의 줄만 볼까.
+
+    Returns:
+        단어 경계로 감싼 정규식.
+    """
     e = re.escape(sym)
     return re.compile(rf"\b(?:def|class)\s+{e}\b" if defn else rf"\b{e}\b")
 
 
 def _has(lines: list[str], r: Ref, n1: int, n2: int) -> bool:
+    """짝 지은 기호가 ``n1``-``n2`` 의 ±:data:`SLACK` 줄 안에 있는가.
+
+    Args:
+        lines: 인용한 파일의 줄들.
+        r: 인용(``sym`` 이 있어야 한다).
+        n1: 볼 첫 줄(1-기반).
+        n2: 볼 끝 줄(1-기반).
+
+    Returns:
+        기호가 그 범위에 있으면 True.
+    """
     lo, hi = max(0, n1 - 1 - SLACK), min(len(lines), n2 + SLACK)
     pat = _sym_re(r.sym, r.defn)
     return any(pat.search(ln) for ln in lines[lo:hi])
 
 
 def problem(root: Path, r: Ref) -> str | None:
+    """인용 하나가 틀린 까닭.
+
+    Args:
+        root: 레포 뿌리.
+        r: 볼 인용.
+
+    Returns:
+        파일 없음·줄 범위 밖·기호가 ±:data:`SLACK` 밖이면 그 까닭, 맞으면 None.
+    """
     f = root / r.path
     if not f.is_file():
         return "파일이 없다"
@@ -122,7 +193,16 @@ def problem(root: Path, r: Ref) -> str | None:
     return None
 
 
-def check(root: Path = ROOT, docs=DOCS) -> list[str]:
+def check(root: Path = ROOT, docs: Iterable[str] = DOCS) -> list[str]:
+    """문서들의 인용과 기준 표시를 검사한다(git 없이).
+
+    Args:
+        root: 레포 뿌리.
+        docs: 볼 문서(뿌리 기준). 없는 문서는 건너뛴다.
+
+    Returns:
+        ``문서:줄 스팬: 까닭`` 꼴의 문제 목록. 비면 통과.
+    """
     bad = []
     for doc in docs:
         f = root / doc
@@ -141,6 +221,15 @@ def check(root: Path = ROOT, docs=DOCS) -> list[str]:
 # ── --fix ───────────────────────────────────────────────────────────────
 
 def _git(root: Path, *args: str) -> str | None:
+    """git 을 불러 표준 출력을 돌려준다.
+
+    Args:
+        root: ``git -C`` 로 넘길 폴더.
+        *args: ``git`` 뒤에 붙일 인자.
+
+    Returns:
+        표준 출력. git 이 없거나 실패하면 None.
+    """
     try:
         return subprocess.run(["git", "-C", str(root), *args], capture_output=True,
                               text=True, check=True).stdout
@@ -149,7 +238,15 @@ def _git(root: Path, *args: str) -> str | None:
 
 
 def _line_map(old: list[str], new: list[str]) -> dict[int, int]:
-    """옛 줄 → 새 줄. 같은 줄로 남은 것만(바뀐·지운 줄은 없다)."""
+    """옛 줄 → 새 줄. 같은 줄로 남은 것만(바뀐·지운 줄은 없다).
+
+    Args:
+        old: 기준 소스의 줄들.
+        new: 지금 소스의 줄들.
+
+    Returns:
+        옛 줄 번호 → 새 줄 번호(둘 다 1-기반).
+    """
     m = {}
     sm = difflib.SequenceMatcher(None, old, new, autojunk=False)
     for tag, i1, i2, j1, _j2 in sm.get_opcodes():
@@ -160,7 +257,15 @@ def _line_map(old: list[str], new: list[str]) -> dict[int, int]:
 
 
 def _nearest_mapped(m: dict[int, int], n: int) -> int | None:
-    """n 이 바뀐 줄이면 가장 가까운 앞쪽 같은 줄에서 같은 거리만큼."""
+    """n 이 바뀐 줄이면 가장 가까운 앞쪽 같은 줄에서 같은 거리만큼.
+
+    Args:
+        m: :func:`_line_map` 의 대응.
+        n: 옛 줄 번호.
+
+    Returns:
+        새 줄 번호. 앞쪽 50줄 안에 같은 줄이 없으면 None.
+    """
     for d in range(0, 50):
         if n - d in m:
             return m[n - d] + d
@@ -168,7 +273,16 @@ def _nearest_mapped(m: dict[int, int], n: int) -> int | None:
 
 
 def _by_content(old: list[str], cur: list[str], r: Ref) -> tuple[int, int] | str:
-    """기준 소스에서 기호가 있던 줄과 내용이 같은 줄을 지금 파일에서 찾아 그만큼 옮긴다."""
+    """기준 소스에서 기호가 있던 줄과 내용이 같은 줄을 지금 파일에서 찾아 그만큼 옮긴다.
+
+    Args:
+        old: 기준 소스의 줄들.
+        cur: 지금 소스의 줄들.
+        r: 옮길 인용(``sym`` 이 있어야 한다).
+
+    Returns:
+        옮긴 (첫 줄, 끝 줄), 또는 옮기지 못한 까닭.
+    """
     pat = _sym_re(r.sym, r.defn)
     lo, hi = max(1, r.n1 - SLACK), min(len(old), r.n2 + SLACK)
     near = sorted((i for i in range(lo, hi + 1) if pat.search(old[i - 1])),
@@ -186,7 +300,15 @@ def _by_content(old: list[str], cur: list[str], r: Ref) -> tuple[int, int] | str
 
 
 def _by_symbol(cur: list[str], r: Ref) -> tuple[int, int] | str:
-    """기준 소스가 없을 때만 — 기호가 하나뿐이거나 정의 꼴이면 그 줄로."""
+    """기준 소스가 없을 때만 — 기호가 하나뿐이거나 정의 꼴이면 그 줄로.
+
+    Args:
+        cur: 지금 소스의 줄들.
+        r: 옮길 인용(``sym`` 이 있어야 한다).
+
+    Returns:
+        옮긴 (첫 줄, 끝 줄), 또는 옮기지 못한 까닭.
+    """
     pat = _sym_re(r.sym, r.defn)
     hits = [i + 1 for i, ln in enumerate(cur) if pat.search(ln)]
     if not hits:
@@ -197,16 +319,34 @@ def _by_symbol(cur: list[str], r: Ref) -> tuple[int, int] | str:
 
 
 def _stamp_commit(root: Path, doc: str, sha: str) -> str | None:
-    """기준 표시가 지금 값으로 들어온 커밋. 아직 커밋 안 했으면 None."""
+    """기준 표시가 지금 값으로 들어온 커밋. 아직 커밋 안 했으면 None.
+
+    Args:
+        root: 레포 뿌리.
+        doc: 문서 경로(뿌리 기준).
+        sha: 기준 표시의 커밋 값.
+
+    Returns:
+        그 표시를 넣은 커밋 sha, 없으면 None.
+    """
     out = _git(root, "log", "-1", "--format=%H", "-S", f"refs-verified-at: {sha}", "--", doc)
     return (out or "").strip() or None
 
 
-def fix(root: Path = ROOT, docs=DOCS, base: str | None = None,
+def fix(root: Path = ROOT, docs: Iterable[str] = DOCS, base: str | None = None,
         base_tree: Path | None = None) -> tuple[int, list[str], list[str]]:
     """문서를 제자리에서 고친다. (옮긴 인용 수, 남은 문제, 알림)을 돌려준다.
 
     ``base_tree`` 는 검사용 — 기준 소스·문서를 git 대신 그 폴더에서 읽고 기준 표시는 안 바꾼다.
+
+    Args:
+        root: 레포 뿌리.
+        docs: 고칠 문서(뿌리 기준). 없는 문서는 건너뛴다.
+        base: 기준 커밋. None 이면 문서의 ``refs-verified-at``.
+        base_tree: 기준 소스·문서를 읽을 폴더(검사용). None 이면 git.
+
+    Returns:
+        (옮긴 인용 수, 남은 문제, 알림).
     """
     changed, left, notes = 0, [], []
     for doc in docs:
@@ -221,6 +361,14 @@ def fix(root: Path = ROOT, docs=DOCS, base: str | None = None,
         rev = base or (stamp.group(1) if stamp else None)
 
         def old_of(path: str) -> str | None:
+            """기준 판의 파일 내용.
+
+            Args:
+                path: 레포 뿌리 기준 경로.
+
+            Returns:
+                ``base_tree`` 나 기준 커밋에서 읽은 글, 없으면 None.
+            """
             if base_tree is not None:
                 p = base_tree / path
                 return p.read_text(encoding="utf-8") if p.is_file() else None
@@ -293,13 +441,32 @@ def fix(root: Path = ROOT, docs=DOCS, base: str | None = None,
 
 
 def _add_stamp(body: str, stamp: str) -> str:
-    """첫 제목 줄 바로 아래에 넣는다."""
+    """첫 제목 줄 바로 아래에 넣는다.
+
+    Args:
+        body: 문서 전문.
+        stamp: 넣을 기준 표시 줄.
+
+    Returns:
+        표시를 넣은 문서. 제목이 없으면 맨 앞에 넣는다.
+    """
     lines = body.split("\n")
     i = next((k + 1 for k, ln in enumerate(lines) if ln.startswith("# ")), 0)
     return "\n".join(lines[:i] + [stamp] + lines[i:])
 
 
-def main(argv=None) -> int:
+def main(argv: list[str] | None = None) -> int:
+    """명령행 진입점. 인용을 검사하거나(``--fix`` 면 고친 뒤 다시) 문제를 찍는다.
+
+    Args:
+        argv: 명령행 인자. None 이면 ``sys.argv[1:]``.
+
+    Returns:
+        종료 코드 — 남은 문제가 없으면 0, 있으면 1.
+
+    Raises:
+        SystemExit: 인자가 잘못되면 argparse 가 낸다.
+    """
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--fix", action="store_true", help="어긋난 인용을 옮기고 기준 표시를 갱신한다")
     ap.add_argument("--base", default=None, help="기준 커밋을 덮어쓴다(기본: 문서의 refs-verified-at)")

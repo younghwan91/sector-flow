@@ -27,6 +27,7 @@ from typing import Any
 
 import pandas as pd
 
+from sectorflow.settings import ReportSettings
 from sectorflow.storage import INVESTOR_COLUMNS, connect
 
 from .write import open_db
@@ -38,9 +39,19 @@ DETAIL_KEYS = ("fnnc_invt", "insrnc", "invtrt", "bank", "penfnd_etc", "samo_fund
 WINDOWS = (1, 5, 20, 60, 120, 260)
 #: 상대오차를 낼 분모의 하한[억]. 그보다 작은 합은 상대오차가 아니라 절대차로만 본다.
 REL_FLOOR_EOK = 1.0
+#: 원 → 억원(``scripts/sector_flow.py`` 의 ``EOK`` 와 같은 정의).
+EOK = 1e8
 
 
 def _val(v: Any) -> Any:
+    """Postgres 값을 sqlite·JSON 에 쓸 모양으로 — ``Decimal`` 은 float, 날짜는 ``YYYY-MM-DD``.
+
+    Args:
+        v: 한 칸의 값.
+
+    Returns:
+        바꾼 값. 해당 없으면 그대로.
+    """
     if isinstance(v, Decimal):
         return float(v)
     if hasattr(v, "isoformat") and not isinstance(v, str):
@@ -50,11 +61,25 @@ def _val(v: Any) -> Any:
 
 # ── slice ──────────────────────────────────────────────────────────────────
 def slice_kr_quant(dsn: str, out: str, sectors: list[str], start: str, end: str, *,
-                   force: bool = False) -> dict:
+                   force: bool = False) -> dict[str, Any]:
     """kr_quant 에서 ``sectors`` 종목 전부와 그 업종지수를 ``[start, end]`` 로 잘라 sqlite 에 쓴다.
 
     주식수·기업행동은 날짜로 자르지 않는다 — as-of 조회가 구간 앞의 행을 쓰고(``market_cap_asof_bulk``),
     구간 뒤 행은 ``end`` 이하만 남긴다(리포트가 미래 행을 볼 일이 없게).
+
+    Args:
+        dsn: kr_quant Postgres DSN(읽기만 한다).
+        out: 쓸 sqlite 파일 경로.
+        sectors: 옮길 섹터 이름.
+        start: 구간 첫날(ISO 문자열).
+        end: 구간 끝날(ISO 문자열).
+        force: ``out`` 이 있으면 지우고 다시 만든다.
+
+    Returns:
+        표 이름 → 옮긴 행 수, ``index_codes`` → 옮긴 업종 코드 목록.
+
+    Raises:
+        SystemExit: ``out`` 이 이미 있고 ``force`` 가 아닐 때.
     """
     if os.path.exists(out) and not force:
         raise SystemExit(f"{out} 가 이미 있다 — 덮어쓰려면 --force")
@@ -69,7 +94,17 @@ def slice_kr_quant(dsn: str, out: str, sectors: list[str], start: str, end: str,
     dst.executemany("INSERT INTO stocks (code, name, market, sector, kind) VALUES (?,?,?,?,?)", stocks)
     n: dict = {"stocks": len(stocks)}
 
-    def copy(table: str, cols: tuple[str, ...], where: str, params: tuple, dst_cols=None) -> None:
+    def copy(table: str, cols: tuple[str, ...], where: str, params: tuple,
+             dst_cols: "tuple[str, ...] | None" = None) -> None:
+        """kr_quant 의 한 표를 조건으로 골라 sqlite 의 같은 표로 옮기고 행 수를 ``n`` 에 적는다.
+
+        Args:
+            table: 표 이름(상수).
+            cols: 읽을 열.
+            where: Postgres ``WHERE`` 절(``%s`` 자리표시).
+            params: ``where`` 의 인자.
+            dst_cols: 쓸 열 이름. ``None`` 이면 ``cols``.
+        """
         cur.execute(f"SELECT {', '.join(cols)} FROM {table} WHERE {where}", params)  # 상수 표·열
         rows = [tuple(_val(v) for v in r) for r in cur.fetchall()]
         dc = dst_cols or cols
@@ -101,6 +136,15 @@ def slice_kr_quant(dsn: str, out: str, sectors: list[str], start: str, end: str,
 
 # ── rowdiff ────────────────────────────────────────────────────────────────
 def _frame(db: str, sql: str) -> pd.DataFrame:
+    """질의 하나를 열고 닫아 표로 읽는다.
+
+    Args:
+        db: sqlite 경로 또는 DSN(:func:`sectorflow.storage.connect`).
+        sql: 읽을 질의.
+
+    Returns:
+        결과 표.
+    """
     con = connect(db)
     try:
         return pd.read_sql_query(sql, con)
@@ -108,8 +152,17 @@ def _frame(db: str, sql: str) -> pd.DataFrame:
         con.close()
 
 
-def rowdiff(a_db: str, b_db: str, *, start: str | None = None) -> dict:
-    """두 sqlite 의 원 표를 (code, date) 로 맞대 열마다 불일치 행 수·최대 차를 센다."""
+def rowdiff(a_db: str, b_db: str, *, start: str | None = None) -> dict[str, Any]:
+    """두 sqlite 의 원 표를 (code, date) 로 맞대 열마다 불일치 행 수·최대 차를 센다.
+
+    Args:
+        a_db: 대조 대상 sqlite 경로.
+        b_db: 기준 sqlite 경로.
+        start: 이 날(ISO 문자열) 이후 행만 본다. ``None`` 이면 전부.
+
+    Returns:
+        ``stocks``(한쪽에만 있는 종목·메타 불일치)와 표마다 ``a_only``·``b_only``·``both``·열별 불일치 요약.
+    """
     w = f" WHERE date >= '{start}'" if start else ""
     out: dict = {}
     sa = set(_frame(a_db, "SELECT code FROM stocks")["code"])
@@ -155,10 +208,30 @@ def rowdiff(a_db: str, b_db: str, *, start: str | None = None) -> dict:
 
 # ── compare ────────────────────────────────────────────────────────────────
 def _rel(a: float, b: float, floor: float = REL_FLOOR_EOK) -> "float | None":
+    """``b`` 를 분모로 한 상대오차. 분모가 ``floor`` 밑이면 결측.
+
+    Args:
+        a: 대조 값[억].
+        b: 기준 값[억].
+        floor: 분모 하한[억].
+
+    Returns:
+        ``|a − b| / |b|``. ``|b| < floor`` 이면 ``None``.
+    """
     return abs(a - b) / abs(b) if abs(b) >= floor else None
 
 
-def _maxrec(cur: "dict | None", cand: dict, key: str) -> dict:
+def _maxrec(cur: "dict[str, Any] | None", cand: dict[str, Any], key: str) -> dict[str, Any]:
+    """``key`` 값이 더 큰 기록을 고른다 — 결측(``None``)은 지는 쪽이다.
+
+    Args:
+        cur: 지금까지의 기록.
+        cand: 새 후보 기록.
+        key: 견줄 키.
+
+    Returns:
+        ``cur`` 와 ``cand`` 중 남길 기록.
+    """
     if cand.get(key) is None:
         return cur or cand
     if cur is None or cur.get(key) is None or cand[key] > cur[key]:
@@ -166,8 +239,16 @@ def _maxrec(cur: "dict | None", cand: dict, key: str) -> dict:
     return cur
 
 
-def flows_table(A: dict, B: dict) -> list[dict]:
-    """시장×섹터×주체마다: 일별 최대 절대차[억], L1 상대오차(Σ|a−b|/Σ|b|), 창별 합의 최대 상대오차."""
+def flows_table(A: dict[str, Any], B: dict[str, Any]) -> list[dict[str, Any]]:
+    """시장×섹터×주체마다: 일별 최대 절대차[억], L1 상대오차(Σ|a−b|/Σ|b|), 창별 합의 최대 상대오차.
+
+    Args:
+        A: 대조 대상 페이로드.
+        B: 기준 페이로드(시장·섹터·날짜를 여기서 잡는다).
+
+    Returns:
+        칸마다 한 행. ``A`` 에 없는 칸은 ``missing_in_a``.
+    """
     rows = []
     for m in B["markets"]:
         for s in B["sectors"]:
@@ -196,8 +277,17 @@ def flows_table(A: dict, B: dict) -> list[dict]:
     return rows
 
 
-def ret_table(A: dict, B: dict, key: str) -> list[dict]:
-    """섹터 일별 수익률(``ret`` 자체 계산 / ``iret`` 업종지수)의 최대 차[%p]와 창별 누적 수익률 차."""
+def ret_table(A: dict[str, Any], B: dict[str, Any], key: str) -> list[dict[str, Any]]:
+    """섹터 일별 수익률(``ret`` 자체 계산 / ``iret`` 업종지수)의 최대 차[%p]와 창별 누적 수익률 차.
+
+    Args:
+        A: 대조 대상 페이로드.
+        B: 기준 페이로드.
+        key: ``ret`` 또는 ``iret``.
+
+    Returns:
+        칸마다 한 행. 한쪽에만 있으면 ``only``.
+    """
     rows = []
     for m in B["markets"]:
         for s in B["sectors"]:
@@ -227,9 +317,19 @@ ANY_END_WINDOWS = (1, 5, 20, 60, 120, 260)
 ALL_MARKETS = "전체"
 
 
-def _cell_series(P: dict, key: str, m: str, s: str) -> "list | None":
+def _cell_series(P: dict[str, Any], key: str, m: str, s: str) -> "list[float | None] | None":
     """한 칸의 일별 수익률. ``m == "전체"`` 이면 시장별 ``ret`` 를 전일 시총 가중치 ``retw`` 로 합친다
-    (``scripts/sector_numbers.py`` ``agg`` 와 같은 식 — 수치표·뷰어의 전체 칸)."""
+    (``scripts/sector_numbers.py`` ``agg`` 와 같은 식 — 수치표·뷰어의 전체 칸).
+
+    Args:
+        P: 페이로드.
+        key: ``ret`` 또는 ``iret``.
+        m: 시장 이름 또는 ``전체``.
+        s: 섹터 이름.
+
+    Returns:
+        일별 수익률[%] 목록. 칸이 없으면 ``None``.
+    """
     if m != ALL_MARKETS:
         return P[key].get(m, {}).get(s)
     parts = [(P[key].get(mk, {}).get(s), P["retw"].get(mk, {}).get(s)) for mk in P["markets"]]
@@ -247,14 +347,22 @@ def _cell_series(P: dict, key: str, m: str, s: str) -> "list | None":
     return out
 
 
-def ret_any_end(A: dict, B: dict, key: str = "ret", windows: tuple[int, ...] = ANY_END_WINDOWS, *,
-                first: "str | None" = None, last: "str | None" = None) -> dict:
+def ret_any_end(A: dict[str, Any], B: dict[str, Any], key: str = "ret", windows: tuple[int, ...] = ANY_END_WINDOWS, *,
+                first: "str | None" = None, last: "str | None" = None) -> dict[str, dict[str, Any]]:
     """창 길이마다 **모든 끝날**의 누적 수익률 차 최대 |A − B|[%p]와 그 칸(시장·섹터·끝날).
 
     시장 키는 페이로드의 시장들에 ``전체``(시총 가중 합, ``key == "ret"`` 일 때)를 더한다.
     누적 = Π(1 + r/100) − 1. 결측(``None``)은 0 수익으로 센다 — 한쪽만 결측이면 그 차가 그대로 드러난다.
     ``first``·``last`` 를 주면 그 날짜 범위 **안에 통째로 든** 창만 본다(오차가 몰린 구간을 가르는 용도).
     Returns: ``{"<창>": {"max_pp", "market", "sector", "end", "n"}}`` — ``n`` = 잰 (칸, 끝날) 수.
+
+    Args:
+        A: 대조 대상 페이로드.
+        B: 기준 페이로드(날짜·시장·섹터를 여기서 잡는다).
+        key: ``ret`` 또는 ``iret``.
+        windows: 잴 창 길이(거래일).
+        first: 이 날(ISO 문자열) 이후에 시작하는 창만.
+        last: 이 날(ISO 문자열) 이전에 끝나는 창만.
     """
     dates = B["dates"]
     lo = 0 if first is None else next((i for i, d in enumerate(dates) if d >= first), len(dates))
@@ -285,8 +393,19 @@ def ret_any_end(A: dict, B: dict, key: str = "ret", windows: tuple[int, ...] = A
     return out
 
 
-def leaf_diff(a: Any, b: Any, path: str = "", out: "list | None" = None) -> list:
-    """두 JSON 의 숫자 잎을 경로별로 대조한다. 구조가 다르면 그것도 적는다."""
+def leaf_diff(a: Any, b: Any, path: str = "", out: "list[tuple[str, str, Any, Any]] | None" = None
+              ) -> list[tuple[str, str, Any, Any]]:
+    """두 JSON 의 숫자 잎을 경로별로 대조한다. 구조가 다르면 그것도 적는다.
+
+    Args:
+        a: 대조 대상 JSON 값.
+        b: 기준 JSON 값(구조를 여기서 따른다).
+        path: 지금 위치의 경로(``/키``·``[i]``).
+        out: 결과를 더할 목록(재귀용). ``None`` 이면 새로 만든다.
+
+    Returns:
+        ``(경로, 종류, a 값, b 값)`` 목록. 종류는 ``type``·``missing_a``·``missing_b``·``len``·``num``·``value``.
+    """
     out = [] if out is None else out
     if isinstance(b, dict):
         if not isinstance(a, dict):
@@ -314,14 +433,29 @@ def leaf_diff(a: Any, b: Any, path: str = "", out: "list | None" = None) -> list
 
 
 def _group(path: str) -> str:
+    """경로의 인덱스와 종목코드를 접어 무리 이름으로.
+
+    Args:
+        path: :func:`leaf_diff` 의 경로.
+
+    Returns:
+        ``[i]`` → ``[]``, ``/names/<6자리>`` → ``/names/<code>`` 로 바꾼 경로.
+    """
     import re
     p = re.sub(r"\[\d+\]", "[]", path)
     p = re.sub(r"/names/\d{6}", "/names/<code>", p)
     return p
 
 
-def summarize_leaves(diffs: list) -> list[dict]:
-    """경로 무리(인덱스·종목코드를 접은 경로)별 개수와 최대 절대·상대차."""
+def summarize_leaves(diffs: list[tuple[str, str, Any, Any]]) -> list[dict[str, Any]]:
+    """경로 무리(인덱스·종목코드를 접은 경로)별 개수와 최대 절대·상대차.
+
+    Args:
+        diffs: :func:`leaf_diff` 결과.
+
+    Returns:
+        무리마다 ``group``·``kind``·``n``·``max_abs``·``max_rel``·``example``. 개수가 많은 것부터.
+    """
     g: dict = {}
     for path, kind, a, b in diffs:
         key = (_group(path), kind)
@@ -341,6 +475,14 @@ def summarize_leaves(diffs: list) -> list[dict]:
 
 
 def _scripts_dir() -> Path:
+    """``sector_numbers.py`` 가 든 폴더 — 레포 ``scripts/`` 또는 패키지 안 ``_scripts/``.
+
+    Returns:
+        폴더 경로.
+
+    Raises:
+        FileNotFoundError: 둘 다 없을 때.
+    """
     here = Path(__file__).resolve()
     for cand in (here.parents[3] / "scripts", here.parents[1] / "_scripts"):
         if (cand / "sector_numbers.py").exists():
@@ -348,16 +490,34 @@ def _scripts_dir() -> Path:
     raise FileNotFoundError("scripts/sector_numbers.py 를 못 찾았다")
 
 
-def numbers_of(payload: dict) -> dict:
-    """``scripts/sector_numbers.build`` — 수치표가 화면에 싣는 값."""
+def numbers_of(payload: dict[str, Any]) -> dict[str, Any]:
+    """``scripts/sector_numbers.build`` — 수치표가 화면에 싣는 값.
+
+    Args:
+        payload: 리포트 페이로드.
+
+    Returns:
+        수치표 사전.
+
+    Raises:
+        FileNotFoundError: ``sector_numbers.py`` 를 못 찾을 때.
+    """
     spec = importlib.util.spec_from_file_location("_sn", _scripts_dir() / "sector_numbers.py")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod.build(payload)
 
 
-def restrict(full: dict, sectors: list[str]) -> dict:
-    """전체 유니버스 페이로드에서 ``sectors`` 칸만 — 조각 추출 검산용."""
+def restrict(full: dict[str, Any], sectors: list[str]) -> dict[str, Any]:
+    """전체 유니버스 페이로드에서 ``sectors`` 칸만 — 조각 추출 검산용.
+
+    Args:
+        full: 전체 유니버스 페이로드.
+        sectors: 남길 섹터 이름.
+
+    Returns:
+        섹터 칸을 좁힌 얕은 사본(``full`` 은 바꾸지 않는다).
+    """
     out = dict(full)
     for k in ("flows", "detail", "ret", "retw", "iret"):
         out[k] = {m: {s: v for s, v in full[k].get(m, {}).items() if s in sectors} for m in full["markets"]}
@@ -367,8 +527,16 @@ def restrict(full: dict, sectors: list[str]) -> dict:
     return out
 
 
-def compare(a: dict, b: dict) -> dict:
-    """``a`` = 대조 대상(BYO), ``b`` = 기준(kr_quant 조각)."""
+def compare(a: dict[str, Any], b: dict[str, Any]) -> dict[str, Any]:
+    """``a`` = 대조 대상(BYO), ``b`` = 기준(kr_quant 조각).
+
+    Args:
+        a: 대조 대상 페이로드.
+        b: 기준 페이로드.
+
+    Returns:
+        날짜 일치·종목 수·주체 흐름표·수익률표·끝날 창 대조·페이로드 잎 요약·수치표 잎 요약(실패하면 ``numbers_error``).
+    """
     res: dict = {"dates_equal": a["dates"] == b["dates"],
                  "dates": [b["dates"][0], b["dates"][-1], len(b["dates"])],
                  "n_by_sector": {"a": a["n_by_sector"], "b": b["n_by_sector"]},
@@ -392,7 +560,15 @@ BROKER_EQUIV_KEYS = ("broker", "against", "verdict", "actors", "missing_actors",
                      "sector_cells", "bar", "max_rel_err", "note")
 
 
-def _sources(db: str) -> set:
+def _sources(db: str) -> set[str]:
+    """``supply_demand`` 의 수급 출처들.
+
+    Args:
+        db: sqlite 경로.
+
+    Returns:
+        ``source`` 값 집합.
+    """
     con = connect(db)
     try:
         return {r[0] for r in con.execute("SELECT DISTINCT source FROM supply_demand").fetchall()}
@@ -401,13 +577,26 @@ def _sources(db: str) -> set:
 
 
 def broker_equiv(db: str, against: str, broker: str, *, sectors: "list[str] | None" = None,
-                 bar: float = BROKER_BAR) -> dict:
+                 bar: float = BROKER_BAR) -> dict[str, Any]:
     """증권사 어댑터로 받은 sqlite(``db``)를 키움으로 받은 sqlite(``against``)와 대조한다 — 출력에 실데이터 숫자가 없다.
 
     1. **칸**: 겹치는 (날짜, 종목, 주체)마다 순매매 수량이 같은가. 주체는 그 어댑터가 주는 것만(:attr:`Capability.actors`).
     2. **섹터 합**: (날짜, 시장, 섹터, 주체) 합 금액(수량 × 각자의 종가)과 그 창 합(:data:`BROKER_WINDOWS`)의 상대오차 —
        분모가 :data:`REL_FLOOR_EOK` 억 밑인 칸은 뺀다. 섹터는 ``against``(키움 업종)의 것, ``sectors`` 를 주면 그 섹터만.
     판정: 섹터 합 최대 상대오차가 ``bar``(0.5%) 이하면 ``일치``, 넘으면 ``불일치``. 겹치는 칸이 없거나 거래소 기준이 다르면 ``판정 불가``.
+
+    Args:
+        db: 증권사 어댑터로 받은 sqlite 경로.
+        against: 키움으로 받은 sqlite 경로.
+        broker: 어댑터 이름.
+        sectors: 이 섹터만 본다. ``None`` 이면 전부.
+        bar: 섹터 합 상대오차 바.
+
+    Returns:
+        :data:`BROKER_EQUIV_KEYS` 의 키를 가진 사전(실데이터 숫자 없음).
+
+    Raises:
+        SystemExit: 모르는 어댑터이거나 두 sqlite 의 수급 출처가 맞지 않을 때.
     """
     from .brokers import CAPABILITIES
     if broker not in CAPABILITIES:
@@ -444,8 +633,8 @@ def broker_equiv(db: str, against: str, broker: str, *, sectors: "list[str] | No
     out["cells"] = {"compared": compared, "equal": equal, "differ": compared - equal}
     worst, n_sec = None, 0
     for c in actors:
-        g = m.assign(_a=m[f"{c}_a"].astype(float) * m["close_a"].abs() / 1e8,
-                     _b=m[f"{c}_b"].astype(float) * m["close_b"].abs() / 1e8)
+        g = m.assign(_a=m[f"{c}_a"].astype(float) * m["close_a"].abs() / EOK,
+                     _b=m[f"{c}_b"].astype(float) * m["close_b"].abs() / EOK)
         g = g[g["_a"].notna() & g["_b"].notna()]
         day = g.groupby(["market", "sector", "date"])[["_a", "_b"]].sum().reset_index()
         dates = sorted(day["date"].unique())
@@ -468,10 +657,21 @@ def broker_equiv(db: str, against: str, broker: str, *, sectors: "list[str] | No
 
 
 def main(argv: "list[str] | None" = None) -> int:
+    """``slice``·``rowdiff``·``compare`` CLI — 결과 JSON 을 표준 출력에 찍는다.
+
+    Args:
+        argv: 명령행 인자. ``None`` 이면 ``sys.argv``.
+
+    Returns:
+        종료 코드 0.
+
+    Raises:
+        SystemExit: 인자가 틀리거나 ``--dsn`` 이 Postgres DSN 이 아니거나 ``slice`` 가 멈출 때.
+    """
     ap = argparse.ArgumentParser(prog="sectorflow.collect.equiv")
     sub = ap.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("slice")
-    s.add_argument("--dsn", default=os.environ.get("KR_QUANT_DB", ""))
+    s.add_argument("--dsn", default=ReportSettings.from_env().db or "")
     s.add_argument("--sectors", required=True)
     s.add_argument("--like", help="이 sqlite 의 supply_demand 날짜 범위를 쓴다")
     s.add_argument("--start")

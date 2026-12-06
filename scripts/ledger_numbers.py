@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import random
 import statistics as st
+from typing import Any
 
 # ⚠️ 상관과 음수쌍 비율은 **화면과 같은 함수**를 쓴다. 이 스크립트는 화면이
 # 인용하는 실측치(널 50% vs 관측 17~34%)를 만드는 곳이라, 다른 자로 재면 근거와
@@ -26,7 +27,16 @@ NULL_SHIFTS = 20
 SEED = 11
 
 
-def _beta_resid(y, x):
+def _beta_resid(y: list[float], x: list[float]) -> list[float]:
+    """``y`` 를 ``x`` 에 단순회귀한 잔차를 돌려준다(β 제거 계열).
+
+    Args:
+        y: 섹터 계열(같은 길이).
+        x: 시장 계열. 분산이 0 이면 β 를 0 으로 둔다.
+
+    Returns:
+        날짜별 잔차 ``y - ȳ - β(x - x̄)`` 목록.
+    """
     n = len(x)
     mx, my = sum(x) / n, sum(y) / n
     vx = sum((v - mx) ** 2 for v in x)
@@ -34,11 +44,14 @@ def _beta_resid(y, x):
     return [y[i] - my - b * (x[i] - mx) for i in range(n)]
 
 
-def identity(d) -> None:
+def identity(d: dict[str, Any]) -> None:
     """§3.1 — 4주체 합이 0 에서 얼마나 벗어나나.
 
     벗어나는 만큼이 **미분류 주체**(기타외국인 등) + 결측 + 종가환산 오차다.
     이걸 0 으로 밀어 넣지 않는 근거가 여기 있다.
+
+    Args:
+        d: ``load`` 가 읽은 원장 데이터(``flows``·``dates``·``markets``·``sectors``, 금액은 억원).
     """
     F, n = d["flows"], len(d["dates"])
     tot = gross = tv = 0.0
@@ -80,12 +93,15 @@ def identity(d) -> None:
     print()
 
 
-def comovement(d) -> None:
+def comovement(d: dict[str, Any]) -> None:
     """§3.3 — 섹터쌍 상관 vs 순환이동 널.
 
     순수 노이즈면 음의 상관 쌍이 50% 다. 관측이 그보다 **낮으면** "섹터끼리 서로
     반대로 갔다(=로테이션)"는 그림이 우연보다도 드물다는 뜻이고, 그게 섹터→섹터
     화살표를 안 그리기로 한 직접 근거다.
+
+    Args:
+        d: ``load`` 가 읽은 원장 데이터(``flows``·``cap``·``dates``·``markets``·``sectors``).
     """
     F, secs, mkts = d["flows"], d["sectors"], d["markets"]
     n = len(d["dates"])
@@ -119,10 +135,16 @@ def comovement(d) -> None:
     print()
 
 
-def spikes(d, sector: str = "전기/전자", win: int = 20) -> None:
+def spikes(d: dict[str, Any], sector: str = "전기/전자", win: int = 20) -> None:
     """§3.4 — 구간 합 뒤에 숨은 하루짜리 사건(GUARDRAILS §10 취약성의 시각화판).
 
-    기본 섹터가 없는 리포트(합성 데모는 이름이 전부 가상이다)면 거래가 가장 큰 섹터로 — ``KeyError`` 로 죽으면 앞 절도 못 읽는다."""
+    기본 섹터가 없는 리포트(합성 데모는 이름이 전부 가상이다)면 거래가 가장 큰 섹터로 — ``KeyError`` 로 죽으면 앞 절도 못 읽는다.
+
+    Args:
+        d: ``load`` 가 읽은 원장 데이터(금액은 억원).
+        sector: 볼 섹터 이름. 어느 시장에라도 없으면 모든 시장에 있는 섹터 중 흐름 절댓값 합이 가장 큰 것으로 바꾼다.
+        win: 최근 몇 거래일을 볼지.
+    """
     F, mkts, dates = d["flows"], d["markets"], d["dates"]
     n = len(dates)
     if any(sector not in F[m] for m in mkts):
@@ -140,6 +162,11 @@ def spikes(d, sector: str = "전기/전자", win: int = 20) -> None:
 
 
 def main() -> None:
+    """``--dir`` 의 ``payload.json`` 을 읽어 §3.1~§3.4 실측을 출력한다.
+
+    Raises:
+        SystemExit: 페이로드가 없거나 인자가 잘못됐을 때(``load``·``argparse`` 가 낸다).
+    """
     ap = argparse.ArgumentParser()
     ap.add_argument("--dir", default="reports/latest")
     a = ap.parse_args()

@@ -51,6 +51,10 @@ import sys
 from collections import Counter, defaultdict
 from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # scripts/ 는 패키지가 아니다
 import krx_calendar  # noqa: E402 — SLO 의 분모(거래일)
@@ -83,7 +87,14 @@ BACKFILL_MERGE_S = 300
 # ── 쓰기·읽기 ────────────────────────────────────────────────────────────────
 
 def ledger_files(root: Path) -> list[Path]:
-    """시간순 원장 파일 — ``events.jsonl``, ``events.jsonl.2``, … 있는 것만."""
+    """시간순 원장 파일 — ``events.jsonl``, ``events.jsonl.2``, … 있는 것만.
+
+    Args:
+        root: 원장이 있는 리포트 루트.
+
+    Returns:
+        있는 원장 파일 경로 목록(쓴 순서).
+    """
     root = Path(root)
     out = [root / "events.jsonl"]
     n = 2
@@ -94,7 +105,14 @@ def ledger_files(root: Path) -> list[Path]:
 
 
 def append_path(root: Path) -> Path:
-    """지금 덧붙일 파일 — 마지막 연속 파일, 그것이 상한을 넘었으면 다음 번호(scripts/_ledger.sh 와 같은 규칙)."""
+    """지금 덧붙일 파일 — 마지막 연속 파일, 그것이 상한을 넘었으면 다음 번호(scripts/_ledger.sh 와 같은 규칙).
+
+    Args:
+        root: 원장이 있는 리포트 루트.
+
+    Returns:
+        덧붙일 파일 경로(아직 없을 수 있다).
+    """
     root = Path(root)
     files = ledger_files(root)
     cur = files[-1] if files else root / "events.jsonl"
@@ -105,7 +123,15 @@ def append_path(root: Path) -> Path:
 
 
 def append_event(root: Path, obj: dict) -> bool:
-    """사건 하나를 한 줄로 덧붙인다 — O_APPEND 에 write 한 번(동시 기록 안전). 실패는 stderr 한 줄, False."""
+    """사건 하나를 한 줄로 덧붙인다 — O_APPEND 에 write 한 번(동시 기록 안전). 실패는 stderr 한 줄, False.
+
+    Args:
+        root: 원장이 있는 리포트 루트.
+        obj: 사건(JSON 객체 — ``ts``·``event`` 와 사건별 키, 형식은 모듈 머리말).
+
+    Returns:
+        썼으면 True, 어떤 이유로든 못 썼으면 False(예외를 올리지 않는다).
+    """
     try:
         line = json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
         path = append_path(Path(root))
@@ -122,7 +148,14 @@ def append_event(root: Path, obj: dict) -> bool:
 
 
 def _normalize(e: dict) -> dict:
-    """옛 백필 줄의 거짓 ``gate: "pass"`` 를 읽을 때 푼다 — 원장은 덧붙이기 전용이라 고쳐 쓰지 않는다."""
+    """옛 백필 줄의 거짓 ``gate: "pass"`` 를 읽을 때 푼다 — 원장은 덧붙이기 전용이라 고쳐 쓰지 않는다.
+
+    Args:
+        e: 원장에서 읽은 사건.
+
+    Returns:
+        관문 도입 전 백필 줄이면 ``gate: None`` 과 ``gate_note`` 를 넣은 새 사전, 아니면 ``e`` 그대로.
+    """
     if e.get("source") == "backfill" and e.get("gate") == "pass":
         t = parse_ts(e.get("ts"))
         if t is None or t < GATE_SINCE:
@@ -130,11 +163,18 @@ def _normalize(e: dict) -> dict:
     return e
 
 
-def iter_events(root: Path, broken: "list[str] | None" = None):
+def iter_events(root: Path, broken: "list[str] | None" = None) -> Iterator[dict[str, Any]]:
     """원장을 시간순 파일 순서로 읽는다 — 원장은 절대 고쳐 쓰지 않는다.
 
     못 읽은 줄(동시 기록 찢김·손 편집·옛 serve.sh 의 ``"status":000``)은 건너뛴다. 조용히 넘기면 통계가 틀리므로 —
     프로브 실패 줄이 사라져 5회 중 2회 실패가 "3회 중 100%" 가 됐다 — ``broken`` 을 주면 ``파일:줄`` 을 담는다.
+
+    Args:
+        root: 원장이 있는 리포트 루트.
+        broken: 주면 못 읽은 줄(``파일:줄번호``)이나 못 연 파일(``파일:읽기 실패``)을 여기에 덧붙인다.
+
+    Yields:
+        JSON 객체인 사건 하나씩(:func:`_normalize` 를 거친 것), 파일·줄 순서대로.
     """
     for f in ledger_files(Path(root)):
         try:
@@ -160,7 +200,14 @@ def iter_events(root: Path, broken: "list[str] | None" = None):
 # ── 시각·SLO 판정 ────────────────────────────────────────────────────────────
 
 def parse_ts(s: str | None) -> datetime | None:
-    """원장 ``ts``(``…Z`` 또는 오프셋 붙은 ISO8601) → aware datetime. 못 읽으면 None."""
+    """원장 ``ts``(``…Z`` 또는 오프셋 붙은 ISO8601) → aware datetime. 못 읽으면 None.
+
+    Args:
+        s: 원장의 ``ts`` 값(문자열이 아니면 None 을 돌려준다).
+
+    Returns:
+        시간대 있는 ``datetime``(오프셋이 없으면 UTC 로 본다), 못 읽으면 None.
+    """
     if not isinstance(s, str):
         return None
     try:
@@ -171,52 +218,124 @@ def parse_ts(s: str | None) -> datetime | None:
 
 
 def utc_now_iso() -> str:
+    """지금 시각을 원장 ``ts`` 꼴로.
+
+    Returns:
+        ``YYYY-MM-DDTHH:MM:SSZ`` 꼴의 UTC 시각 문자열.
+    """
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def prov_deadline(asof: str) -> datetime:
-    """잠정 게시 기한 — 기준일 당일 :data:`PROV_SLO_KST`."""
+    """잠정 게시 기한 — 기준일 당일 :data:`PROV_SLO_KST`.
+
+    Args:
+        asof: 기준일(ISO 날짜 문자열).
+
+    Returns:
+        KST 시간대의 기한 시각.
+    """
     return datetime.combine(date.fromisoformat(asof), PROV_SLO_KST, KST)
 
 
 def final_target(asof: str) -> datetime:
+    """확정 목표 시각 — 다음날 :data:`FINAL_TARGET_KST`.
+
+    Args:
+        asof: 기준일(ISO 날짜 문자열).
+
+    Returns:
+        KST 시간대의 목표 시각.
+    """
     return datetime.combine(date.fromisoformat(asof) + timedelta(days=1), FINAL_TARGET_KST, KST)
 
 
 def final_deadline(asof: str) -> datetime:
-    """확정 기한 — 다음날 :data:`FINAL_SLO_KST` (10:20 재시도까지 본 상한)."""
+    """확정 기한 — 다음날 :data:`FINAL_SLO_KST` (10:20 재시도까지 본 상한).
+
+    Args:
+        asof: 기준일(ISO 날짜 문자열).
+
+    Returns:
+        KST 시간대의 기한 시각.
+    """
     return datetime.combine(date.fromisoformat(asof) + timedelta(days=1), FINAL_SLO_KST, KST)
 
 
-def first_ts(events: list[dict], pred) -> datetime | None:
-    """조건을 만족하는 사건 중 가장 이른 ``ts``."""
+def first_ts(events: list[dict], pred: Callable[[dict[str, Any]], bool]) -> datetime | None:
+    """조건을 만족하는 사건 중 가장 이른 ``ts``.
+
+    Args:
+        events: 원장 사건들.
+        pred: 사건을 받아 셀지 가르는 함수.
+
+    Returns:
+        맞는 사건 중 읽을 수 있는 가장 이른 ``ts``, 없으면 None.
+    """
     hits = [t for e in events if pred(e) and (t := parse_ts(e.get("ts")))]
     return min(hits, default=None)
 
 
 def is_publication(e: dict) -> bool:
+    """게시인가 — ``report`` 사건 중 결말이 :data:`PUBLISHED` 인 것(잠정 게시·확정 재생성·재구성).
+
+    Args:
+        e: 원장 사건.
+
+    Returns:
+        게시면 True.
+    """
     return e.get("event") == "report" and e.get("outcome") in PUBLISHED
 
 
 def is_prov_publication(e: dict) -> bool:
-    """잠정 게시 — normal 모드의 게시. 백필의 cron.log 복원도 mode 를 추정해 싣는다."""
+    """잠정 게시 — normal 모드의 게시. 백필의 cron.log 복원도 mode 를 추정해 싣는다.
+
+    Args:
+        e: 원장 사건.
+
+    Returns:
+        normal 모드의 게시면 True.
+    """
     return is_publication(e) and e.get("mode") == "normal"
 
 
 def is_final_confirmation(e: dict) -> bool:
     """확정 **확인**(08:20·10:20 확정 모드) — 재구성은 final=true 여도 아니다: 재구성 시각을 확정 시각으로 세면
-    흔적이 지워진 날(2026-11-08 일괄 재구성)이 전부 "확정 지연" 으로 둔갑한다. 그런 날은 따로 센다(:func:`stats`)."""
+    흔적이 지워진 날(2026-11-08 일괄 재구성)이 전부 "확정 지연" 으로 둔갑한다. 그런 날은 따로 센다(:func:`stats`).
+
+    Args:
+        e: 원장 사건.
+
+    Returns:
+        결말이 ``final`` 이거나 확정 모드에서 FINAL.txt 를 쓴 ``report`` 사건이면 True.
+    """
     return e.get("event") == "report" and (e.get("outcome") == "final"
                                            or (e.get("final") is True and e.get("mode") == "final"))
 
 
 def ledger_start(events: list[dict]) -> datetime | None:
-    """원장이 실제로 기록하기 시작한 시각 — 백필이 아닌 첫 사건. 이 앞의 날은 "기록 없음" 이지 "미게시" 가 아니다."""
+    """원장이 실제로 기록하기 시작한 시각 — 백필이 아닌 첫 사건. 이 앞의 날은 "기록 없음" 이지 "미게시" 가 아니다.
+
+    Args:
+        events: 원장 사건들.
+
+    Returns:
+        백필이 아닌 사건 중 가장 이른 ``ts``, 없으면 None.
+    """
     return min((t for e in events if e.get("source") != "backfill" and (t := parse_ts(e.get("ts")))), default=None)
 
 
 def is_measured(asof: str, start: datetime | None) -> bool:
-    """그날 기한에 원장이 돌고 있었나."""
+    """그날 기한에 원장이 돌고 있었나.
+
+    Args:
+        asof: 기준일(ISO 날짜 문자열).
+        start: 원장 기록 시작 시각(:func:`ledger_start`). None 이면 아직 기록이 없다.
+
+    Returns:
+        그날 잠정 게시 기한이 원장 시작 이후면 True.
+    """
     return start is not None and prov_deadline(asof) >= start
 
 
@@ -226,6 +345,13 @@ def counts_as_first_publication(e: dict, measured: bool) -> bool:
 
     믿지 않는 것: 표시 파일 복원(시각이 mtime 이고 잠정 기록이 돈 cron.log 에 있었다)과, 원장 도입 전 날의 재구성
     (첫 게시가 아니라 나중의 복원이다 — 위반으로 세면 복원이 지각으로 둔갑한다).
+
+    Args:
+        e: 원장 사건.
+        measured: 그 기준일 기한에 원장이 돌고 있었나(:func:`is_measured`).
+
+    Returns:
+        그날 첫 게시 시각으로 믿어도 되면 True.
     """
     if not is_publication(e):
         return False
@@ -235,23 +361,60 @@ def counts_as_first_publication(e: dict, measured: bool) -> bool:
 
 
 def first_publication(es: list[dict], asof: str, start: datetime | None) -> datetime | None:
+    """그 기준일의 첫 게시 시각(모드 무관, :func:`counts_as_first_publication` 이 믿는 것만).
+
+    Args:
+        es: 그 기준일의 ``report`` 사건들.
+        asof: 기준일(ISO 날짜 문자열).
+        start: 원장 기록 시작 시각(:func:`ledger_start`).
+
+    Returns:
+        첫 게시 시각, 없으면 None.
+    """
     measured = is_measured(asof, start)
     return first_ts(es, lambda e: counts_as_first_publication(e, measured))
 
 
 def first_verified_publication(es: list[dict], asof: str, start: datetime | None) -> datetime | None:
+    """그 기준일의 첫 게시 중 검증을 통과한(``verify == "pass"``) 것의 시각.
+
+    Args:
+        es: 그 기준일의 ``report`` 사건들.
+        asof: 기준일(ISO 날짜 문자열).
+        start: 원장 기록 시작 시각(:func:`ledger_start`).
+
+    Returns:
+        검증 통과 첫 게시 시각, 없으면 None.
+    """
     measured = is_measured(asof, start)
     return first_ts(es, lambda e: counts_as_first_publication(e, measured) and e.get("verify") == "pass")
 
 
 def null_asof_errors(events: list[dict], day: str) -> list[dict]:
-    """그날(KST) 기준일을 못 읽고 끝난 실행 — ``asof: null`` 이라 기준일로 묶으면 안 보인다(DB 끊김)."""
+    """그날(KST) 기준일을 못 읽고 끝난 실행 — ``asof: null`` 이라 기준일로 묶으면 안 보인다(DB 끊김).
+
+    Args:
+        events: 원장 사건들.
+        day: 실행이 끝난 날(KST, ISO 날짜 문자열).
+
+    Returns:
+        그날 끝난 ``asof`` 없는 ``report`` 사건들.
+    """
     return [e for e in events if e.get("event") == "report" and not e.get("asof")
             and (t := parse_ts(e.get("ts"))) and t.astimezone(KST).strftime("%Y-%m-%d") == day]
 
 
 def why_unpublished(events: list[dict], es: list[dict], day: str) -> str:
-    """미게시인 날에 원장이 말하는 이유 — 판정이 아니라 사건 집계다."""
+    """미게시인 날에 원장이 말하는 이유 — 판정이 아니라 사건 집계다.
+
+    Args:
+        events: 원장 사건 전체(기준일 못 읽은 실행을 찾는다).
+        es: 그 기준일의 ``report`` 사건들.
+        day: 기준일(ISO 날짜 문자열).
+
+    Returns:
+        ``결말×횟수`` 를 `` · `` 로 이은 문자열, 아무것도 없으면 ``"실행 기록 없음"``.
+    """
     c = Counter(e.get("outcome") or "?" for e in es)
     parts = [f"{k}×{v}" for k, v in sorted(c.items())]
     if (n := len(null_asof_errors(events, day))):
@@ -262,6 +425,14 @@ def why_unpublished(events: list[dict], es: list[dict], day: str) -> str:
 # ── 통계 ────────────────────────────────────────────────────────────────────
 
 def _hhmm_kst(dt: datetime) -> str:
+    """시각을 KST ``MM-DD HH:MM`` 로.
+
+    Args:
+        dt: 시간대 있는 시각.
+
+    Returns:
+        KST 로 바꾼 ``MM-DD HH:MM`` 문자열.
+    """
     return dt.astimezone(KST).strftime("%m-%d %H:%M")
 
 
@@ -270,6 +441,12 @@ def final_diff_unknown(reports: list[dict]) -> list[str]:
 
     사건마다 세면 첫 확정(410칸) 뒤 재시도(null) 한 번에 그날이 '비교 불가' 가 된다. 검증에 걸린 기록(diff 가 있어도
     verify=fail) 뒤의 null 은 그 기록을 믿지 않아 비운 것이니 비교 불가가 맞다.
+
+    Args:
+        reports: ``report`` 사건들(``asof`` 가 있는 것).
+
+    Returns:
+        비교 불가 확정 기준일 목록(정렬).
     """
     days: dict[str, list[dict]] = {}
     for e in reports:
@@ -293,6 +470,12 @@ def errata_rows(events: list[dict]) -> list[dict]:
       그대로니 싣지 않고, 어느 쪽이든 해시가 없으면 "모른다" 고 적어 싣는다.
 
     백필의 표시 파일 복원은 실행 하나를 여러 줄로 남기므로 재구성만 본다.
+
+    Args:
+        events: 원장 사건 전체.
+
+    Returns:
+        ``asof``·``kind``·``detail``·``backfill``·``ts`` 를 가진 행들 — 기준일, 시각 순.
     """
     by_asof: dict[str, list[dict]] = defaultdict(list)
     for e in events:
@@ -351,6 +534,14 @@ def probe_stats(probes: list[dict], since: datetime, now: datetime) -> dict:
 
     서버가 내려가 있으면 serve.sh 는 프로브 대신 재기동을 해 줄이 없다. 그래서 응답률만으로는 내려가 있던 시간이 안 보인다 —
     첫 표본부터 ``now`` 까지 5분 칸 중 비어 있는 칸(``gap_cycles``)을 센다. 첫 표본 앞은 공백이 아니라 "재지 않은 구간" 이다.
+
+    Args:
+        probes: 창 안의 ``probe`` 사건들.
+        since: 창의 시작 시각.
+        now: 창의 끝 시각.
+
+    Returns:
+        표본 수·성공 수·비율·닿지 못한 수·첫/마지막 표본·범위(시간)·창 덮은 몫·공백 수·빈 칸 수·최장/꼬리 공백(분).
     """
     ts = sorted(t for e in probes if (t := parse_ts(e.get("ts"))))
     ok = sum(1 for e in probes if e.get("ok") is True)
@@ -378,6 +569,15 @@ def stats(events: list[dict], days: int, now: datetime | None = None, broken: "l
 
     준시성의 **분모는 거래일**이다(krx_calendar). 원장에 나온 날로 세면 크론이 안 돌았거나 DB 가 끊겨 ``asof`` 가 없는 날이
     분모에서 빠져 "놓친 날 없음" 이 된다. 칸: 제때 · 늦음 · 미게시(기한 지남) · 기록 없음(복원뿐) · 원장 도입 전 · 기한 전.
+
+    Args:
+        events: 원장 사건 전체.
+        days: 창의 길이(일).
+        now: 창의 끝 시각. None 이면 지금(UTC).
+        broken: 못 읽은 원장 줄(:func:`iter_events`) — 그대로 ``broken_lines`` 에 싣는다.
+
+    Returns:
+        통계 사전(JSON 으로 낼 수 있다) — 키는 :func:`render` 가 읽는 것들.
     """
     now = now or datetime.now(timezone.utc)
     since = now - timedelta(days=days)
@@ -465,7 +665,14 @@ def stats(events: list[dict], days: int, now: datetime | None = None, broken: "l
 
 
 def render(s: dict) -> str:
-    """사람용 요약 — 판정이 아니라 사실 집계다(SLO 위반 알림은 freshness_check 가 보낸다)."""
+    """사람용 요약 — 판정이 아니라 사실 집계다(SLO 위반 알림은 freshness_check 가 보낸다).
+
+    Args:
+        s: :func:`stats` 가 돌려준 통계.
+
+    Returns:
+        여러 줄 요약 문자열.
+    """
     L = [f"운영 통계 — 최근 {s['window_days']}일({s['from']} ~ {s['to']}) · 거래일 {s['trading_days']}일(KRX 달력)"
          + (f" · 달력 밖 평일 {s['off_calendar_days']}일(분모에 없다)" if s["off_calendar_days"] else "")
          + f" · 원장에 나온 기준일 {s['asof_days']}일"]
@@ -516,13 +723,31 @@ _CRON_LINE = re.compile(r"^\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\] (.*)$")
 
 
 def _kst_iso(stamp: str, fmt: str = "%Y-%m-%d %H:%M:%S") -> str:
-    """cron.log·표시 파일의 KST 벽시계 → 원장 ``ts``(UTC)."""
+    """cron.log·표시 파일의 KST 벽시계 → 원장 ``ts``(UTC).
+
+    Args:
+        stamp: KST 벽시계 시각 문자열.
+        fmt: ``stamp`` 의 ``strptime`` 형식.
+
+    Returns:
+        ``YYYY-MM-DDTHH:MM:SSZ`` 꼴의 UTC 시각 문자열.
+
+    Raises:
+        ValueError: ``stamp`` 가 ``fmt`` 와 맞지 않을 때.
+    """
     dt = datetime.strptime(stamp, fmt).replace(tzinfo=KST)
     return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def backfill_from_cron_log(path: Path) -> list[dict]:
-    """cron.log 의 daily_report 흔적 → report 사건. 상태 기계: ``생성 시작`` 이 열고 ``완료``/``바꿔 끼웠다`` 가 닫는다."""
+    """cron.log 의 daily_report 흔적 → report 사건. 상태 기계: ``생성 시작`` 이 열고 ``완료``/``바꿔 끼웠다`` 가 닫는다.
+
+    Args:
+        path: cron.log(또는 회전 사본) 경로.
+
+    Returns:
+        복원한 ``report`` 사건들(``source: backfill``, ``origin: cron.log``). 파일을 못 읽으면 빈 목록.
+    """
     out: list[dict] = []
     run: dict | None = None
     try:
@@ -564,7 +789,17 @@ def backfill_from_cron_log(path: Path) -> list[dict]:
 
 
 def _marker_ts(folder: Path, name: str, pattern: str, fmt: str) -> tuple[str, str]:
-    """표시 파일 첫 줄의 시각(KST) → (ts, 출처). 못 읽으면 mtime(재생성마다 리셋된다 — 그래서 출처를 적는다)."""
+    """표시 파일 첫 줄의 시각(KST) → (ts, 출처). 못 읽으면 mtime(재생성마다 리셋된다 — 그래서 출처를 적는다).
+
+    Args:
+        folder: 기준일 폴더.
+        name: 표시 파일 이름(예: ``FINAL.txt``).
+        pattern: 첫 줄에서 시각을 뽑을 정규식(첫 묶음이 시각).
+        fmt: 뽑은 시각의 ``strptime`` 형식.
+
+    Returns:
+        (원장 ``ts``, 출처 ``"text"``·``"mtime"``·``"unknown"``). 파일도 없으면 지금 시각과 ``"unknown"``.
+    """
     p = folder / name
     try:
         first = p.read_text("utf-8", errors="replace").splitlines()[0]
@@ -580,7 +815,14 @@ def _marker_ts(folder: Path, name: str, pattern: str, fmt: str) -> tuple[str, st
 
 
 def backfill_from_markers(root: Path) -> list[dict]:
-    """날짜 폴더의 표시 파일·``.archive`` → 사건. 확정·재구성은 cron.log 가 돌아 지워진 날도 여기 남는다."""
+    """날짜 폴더의 표시 파일·``.archive`` → 사건. 확정·재구성은 cron.log 가 돌아 지워진 날도 여기 남는다.
+
+    Args:
+        root: 리포트 루트.
+
+    Returns:
+        복원한 ``report``·``archive`` 사건들(``source: backfill``, ``origin: marker``·``archive``).
+    """
     out: list[dict] = []
     root = Path(root)
     for d in sorted(p for p in root.iterdir() if p.is_dir() and DATE_RE.match(p.name)) if root.is_dir() else []:
@@ -629,6 +871,14 @@ def backfill(root: Path, cron_logs: list[Path], *, force: bool = False) -> tuple
     """원장을 과거 흔적으로 심는다 — 남아 있는 것(cron.log·표시 파일·.archive)만, 전부 ``source=backfill``.
 
     이미 백필 사건이 있으면 거부한다(``--force`` 로 덮어 **추가**는 가능 — 원장은 지우지 않는다).
+
+    Args:
+        root: 리포트 루트(원장을 쓸 곳).
+        cron_logs: 읽을 cron.log 경로들.
+        force: 이미 백필 사건이 있어도 덧붙인다.
+
+    Returns:
+        (종료코드 — 거부면 1, 한 줄 결과).
     """
     root = Path(root)
     if not force and any(e.get("source") == "backfill" for e in iter_events(root)):
@@ -645,8 +895,20 @@ def backfill(root: Path, cron_logs: list[Path], *, force: bool = False) -> tuple
 # ── CLI ─────────────────────────────────────────────────────────────────────
 
 def main(argv: list[str] | None = None) -> int:
+    """원장 통계·정정 목록을 stdout 에 찍거나, ``--backfill`` 이면 과거 흔적을 원장에 심는다.
+
+    Args:
+        argv: 명령행 인자. None 이면 ``sys.argv[1:]``.
+
+    Returns:
+        종료코드 — 백필 거부면 1, 그 밖은 0.
+
+    Raises:
+        SystemExit: 인자가 잘못되었을 때(argparse).
+    """
+    from sectorflow.settings import ReportSettings  # noqa: PLC0415 — 모듈 머리는 표준 라이브러리만 둔다
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--root", default=os.environ.get("KR_QUANT_REPORTS") or str(REPO / "reports"),
+    ap.add_argument("--root", default=ReportSettings.from_env().reports or str(REPO / "reports"),
                     help="원장이 있는 리포트 폴더")
     ap.add_argument("--days", type=int, default=30, help="통계 창(일) — 30·90 을 주로 쓴다")
     ap.add_argument("--json", action="store_true", help="통계를 JSON 으로")

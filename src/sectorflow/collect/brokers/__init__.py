@@ -27,7 +27,17 @@ DEFAULT = "kiwoom"
 
 
 def capability(name: str) -> Capability:
-    """이름 → 능력. 어댑터를 만들지 않는다(키·네트워크 없이)."""
+    """이름 → 능력. 어댑터를 만들지 않는다(키·네트워크 없이).
+
+    Args:
+        name: 어댑터 이름(:data:`BROKERS` 의 키).
+
+    Returns:
+        그 어댑터의 능력.
+
+    Raises:
+        KeyError: 모르는 이름일 때.
+    """
     return CAPABILITIES[name]
 
 
@@ -42,7 +52,14 @@ CAPABILITIES: dict[str, Capability] = {
 }
 
 def venue_of(source: str) -> str:
-    """수급 행 ``source`` 의 거래소 기준 — 등록부 밖(옛 행)은 키움과 같은 KRX 단독으로 본다."""
+    """수급 행 ``source`` 의 거래소 기준 — 등록부 밖(옛 행)은 키움과 같은 KRX 단독으로 본다.
+
+    Args:
+        source: 수급 행의 ``source``(어댑터 이름).
+
+    Returns:
+        거래소 기준(``"KRX"`` 또는 ``"KRX+NXT"``).
+    """
     cap = CAPABILITIES.get(source)
     return cap.venue if cap is not None else kiwoom.CAPABILITY.venue
 

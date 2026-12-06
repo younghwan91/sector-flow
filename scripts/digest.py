@@ -46,6 +46,7 @@ import re
 import sys
 from datetime import date
 from pathlib import Path
+from typing import Any
 
 from sectorflow.basis import DATA_BASIS_SHORT, NOT_TESTED_NOTE, ret_label, rhu, status_label, truth_gap_label
 from sectorflow.basis import PCT_HI, PCT_LO, pct_int as _pct_int  # 극단 문턱·보이는 정수 — 화면과 같은 한 곳
@@ -108,22 +109,55 @@ class CardOverflow(DigestError):
 
 # ─────────────────────────────────────────────────────────── 사실 모으기
 
-def pct_int(p) -> "int | None":
-    """보이는 백분위 — 화면과 같은 ``basis.pct_int``(0.5 는 올림). 글·카드가 이 값을 적는다. 값이 없으면 None."""
+def pct_int(p: float | None) -> "int | None":
+    """보이는 백분위 — 화면과 같은 ``basis.pct_int``(0.5 는 올림). 글·카드가 이 값을 적는다. 값이 없으면 None.
+
+    Args:
+        p: 1년 일별 %ile(0~100). 없으면 ``None``.
+
+    Returns:
+        보이는 정수 %ile. 값이 없으면 ``None``.
+    """
     return None if p is None else _pct_int(p)
 
 
-def _fact(x) -> tuple:
+def _fact(x: dict[str, Any] | None) -> tuple[float | None, float | None]:
+    """페이로드 사실 칸 ``{"v", "pct"}`` 을 둘로 푼다.
+
+    Args:
+        x: 사실 칸(금액 ``v`` 는 억원, ``pct`` 는 1년 %ile). 없으면 ``None``.
+
+    Returns:
+        ``(v, pct)`` — 없는 값은 ``None``.
+    """
     x = x or {}
     return x.get("v"), x.get("pct")
 
 
 def _sectors_only(names: list[str]) -> list[str]:
+    """섹터가 아닌 묶음(:data:`EXCLUDED_SECTORS`)을 뺀다.
+
+    Args:
+        names: 섹터 이름 목록.
+
+    Returns:
+        순서를 지킨 섹터 이름 목록.
+    """
     return [s for s in names if s not in EXCLUDED_SECTORS]
 
 
 def collect(P: dict) -> dict:
-    """페이로드에서 글·카드가 쓸 사실을 뽑는다 — 계산하지 않고 옮긴다(정렬·문턱 비교만)."""
+    """페이로드에서 글·카드가 쓸 사실을 뽑는다 — 계산하지 않고 옮긴다(정렬·문턱 비교만).
+
+    Args:
+        P: 리포트 ``payload.json`` 을 읽은 딕셔너리.
+
+    Returns:
+        글·카드·``digest.json`` 이 쓰는 사실 딕셔너리(금액은 억원).
+
+    Raises:
+        DigestError: ``today`` 블록이나 ``today.market`` 의 :data:`MARKET` 이 없을 때.
+    """
     T = P.get("today")
     if not T:
         raise DigestError("페이로드에 'today' 블록이 없다(옛 형식) — KR_QUANT_FORCE=1 로 리포트를 다시 만들어라")
@@ -264,20 +298,51 @@ def collect(P: dict) -> dict:
 
 # ─────────────────────────────────────────────────────────── 글
 
-def amt(v) -> str:
+def amt(v: float | None) -> str:
+    """금액을 부호 붙은 정수로 적는다(`+1,234`·`-56`).
+
+    Args:
+        v: 금액(억원). 없으면 ``None``.
+
+    Returns:
+        쉼표 구분 정수 문자열. 값이 없으면 ``—``.
+    """
     return "—" if v is None else ("+" if v >= 0 else "-") + f"{abs(rhu(v)):,.0f}"
 
 
-def pct_tag(p) -> str:
+def pct_tag(p: float | None) -> str:
+    """1년 %ile 괄호 꼬리 — `(97)`·`(—)`.
+
+    Args:
+        p: 1년 일별 %ile. 없으면 ``None``.
+
+    Returns:
+        괄호로 싼 보이는 정수 %ile.
+    """
     return "(—)" if p is None else f"({pct_int(p)})"
 
 
-def ret_str(v) -> str:
+def ret_str(v: float | None) -> str:
+    """수익률을 부호 붙은 소수 둘째 자리 %로 적는다(`+1.23%`).
+
+    Args:
+        v: 수익률(%). 없으면 ``None``.
+
+    Returns:
+        `+1.23%` 꼴 문자열. 값이 없으면 ``—``.
+    """
     return "—" if v is None else ("+" if v >= 0 else "-") + f"{abs(rhu(v, 2)):.2f}%"
 
 
-def fmt_big(v) -> str:
-    """누적 금액 — |값| 이 1조(10,000억) 이상이면 `-4.1조`, 아래는 `-3,210억`. 화면 ``fmt_big`` 와 같은 꼴."""
+def fmt_big(v: float | None) -> str:
+    """누적 금액 — |값| 이 1조(10,000억) 이상이면 `-4.1조`, 아래는 `-3,210억`. 화면 ``fmt_big`` 와 같은 꼴.
+
+    Args:
+        v: 누적 금액(억원). 없으면 ``None``.
+
+    Returns:
+        `조`·`억` 단위가 붙은 문자열. 값이 없으면 ``—``.
+    """
     if v is None:
         return "—"
     if abs(rhu(v)) >= 10000:
@@ -286,7 +351,14 @@ def fmt_big(v) -> str:
 
 
 def streak_text(f: "dict | None") -> str:
-    """연속 순매매 한 토막 — `7일 연속 순매도 누적 -4.1조(98)`. 화면 ``_streak_text`` 와 같은 꼴."""
+    """연속 순매매 한 토막 — `7일 연속 순매도 누적 -4.1조(98)`. 화면 ``_streak_text`` 와 같은 꼴.
+
+    Args:
+        f: 연속 사실(``days``·``sign``·``sum`` 억원·``pct``). 없으면 ``None``.
+
+    Returns:
+        연속 한 토막 문자열. 연속이 없으면 `연속 없음(오늘 ≈0)`.
+    """
     if not f or not f.get("days"):
         return "연속 없음(오늘 ≈0)"
     side = "순매수" if f.get("sign", 0) > 0 else "순매도"
@@ -294,7 +366,15 @@ def streak_text(f: "dict | None") -> str:
 
 
 def streak_line(F: dict, with_sector: bool = True) -> "str | None":
-    """최대 순매매 주체의 연속 순매매 — 시장 합계와 최장 섹터. 옛 리포트(streaks 없음)는 None."""
+    """최대 순매매 주체의 연속 순매매 — 시장 합계와 최장 섹터. 옛 리포트(streaks 없음)는 None.
+
+    Args:
+        F: :func:`collect` 의 사실.
+        with_sector: 최장 섹터 토막을 붙일지.
+
+    Returns:
+        연속 줄. 연속 사실이 없으면 ``None``.
+    """
     st = F.get("streak")
     if not st:
         return None
@@ -305,7 +385,14 @@ def streak_line(F: dict, with_sector: bool = True) -> "str | None":
 
 
 def revision_line(F: dict) -> "str | None":
-    """잠정 다이제스트의 정직 줄 — 최근 확정일들의 잠정→확정 수정 폭. 확정이거나 기록이 없으면 그렇다고 적는다."""
+    """잠정 다이제스트의 정직 줄 — 최근 확정일들의 잠정→확정 수정 폭. 확정이거나 기록이 없으면 그렇다고 적는다.
+
+    Args:
+        F: :func:`collect` 의 사실.
+
+    Returns:
+        수정 폭 한 줄. ``revision`` 이 없으면(확정·창 밖 재구성) ``None``.
+    """
     R = F.get("revision")
     if R is None:
         return None
@@ -318,7 +405,14 @@ def revision_line(F: dict) -> "str | None":
 
 
 def detail_line(F: dict) -> "str | None":
-    """기관 세부 한 줄 — `금투 +20,181(84) · 투신 … · 금투÷기관 102%`. 옛 리포트는 None."""
+    """기관 세부 한 줄 — `금투 +20,181(84) · 투신 … · 금투÷기관 102%`. 옛 리포트는 None.
+
+    Args:
+        F: :func:`collect` 의 사실.
+
+    Returns:
+        기관 세부 줄. 세부가 없으면 ``None``.
+    """
     D = F.get("detail")
     if not D:
         return None
@@ -329,7 +423,14 @@ def detail_line(F: dict) -> "str | None":
 
 
 def conc_lines(F: dict) -> list[str]:
-    """거래대금 집중 — 시장 거래대금 몫이 큰 섹터의 상위 종목 몫과 그 종목을 뺀 순매수(사실만)."""
+    """거래대금 집중 — 시장 거래대금 몫이 큰 섹터의 상위 종목 몫과 그 종목을 뺀 순매수(사실만).
+
+    Args:
+        F: :func:`collect` 의 사실.
+
+    Returns:
+        섹터마다 한 줄(금액은 억원). 집중 사실이 없으면 빈 목록.
+    """
     out = []
     for r in F.get("concentration") or []:
         n = len(r["top"])
@@ -340,21 +441,52 @@ def conc_lines(F: dict) -> list[str]:
 
 
 def _ext_item(t: list) -> str:
-    """극단 한 항목 — `전기/전자 99·신규`·`금융 97·3일째`(며칠째를 모르면 표지 없음)."""
+    """극단 한 항목 — `전기/전자 99·신규`·`금융 97·3일째`(며칠째를 모르면 표지 없음).
+
+    Args:
+        t: ``[섹터, 보이는 %ile, 며칠째]`` — 며칠째는 모르면 ``None``.
+
+    Returns:
+        극단 항목 문자열.
+    """
     n, q, days = t
     return f"{n} {q}" + ("" if not days else "·신규" if days == 1 else f"·{days}일째")
 
 
 def flip_head(F: dict) -> str:
+    """부호 바뀐 섹터 묶음의 머리 줄.
+
+    Args:
+        F: :func:`collect` 의 사실(``prev_date`` 가 있어야 한다).
+
+    Returns:
+        어제 날짜·목록 몫 문턱(%)을 적은 머리 줄.
+    """
     share = rhu((F.get("flip_min_share") or 0.0) * 100.0)
     return f"어제({F['prev_date'][5:]})와 부호 바뀐 섹터[억, 어제→오늘, 양일 |금액| ≥ 목록의 {share:.0f}%]"
 
 
 def _flip_items(s: dict) -> list[str]:
+    """한 주체의 부호 바뀐 섹터를 `섹터 어제→오늘` 꼴로 적는다.
+
+    Args:
+        s: :func:`collect` 의 섹터 주체 칸(``flips`` 는 ``[섹터, 어제, 오늘]`` 억원).
+
+    Returns:
+        항목 문자열 목록. 비교가 없으면 빈 목록.
+    """
     return [f"{n} {amt(a)}→{amt(b)}" for n, a, b in s["flips"] or []]
 
 
 def day_label(asof: str) -> str:
+    """기준일에 요일을 붙인다 — `2026-11-06(금)`.
+
+    Args:
+        asof: 기준일(ISO ``YYYY-MM-DD``).
+
+    Returns:
+        요일이 붙은 날짜. 날짜로 못 읽으면 받은 값을 문자열로 그대로.
+    """
     try:
         return f"{asof}({_WEEKDAY[date.fromisoformat(asof).weekday()]})"
     except (TypeError, ValueError):
@@ -362,10 +494,28 @@ def day_label(asof: str) -> str:
 
 
 def _items(xs: list, empty: str = "없음") -> str:
+    """항목을 ` · ` 로 잇는다.
+
+    Args:
+        xs: 항목 문자열 목록.
+        empty: 목록이 비었을 때 적을 말.
+
+    Returns:
+        이은 문자열.
+    """
     return " · ".join(xs) if xs else empty
 
 
 def _capped(xs: list[str], cap: int) -> str:
+    """항목을 ``cap`` 개까지 잇고 나머지는 `외 N` 으로 적는다.
+
+    Args:
+        xs: 항목 문자열 목록.
+        cap: 적을 개수. 0 이면 개수만(`N곳`).
+
+    Returns:
+        이은 문자열. 목록이 비면 `없음`.
+    """
     if not xs:
         return "없음"
     if cap == 0:
@@ -374,7 +524,15 @@ def _capped(xs: list[str], cap: int) -> str:
 
 
 def change_phrase(a: dict, top_n: int) -> str:
-    """직전 리포트 대비 상위 N 의 변동 한 구 — `상위5에 새로 든 섹터: X · 빠진 섹터: Y`."""
+    """직전 리포트 대비 상위 N 의 변동 한 구 — `상위5에 새로 든 섹터: X · 빠진 섹터: Y`.
+
+    Args:
+        a: 주체 하나의 변동(``entered``·``exited`` 섹터 목록, 비교 못 하면 ``None``).
+        top_n: 상위 몇 개를 비교했는지.
+
+    Returns:
+        변동 한 구.
+    """
     if a["entered"] is None:
         return "비교 없음"
     if not a["entered"] and not a["exited"]:
@@ -384,7 +542,17 @@ def change_phrase(a: dict, top_n: int) -> str:
 
 
 def body_text(F: dict, extreme_cap: int = EXTREME_CAPS[0], streak: str = "full", rank_n: int = TOP_N) -> str:
-    """꼬리를 뺀 본문 — 금칙어 검사 대상. ``rank_n`` = 섹터 상·하위를 몇 개씩 적나(길이가 넘치면 줄인다)."""
+    """꼬리를 뺀 본문 — 금칙어 검사 대상. ``rank_n`` = 섹터 상·하위를 몇 개씩 적나(길이가 넘치면 줄인다).
+
+    Args:
+        F: :func:`collect` 의 사실.
+        extreme_cap: 극단·부호 바뀜 목록을 몇 개까지 적나(0 = 개수만).
+        streak: 연속 줄 꼴(``full``·``nosector``·``none``).
+        rank_n: 섹터 상·하위를 몇 개씩 적나.
+
+    Returns:
+        줄바꿈으로 이은 본문.
+    """
     L = [f"오늘의 수급 · {day_label(F['asof'])} · {F['status']}", F["basis"]]
     if not F["closed"]:
         L.append("잠정치다 — 다음 거래일 새벽 확정치로 바뀔 수 있다.")
@@ -456,7 +624,17 @@ TRIM_LADDER = ((EXTREME_CAPS[0], "full", TOP_N),
 
 
 def compose(F: dict) -> tuple[str, str]:
-    """(본문, 전문). 길이가 넘치면 :data:`TRIM_LADDER` 순으로 줄이고, 그래도 넘치면 :class:`DigestError`."""
+    """(본문, 전문). 길이가 넘치면 :data:`TRIM_LADDER` 순으로 줄이고, 그래도 넘치면 :class:`DigestError`.
+
+    Args:
+        F: :func:`collect` 의 사실.
+
+    Returns:
+        ``(본문, 꼬리까지 붙인 전문)`` — 전문은 :data:`MAX_CHARS` 자 이하다.
+
+    Raises:
+        DigestError: 다 줄여도 상한을 넘을 때.
+    """
     for cap, streak, rank_n in TRIM_LADDER:
         body = body_text(F, cap, streak, rank_n)
         full = f"{body}\n\n{FOOTER}\n"
@@ -467,7 +645,15 @@ def compose(F: dict) -> tuple[str, str]:
 
 def check_compliance(body: str, where: str = "digest.md") -> None:
     """금칙어가 하나라도 있으면 만들지 않는다. 꼬리(:data:`FOOTER`)는 넘기지 않는다 — 면책 문구 자체가
-    "추천이 아니다" 를 말해야 하므로."""
+    "추천이 아니다" 를 말해야 하므로.
+
+    Args:
+        body: 검사할 글(꼬리를 뺀 본문이나 카드에서 보이는 글).
+        where: 오류 문구에 적을 산출물 이름.
+
+    Raises:
+        DigestError: 금칙어가 하나라도 있을 때.
+    """
     hits = banned_hits(body)
     if hits:
         raise DigestError(f"{where} 본문에 금칙어 {hits} — 만들지 않는다. 섹터 이름이면 사람이 확인하라")
@@ -475,16 +661,39 @@ def check_compliance(body: str, where: str = "digest.md") -> None:
 
 # ─────────────────────────────────────────────────────────── 카드
 
-def _e(x) -> str:
+def _e(x: Any) -> str:
+    """HTML 이스케이프(따옴표 포함).
+
+    Args:
+        x: 적을 값(문자열로 바꾼다).
+
+    Returns:
+        이스케이프한 문자열.
+    """
     return html.escape(str(x), quote=True)
 
 
-def _sign(v) -> str:
+def _sign(v: float | None) -> str:
+    """금액 부호를 CSS 클래스 이름으로 바꾼다.
+
+    Args:
+        v: 금액(억원). 없거나 0 이면 ``flat``.
+
+    Returns:
+        ``buy``·``sell``·``flat`` 중 하나.
+    """
     return "flat" if not v else ("buy" if v > 0 else "sell")
 
 
 def gap_note(F: dict) -> "str | None":
-    """금액 경고의 뜻 — 글·카드 공통. 표지만 있으면 '분봉 밖' 이 무엇이고 네이버 값이 무엇인지 글 안에서 알 수 없다."""
+    """금액 경고의 뜻 — 글·카드 공통. 표지만 있으면 '분봉 밖' 이 무엇이고 네이버 값이 무엇인지 글 안에서 알 수 없다.
+
+    Args:
+        F: :func:`collect` 의 사실.
+
+    Returns:
+        뜻 풀이 문장. 경고가 없으면 ``None``.
+    """
     naver = any(g["label"].startswith("네이버") for g in F["approx_gap"])
     parts = []
     if F["blocks"]:
@@ -496,7 +705,14 @@ def gap_note(F: dict) -> "str | None":
 
 
 def status_note(F: dict) -> "str | None":
-    """값의 지위 한 줄 — 잠정이면 바뀔 수 있다는 말과 최근 수정 폭, 확정이면 잠정→확정에서 바뀐 칸 수. 카드 어느 판에도 남는다."""
+    """값의 지위 한 줄 — 잠정이면 바뀔 수 있다는 말과 최근 수정 폭, 확정이면 잠정→확정에서 바뀐 칸 수. 카드 어느 판에도 남는다.
+
+    Args:
+        F: :func:`collect` 의 사실.
+
+    Returns:
+        지위 한 줄. 마감 값인데 확정 비교가 없으면(창 밖 재구성) ``None``.
+    """
     if not F["closed"]:
         rl = revision_line(F)
         return "잠정치다 — 다음 거래일 새벽 확정치로 바뀔 수 있다." + (f" {rl}." if rl else "")
@@ -513,6 +729,19 @@ def card_html(F: dict, extreme_cap: "int | None" = CARD_LADDER[0][0], streak: st
 
     ``extreme_cap`` None = 극단·부호 바뀜 칸을 뺀다, ``rank_n`` 0 = 섹터 상·하위 칸을 뺀다, 1 이하면 거래대금 집중 줄도
     뺀다(:data:`CARD_LADDER`).
+
+    Args:
+        F: :func:`collect` 의 사실.
+        extreme_cap: 극단·부호 바뀜 목록 개수. ``None`` 이면 그 칸을 뺀다.
+        streak: 연속 줄 꼴(``full``·``nosector``·``none``).
+        rank_n: 섹터 상·하위 개수. 0 이면 섹터 칸을 뺀다.
+        with_change: 20일 상위 변동 줄을 넣을지.
+
+    Returns:
+        템플릿을 다 채운 카드 HTML.
+
+    Raises:
+        DigestError: 템플릿에 못 채운 ``__KEY__`` 가 남았을 때.
     """
     vmax = max((abs(n["v"]) for n in F["net"] if n["v"] is not None), default=0.0) or 1.0
     net_rows = []
@@ -542,7 +771,15 @@ def card_html(F: dict, extreme_cap: "int | None" = CARD_LADDER[0][0], streak: st
     if rank_n:
         cols = []
         for s in F["sectors"]:
-            def li(rows):
+            def li(rows: list[list[Any]]) -> str:
+                """섹터 상·하위 목록의 ``<li>`` 들.
+
+                Args:
+                    rows: ``[섹터, 금액(억원), 1년 %ile]`` 목록.
+
+                Returns:
+                    이은 ``<li>`` HTML. 비면 `없음` 한 줄.
+                """
                 return "".join(
                     f'<li><i class="dot {_sign(v)}"></i><span class="sn">{_e(n)}</span>'
                     f'<span class="sv">{_e(amt(v))}</span><span class="sp">{_e(pct_tag(p))}</span></li>'
@@ -614,14 +851,28 @@ def card_html(F: dict, extreme_cap: "int | None" = CARD_LADDER[0][0], streak: st
 
 
 def rung_label(rung: tuple) -> str:
-    """판 하나를 사람 말로 — 줄여 다시 찍을 때 stderr 에 적는다."""
+    """판 하나를 사람 말로 — 줄여 다시 찍을 때 stderr 에 적는다.
+
+    Args:
+        rung: :data:`CARD_LADDER` 의 한 판 ``(극단 개수, 연속 줄 꼴, 상·하위 개수, 변동 줄)``.
+
+    Returns:
+        판 설명 문자열.
+    """
     cap, st, rn, ch = rung
     return (("극단 칸 없음" if cap is None else f"극단 목록 {cap}개") + f"·연속 줄 {st}·"
             + (f"상하위 {rn}" if rn else "섹터 칸 없음") + ("" if ch else "·변동 줄 없음"))
 
 
 def card_visible_text(page: str) -> str:
-    """카드에서 사람이 읽는 글 — 스타일·태그를 지우고 고정 꼬리를 뺀다(금칙어 검사용)."""
+    """카드에서 사람이 읽는 글 — 스타일·태그를 지우고 고정 꼬리를 뺀다(금칙어 검사용).
+
+    Args:
+        page: 카드 HTML.
+
+    Returns:
+        태그를 지운 보이는 글.
+    """
     t = re.sub(r"<style.*?</style>|<!--.*?-->", " ", page, flags=re.S)
     t = html.unescape(re.sub(r"<[^>]+>", " ", t))
     for fixed in (DISCLAIMER, SOURCE):
@@ -630,7 +881,11 @@ def card_visible_text(page: str) -> str:
 
 
 def _cached_chromium() -> "str | None":
-    """Playwright 판이 기대하는 브라우저가 없을 때 — 이미 받아 둔 Chromium 중 가장 새 것."""
+    """Playwright 판이 기대하는 브라우저가 없을 때 — 이미 받아 둔 Chromium 중 가장 새 것.
+
+    Returns:
+        Chromium 실행 파일 경로. 받아 둔 것이 없으면 ``None``.
+    """
     root = os.environ.get("PLAYWRIGHT_BROWSERS_PATH") or os.path.expanduser("~/.cache/ms-playwright")
     found = sorted(glob.glob(os.path.join(root, "chromium-*", "chrome-linux*", "chrome")),
                    key=lambda p: int(re.search(r"chromium-(\d+)", p).group(1)))
@@ -656,7 +911,15 @@ CONTENT_EXTENT_JS = """() => {
 
 
 def check_extent(sw: float, sh: float) -> None:
-    """내용 상자 끝(:data:`CONTENT_EXTENT_JS`)이 카드 밖이면 :class:`CardOverflow` — 찍지 않는다."""
+    """내용 상자 끝(:data:`CONTENT_EXTENT_JS`)이 카드 밖이면 :class:`CardOverflow` — 찍지 않는다.
+
+    Args:
+        sw: 내용의 오른쪽 끝(px).
+        sh: 내용의 아래 끝(px, body 아래 여백 포함).
+
+    Raises:
+        CardOverflow: 내용이 :data:`CARD_W` × :data:`CARD_H` 를 넘칠 때.
+    """
     if sh > CARD_H or sw > CARD_W:
         raise CardOverflow(f"카드 내용이 {sw:.0f}×{sh:.0f}px 로 {CARD_W}×{CARD_H} 를 넘친다 — 잘린 카드를 찍지 않는다")
 
@@ -665,6 +928,15 @@ def render_png(html_path: Path, png_path: Path) -> None:
     """카드를 찍는다. 내용이 카드 높이를 넘치면(잘린 채 찍히면) :class:`DigestError`.
 
     네트워크를 쓰지 않는다 — 카드는 외부 자원이 없고(글꼴은 시스템 것), 브라우저를 받지도 않는다.
+
+    Args:
+        html_path: 찍을 카드 HTML 파일.
+        png_path: PNG 를 쓸 경로.
+
+    Raises:
+        ImportError: Playwright 가 없을 때(부른 쪽이 건너뛴다).
+        CardOverflow: 내용이 카드 크기를 넘칠 때.
+        DigestError: Chromium 을 띄우지 못했을 때.
     """
     from playwright.sync_api import sync_playwright      # 없으면 ImportError — 부른 쪽이 건너뛴다
 
@@ -701,7 +973,17 @@ def build(P: dict) -> tuple[dict, str, list[str]]:
     """(사실, 글, 카드 HTML 판들) — 금칙어·길이·꼬리를 다 통과해야 돌려준다. 파일은 쓰지 않는다.
 
     카드 판은 극단 목록 길이·연속 줄 꼴만 다르다(:data:`CARD_LADDER`). 다 미리 검사해 둔다 — 찍다가 넘쳐
-    줄인 판이 검사 없이 나가지 않게."""
+    줄인 판이 검사 없이 나가지 않게.
+
+    Args:
+        P: 리포트 ``payload.json`` 을 읽은 딕셔너리.
+
+    Returns:
+        ``(사실, 글 전문, 카드 HTML 판 목록)`` — 판은 :data:`CARD_LADDER` 순서다.
+
+    Raises:
+        DigestError: 사실이 모자라거나, 길이가 넘치거나, 금칙어가 있거나, 꼬리가 빠졌을 때.
+    """
     F = collect(P)
     body, text = compose(F)
     check_compliance(body, "digest.md")
@@ -718,6 +1000,17 @@ def build(P: dict) -> tuple[dict, str, list[str]]:
 
 
 def main(argv: "list[str] | None" = None) -> int:
+    """CLI — 리포트 폴더에서 다이제스트(md·json·카드 html·png)를 만든다.
+
+    Args:
+        argv: 명령줄 인자. ``None`` 이면 ``sys.argv[1:]`` 이다.
+
+    Returns:
+        종료 코드 — 0 성공, 1 만들지 않음(또는 ``--png require`` 실패), 2 게시된 폴더에 쓰려 했을 때.
+
+    Raises:
+        SystemExit: 인자가 잘못됐을 때(``argparse`` 가 낸다).
+    """
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--dir", required=True, help="리포트 폴더(payload.json 이 있는 곳)")
     ap.add_argument("--out", help="산출물을 쓸 폴더(기본 --dir). 읽기 전용 리포트에서 밖으로 쓸 때")
@@ -733,7 +1026,8 @@ def main(argv: "list[str] | None" = None) -> int:
               "그 기준일을 다시 만들어라(배치는 짓는 폴더 안에서 만든다)", file=sys.stderr)
         return 2
 
-    def clear():
+    def clear() -> None:
+        """출력 폴더의 옛 다이제스트 산출물(:data:`OUTPUTS`)을 지운다."""
         for n in OUTPUTS:
             (out / n).unlink(missing_ok=True)
 

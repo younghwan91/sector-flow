@@ -25,6 +25,7 @@ from __future__ import annotations
 import time
 from collections import Counter
 from datetime import datetime, timedelta, timezone
+from typing import Any, Callable
 
 from ..auth import load_pair
 from .base import VENUE_KRX, Capability, NoListing, Settings, iso8, opt_int, sd_row, walk_back
@@ -75,9 +76,19 @@ LIVE_KEY_WARNING = ("⚠️ 한국투자 FHPTJ04160001 은 모의투자를 지�
                     "이 도구는 시세·수급 조회만 부른다(주문 경로는 허용 목록에 없다).")
 
 
-def flow_rows(code: str, rows: list[dict], start: str, end: str) -> list[dict]:
-    """``output2`` 행 → 수급 행(``start``~``end``, YYYY-MM-DD). 같은 날이 두 번 오면(쪽이 겹치면) 처음 것."""
-    out: dict[str, dict] = {}
+def flow_rows(code: str, rows: list[dict[str, Any]], start: str, end: str) -> list[dict[str, Any]]:
+    """``output2`` 행 → 수급 행(``start``~``end``, YYYY-MM-DD). 같은 날이 두 번 오면(쪽이 겹치면) 처음 것.
+
+    Args:
+        code: 6자리 종목코드.
+        rows: KIS 응답 ``output2`` 행들.
+        start: 첫날(YYYY-MM-DD).
+        end: 끝날(YYYY-MM-DD).
+
+    Returns:
+        날짜 내림차순 수급 행 목록. 종가는 절댓값, 등락률은 None, 주체 칸은 순매매 수량(주).
+    """
+    out: dict[str, dict[str, Any]] = {}
     for r in rows:
         dt = str(r.get("stck_bsop_date", "")).strip()
         if len(dt) != 8 or not dt.isdigit():
@@ -92,7 +103,16 @@ def flow_rows(code: str, rows: list[dict], start: str, end: str) -> list[dict]:
     return [out[d] for d in sorted(out, reverse=True)]
 
 
-def _expiry(data: dict, wall: float) -> "float | None":
+def _expiry(data: dict[str, Any], wall: float) -> "float | None":
+    """토큰 응답의 만료 시각 — ``access_token_token_expired``(KST)를 먼저, 못 읽으면 ``wall + expires_in``.
+
+    Args:
+        data: 토큰 발급 응답.
+        wall: 지금 벽시계(epoch 초).
+
+    Returns:
+        만료 시각(epoch 초). 둘 다 못 읽으면 None.
+    """
     s = str(data.get("access_token_token_expired") or "").strip()
     if s:
         try:
@@ -106,7 +126,16 @@ def _expiry(data: dict, wall: float) -> "float | None":
 
 
 class KisBroker:
-    """KIS REST 세션 하나(토큰 하나)."""
+    """KIS REST 세션 하나(토큰 하나).
+
+    Attributes:
+        name: 어댑터 이름 ``"kis"``.
+        capability: :data:`CAPABILITY`.
+        list_label: 종목 목록 요청이 없어 ``"-"``.
+        flow_label: 수급 TR(:data:`FLOW_TR`).
+        lists_stocks: 전 종목 목록 REST 가 없다(False).
+        http: 전송 회계를 맡은 HTTP 세션.
+    """
 
     name = NAME
     capability = CAPABILITY
@@ -115,33 +144,72 @@ class KisBroker:
     #: 전 종목 목록 REST 가 없다 — ``run.py`` 가 저장된 ``stocks`` 를 쓴다.
     lists_stocks = False
 
-    def __init__(self, app_key: str, app_secret: str, http: HttpSession, *, wall=None):
+    def __init__(self, app_key: str, app_secret: str, http: HttpSession, *,
+                 wall: "Callable[[], float] | None" = None) -> None:
+        """어댑터를 만든다. 토큰은 첫 요청 때 받는다.
+
+        Args:
+            app_key: 앱키.
+            app_secret: 앱 시크릿.
+            http: HTTP 세션.
+            wall: 벽시계(epoch 초). None 이면 ``time.time``.
+        """
         self._key, self._secret, self.http = app_key, app_secret, http
         self._wall = wall or time.time
         self._token: "str | None" = None
         self._expires: "float | None" = None
 
     def __repr__(self) -> str:
+        """키·토큰 없이 요청 수만 적는다.
+
+        Returns:
+            ``KisBroker(calls=<수>)``.
+        """
         return f"KisBroker(calls={self.total_calls})"
 
     @property
-    def calls(self) -> Counter:
+    def calls(self) -> Counter[str]:
+        """요청 칸 이름별 요청 수.
+
+        Returns:
+            HTTP 세션의 ``calls``.
+        """
         return self.http.calls
 
     @property
-    def retries(self) -> Counter:
+    def retries(self) -> Counter[str]:
+        """요청 칸 이름별 재시도 수.
+
+        Returns:
+            HTTP 세션의 ``retries``.
+        """
         return self.http.retries
 
     @property
     def reissues(self) -> int:
+        """토큰을 다시 받은 횟수.
+
+        Returns:
+            HTTP 세션의 ``reissues``.
+        """
         return self.http.reissues
 
     @property
     def total_calls(self) -> int:
+        """이 세션의 요청 수 합(토큰 발급 포함).
+
+        Returns:
+            HTTP 세션의 ``total_calls``.
+        """
         return self.http.total_calls
 
     # ── 토큰 ──────────────────────────────────────────────────────────────
     def _issue(self) -> None:
+        """토큰을 받아 두고 메시지에서 가리며 만료 시각을 적는다.
+
+        Raises:
+            BrokerError: 발급 응답이 200 이 아니거나 토큰이 없을 때.
+        """
         status, _, data = self.http.send("POST", TOKEN_PATH, {"content-type": "application/json; charset=utf-8"},
                                          {"grant_type": "client_credentials", "appkey": self._key,
                                           "appsecret": self._secret}, what="token")
@@ -154,12 +222,32 @@ class KisBroker:
         self._expires = _expiry(data, self._wall())
 
     def _valid_token(self) -> str:
+        """쓸 수 있는 토큰 — 없거나 만료 5분 전이면 새로 받는다.
+
+        Returns:
+            접근 토큰.
+
+        Raises:
+            BrokerError: 토큰 발급에 실패했을 때.
+        """
         if self._token is None or (self._expires is not None and self._wall() >= self._expires - EXPIRY_MARGIN_S):
             self._issue()
         assert self._token is not None
         return self._token
 
-    def _get(self, params: dict, tr_cont: str) -> "tuple[dict, dict]":
+    def _get(self, params: dict[str, str], tr_cont: str) -> "tuple[dict[str, Any], dict[str, str]]":
+        """수급 TR 한 번 — 무효 토큰 응답이면 토큰을 한 번 다시 받아 되풀이한다.
+
+        Args:
+            params: 쿼리 인자(``FID_*``).
+            tr_cont: 요청 헤더 ``tr_cont``(첫 쪽 ``""``, 연속 ``"N"``).
+
+        Returns:
+            (응답 본문, 응답 머리).
+
+        Raises:
+            BrokerError: 응답이 200 이 아니거나 ``rt_cd`` 가 ``"0"`` 이 아닐 때.
+        """
         refreshed = False
         while True:
             headers = {"content-type": "application/json; charset=utf-8",
@@ -179,12 +267,41 @@ class KisBroker:
             return data, rh
 
     # ── 어댑터 ────────────────────────────────────────────────────────────
-    def universe(self) -> list[dict]:
+    def universe(self) -> list[dict[str, Any]]:
+        """전 종목 목록 REST 가 없다.
+
+        Raises:
+            NoListing: 늘.
+        """
         raise NoListing("한국투자는 전 종목 목록 REST 가 없다 — 저장된 stocks 를 쓴다")
 
     def investor_daily(self, code: str, start: str, end: str, *, days: "int | None" = None,
-                       info: "dict | None" = None) -> list[dict]:
-        def fetch(anchor: str, cont):
+                       info: "dict[str, Any] | None" = None) -> list[dict[str, Any]]:
+        """``FHPTJ04160001`` 을 ``end`` 부터 과거로 ``start`` 까지 이어 받는다(:func:`.base.walk_back`).
+
+        Args:
+            code: 6자리 종목코드.
+            start: 첫날(YYYY-MM-DD).
+            end: 끝날(YYYY-MM-DD).
+            days: 구간의 거래일 수 힌트.
+            info: 주면 ``pages``·``more`` 를 채운다.
+
+        Returns:
+            날짜 내림차순 수급 행 목록.
+
+        Raises:
+            BrokerError: 응답 오류일 때.
+        """
+        def fetch(anchor: str, cont: "bool | None") -> "tuple[list[dict[str, Any]], list[str], bool | None]":
+            """한 쪽 — ``anchor`` 기준일부터 과거로.
+
+            Args:
+                anchor: 기준일(YYYYMMDD).
+                cont: 서버 연속조회 중이면 True.
+
+            Returns:
+                (``output2`` 행, 그 날짜들, 서버가 더 준다면 True 아니면 None).
+            """
             params = {"FID_COND_MRKT_DIV_CODE": MARKET_DIV, "FID_INPUT_ISCD": code, "FID_INPUT_DATE_1": anchor,
                       "FID_ORG_ADJ_PRC": "", "FID_ETC_CLS_CODE": ""}
             data, rh = self._get(params, "N" if cont else "")
@@ -198,6 +315,17 @@ class KisBroker:
 
 
 def make(s: Settings) -> KisBroker:
+    """설정 → 한국투자 어댑터. 실전 키 경고를 먼저 알린다.
+
+    Args:
+        s: 어댑터 설정. ``rate`` 는 초당 18건을 넘지 않게 자른다.
+
+    Returns:
+        한국투자 어댑터.
+
+    Raises:
+        MissingKeys: ``KIS_APP_KEY``·``KIS_APP_SECRET`` 가 없을 때.
+    """
     key, secret = load_pair(s.env_file, KEY_ENV, SECRET_ENV)
     rate = DEFAULT_RATE if s.rate is None else min(s.rate, float(LIMITS[0][0]))
     if s.notice is not None:

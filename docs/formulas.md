@@ -51,7 +51,7 @@
 | `sw-flow` (`flow_view.py`) | `numbers.html` 의 JSON 을 읽어 섹터 표·종목 목록·전 종목 화면을 그린다. 주체 투영·종목 파생량·종목 선정은 여기서 낸다 | 터미널 |
 | `sw-ledger` (`ledger_view.py`) | `payload.json` 을 직접 읽는다(`sector_numbers` 를 거치지 않는다). 원장·전개·동시성·한계 | 터미널 |
 
-출처 — `scripts/sector_numbers.py:294`(`build`), `src/sectorflow/tui/ledger_view.py:121`(`load`), `scripts/daily_report.sh:364-366`.
+출처 — `scripts/sector_numbers.py:403`(`build`), `src/sectorflow/tui/ledger_view.py:121`(`load`), `scripts/daily_report.sh:364-366`.
 두 앱은 같은 폴더를 본다. 같은 (시장, 섹터, 구간)에 대해 두 화면이 다른 수를 말하면 정의가 갈린 것이지 데이터가 다른 것이 아니다.
 
 ### 0.2 기호
@@ -124,8 +124,8 @@ DB(`supply_demand`)는 주체별 순매매 **수량**만 준다. 금액은 그�
 
 **(1)** $\quad f^A_{c,i} = q^A_{c,i}\times|P_{c,i}|\,/\,10^8$ [억원]
 
-`scripts/sector_flow.py:116-117` · 종가 절댓값 `scripts/sector_flow.py:105`(DB 가 상하한 표시를 음수 부호로 싣는 경우가 있다) ·
-`EOK = 1e8` `scripts/sector_flow.py:46`. $P$ 는 `supply_demand.close`(키움, 원 종가)다.
+`scripts/sector_flow.py:139-140` · 종가 절댓값 `scripts/sector_flow.py:128`(DB 가 상하한 표시를 음수 부호로 싣는 경우가 있다) ·
+`EOK = 1e8` `scripts/sector_flow.py:50`. $P$ 는 `supply_demand.close`(키움, 원 종가)다.
 
 이 근사가 문서 전체의 하한이다. 참값은 주체별 체결가 합이고 VWAP 환산도 근사다. 방향과 상대 크기를 보는 값이지 원 단위 정확도를 주장하지 않는다
 (지표 검증 Q3b: 거래소는 안정, 코스닥은 48일 중 71% 만 상대차 중앙 5% 이내). 시장 합계는 `supply_demand` 에 있는 종목만의 합이다 — 우선주·리츠 등 139코드가 없다.
@@ -156,25 +156,25 @@ $V$ 는 통합 세션 VWAP 다. 5% 를 넘으면 화면·웹이 `종가·VWAP �
 
 **(2)** $\quad f^A_{m,s,i} = \sum_{c\in(m,s)} f^A_{c,i}$
 
-`scripts/sector_flow.py:388-397`. 섹터가 비어 있는 종목은 `(미분류)` 로 묶인다(`scripts/sector_flow.py:106`).
-기관 세부 6개(금투·보험·투신·은행·연기금·사모)도 같은 식으로 환산해 `detail` 에 싣는다(`scripts/sector_flow.py:118-119`, `scripts/sector_flow.py:399-408`).
-`natn`(국가)은 90일 내내 0 이라 뺐다(`scripts/sector_flow.py:61-63`).
+`scripts/sector_flow.py:526-535`. 섹터가 비어 있는 종목은 `(미분류)` 로 묶인다(`scripts/sector_flow.py:129`).
+기관 세부 6개(금투·보험·투신·은행·연기금·사모)도 같은 식으로 환산해 `detail` 에 싣는다(`scripts/sector_flow.py:141-142`, `scripts/sector_flow.py:537-546`).
+`natn`(국가)은 90일 내내 0 이라 뺐다(`scripts/sector_flow.py:65-67`).
 
 ### 1.2 거래대금
 
 **(3)** $\quad tv_{c,i} = Q_{c,i}\times|P_{c,i}|\,/\,10^8,\quad Q=$ `acc_trde_qty`
 
-`scripts/sector_flow.py:120`. `daily_bars.trade_value` 가 아니라 **수급 표의 누적 거래량 × 수급 표의 종가**다. 섹터 합은 (2)와 같다.
+`scripts/sector_flow.py:143`. `daily_bars.trade_value` 가 아니라 **수급 표의 누적 거래량 × 수급 표의 종가**다. 섹터 합은 (2)와 같다.
 
 ### 1.3 종목 일별 수익률 — 조정 종가 비
 
 **(4)** $\quad r_{c,i} = \left(\dfrac{P^{adj}_{c,i}}{P^{adj}_{c,\,\text{직전}}}-1\right)\times100$ [%]
 
-`adjusted_returns` `scripts/sector_flow.py:225-251`(직전 거래일 종가 확보 `scripts/sector_flow.py:240`, 비율 `scripts/sector_flow.py:248`).
+`adjusted_returns` `scripts/sector_flow.py:299-333`(직전 거래일 종가 확보 `scripts/sector_flow.py:322`, 비율 `scripts/sector_flow.py:330`).
 $P^{adj}$ 는 `daily_bars_adjusted.close`, "직전" 은 그 종목의 바로 앞 조정 종가 행이다. 분할·병합은 그 표에서 백조정돼 있다.
 
 - **그날 조정 종가가 없으면 $r=$ NaN** 이다 — 0 으로 채우지 않는다. 완전성 관문이 기준일 조정 종가 커버리지 97% 를
-  요구한다(`scripts/completeness_gate.py:56`(`MIN_COVERAGE`)).
+  요구한다(`scripts/completeness_gate.py:57`(`MIN_COVERAGE`)).
 - 예전엔 `supply_demand.flu_rt / 100` 을 썼다. 2026-09-14 부터 `flu_rt` 의 분자는 애프터마켓 포함 종가, 기준가는 전일 정규장
   종가라 이어 곱할 수 없다(20일 섹터 수익률 차 중앙 1.9%p, 최대 8.9%p).
 - **세션.** 2026-09-14 부터 `daily_bars(_adjusted)` 의 종가는 KRX 애프터마켓(16:00~20:00) 포함 통합값이다(quant-airflow
@@ -184,27 +184,27 @@ $P^{adj}$ 는 `daily_bars_adjusted.close`, "직전" 은 그 종목의 바로 앞
   15:30)와 같은 날 갈린다 — 11-06 거래소 자체 바구니 −4.37% vs 코스피 −6.02%. 정규장 종가(`regular_close`)로 다시 재면 0.01%p
   안에서 맞고, 09-14 전 차이는 ~0.01%p, 뒤로는 평균 ~0.8%p·최대 2.3%p 다. 화면·웹은 수익률에 `~20시`(통합 종가) 라벨을 달고
   첫 화면·오늘 패널에 `KRX 지수(정규장)` 를 나란히 적는다(§2.18). 09-14 이전 날이 섞인 긴 구간은 그 날들만 정규장 종가다.
-- 단위 함정: $r$ 은 **퍼센트**다. $1+r$ 을 곱하면 하루 +2.5% 가 +250% 가 된다(`scripts/sector_flow.py:469-471`).
+- 단위 함정: $r$ 은 **퍼센트**다. $1+r$ 을 곱하면 하루 +2.5% 가 +250% 가 된다(`scripts/sector_flow.py:616-618`).
 
 ### 1.4 시가총액
 
 **(5)** $\quad \mathrm{cap}_{c,i} = |P^{raw}_{c,i}|\times S_{c,\sigma(i)}\times\exp\big(\Gamma_c(i)-\Gamma_c(\sigma(i))\big)\,/\,10^8$ [억원]
 
-`market_cap_asof_bulk` `src/sectorflow/storage.py:372-466`.
+`market_cap_asof_bulk` `src/sectorflow/storage.py:432-549`.
 
-- $P^{raw}$ — `supply_demand.close`(키움, 원 종가), 없거나 0 이하면 `daily_bars_raw.close`(`src/sectorflow/storage.py:410-412`,
-  `src/sectorflow/storage.py:428-429`). **`daily_bars`(수정주가)는 쓰지 않는다** — 뒤에 병합이 있으면 과거 가격이 배수로 커진다.
-- $S_{c,\sigma(i)}$ — `shares_outstanding_history` 에서 $i$ 이하 최신 행, $\sigma(i)$ 는 그 행의 날짜(앞을 보지 않는다, `src/sectorflow/storage.py:435-436`).
+- $P^{raw}$ — `supply_demand.close`(키움, 원 종가), 없거나 0 이하면 `daily_bars_raw.close`(`src/sectorflow/storage.py:485-487`,
+  `src/sectorflow/storage.py:503-504`). **`daily_bars`(수정주가)는 쓰지 않는다** — 뒤에 병합이 있으면 과거 가격이 배수로 커진다.
+- $S_{c,\sigma(i)}$ — `shares_outstanding_history` 에서 $i$ 이하 최신 행, $\sigma(i)$ 는 그 행의 날짜(앞을 보지 않는다, `src/sectorflow/storage.py:510-511`).
 - $\Gamma_c(x)=\sum_{e\le x}-\ln(1+u_e/100)$, $u_e$ 는 이벤트 $e$ 의 `corporate_actions.upd_rt` — 스냅샷 **뒤** 분할(8)·병합(16)·감자(64) 만큼 주식수를
-  다시 센다(`SHARE_EVENTS` `src/sectorflow/storage.py:318`, 누적 `src/sectorflow/storage.py:450`, 배율 `src/sectorflow/storage.py:458-460`).
+  다시 센다(`SHARE_EVENTS` `src/sectorflow/storage.py:370`, 누적 `src/sectorflow/storage.py:525`, 배율 `src/sectorflow/storage.py:541-543`).
   078130(2026-05-20 10:1 병합)의 6월 시총이 4.5조로 나오던 것이 4,515억이 됐다.
-- **권리락(256)은 넣지 않고 표지를 단다**(`rights_pending` `src/sectorflow/storage.py:328-374`). 가격은 권리락일에 내려가지만 신주는 신주상장일에야
+- **권리락(256)은 넣지 않고 표지를 단다**(`rights_pending` `src/sectorflow/storage.py:380-434`). 가격은 권리락일에 내려가지만 신주는 신주상장일에야
   상장주식수가 된다 — 2026-07-15 뒤 −20% 이하 권리락에서 주식수가 따라온 12건의 지연은 중앙 26일(11~63일), 7일 안 0건이다. 그동안 시총은 작게, 시총대비는 크게
   ($1/(1+u_e/100)$ 배 안쪽, 최대 약 2배) 나온다. 값을 고치지 않는 이유: (a) 그 시점 상장주식수는 정말 옛 값이다 — 네이버도 그렇게 잰다(11-09 조회 MH에탄올·알파칩스·
   코나아이·이렘의 시총 ÷ 종가 = 옛 주식수). (b) `upd_rt` 는 유상·무상이 섞인 가격 배율이라 주식수 배율이 아니다 — 그 12건 중 4건이 10% 넘게 어긋났고(SK디앤디 예측 1.47배, 실제 3.4배)
   엘앤씨바이오 ×1.99(약 1.29조)는 네이버 7,345억과 멀다. 표지 조건: 권리락 $u_e\le-10$%, 100일 안, 기준일 주식수 < 직전 주식수 × 1.05. 페이로드 `names[c]["cap_pending"]`,
   화면은 종목 칸의 `!`(`CAP_PENDING_MARK` `src/sectorflow/tui/flow_view.py:278`)와 섹터 글(`cap_pending_note`). 섹터 시총 $C_s$ 도 그 종목만큼 작다. 검증기 F 층이 DB 에서 다시 고른다.
-- 가격이나 주식수가 없으면 NaN. 주식수 0 이하도 NaN(`src/sectorflow/storage.py:464`).
+- 가격이나 주식수가 없으면 NaN. 주식수 0 이하도 NaN(`src/sectorflow/storage.py:547`).
 
 세 가지 시총이 다른 용도로 쓰인다. 섞지 않는다.
 
@@ -214,8 +214,8 @@ $P^{adj}$ 는 `daily_bars_adjusted.close`, "직전" 은 그 종목의 바로 앞
 | $C_c$ (종목 시총) | 페이로드 기준일의 그 종목 시총 | 시총대비·시총 열(§3.8) |
 | $C_{c,i-1}$ (전일 시총) | 종목별 일별 시총의 1일 지연 | 섹터 수익률의 가중치(§2.6) |
 
-`sector_cap` `scripts/sector_flow.py:312-330` · `attach_daily_cap` `scripts/sector_flow.py:254-266`(`cap_lag` `scripts/sector_flow.py:265`) ·
-페이로드 `cap` `scripts/sector_flow.py:512-514`(`caps`) · `names[c]["cap"]` `scripts/sector_flow.py:446`.
+`sector_cap` `scripts/sector_flow.py:420-447` · `attach_daily_cap` `scripts/sector_flow.py:336-355`(`cap_lag` `scripts/sector_flow.py:354`) ·
+페이로드 `cap` `scripts/sector_flow.py:688-690`(`caps`) · `names[c]["cap"]` `scripts/sector_flow.py:593`.
 블록은 언제나 페이로드 기준일에서 끝나므로(§2.1) $C_s$ 는 곧 **구간말** 시총이다.
 
 전일 시총으로 가중하는 이유: 같은 날 거래대금이나 같은 날 시총으로 가중하면 그날 급등한 종목이 가중치도 커서 섹터 수익률이
@@ -225,8 +225,8 @@ $P^{adj}$ 는 `daily_bars_adjusted.close`, "직전" 은 그 종목의 바로 앞
 
 **(6)** `read_supply_demand(..., sources=("kiwoom",), allow_individual_survivorship=True, require_delisted=False)`
 
-`scripts/sector_flow.py:90-98`. 개인과 기관 세부는 키움에만 있다. 소스를 안 좁히면 지표마다 유니버스가 달라진다. 대가는
-생존편향이다(§7.4). 종목 메타는 `stocks`(현재 상장 마스터)와 inner join 한다(`scripts/sector_flow.py:101-102`).
+`scripts/sector_flow.py:113-121`. 개인과 기관 세부는 키움에만 있다. 소스를 안 좁히면 지표마다 유니버스가 달라진다. 대가는
+생존편향이다(§7.4). 종목 메타는 `stocks`(현재 상장 마스터)와 inner join 한다(`scripts/sector_flow.py:124-125`).
 
 **유니버스는 보통주 마스터다.** `stocks` 는 `kind = 'A'` 만 담는다 — 우선주·리츠·인프라펀드 등은 `stocks`·`supply_demand`·`daily_bars`
 어디에도 없어 모든 화면과 시장 합계에서 빠진다. 2026-11-06 기준 139종목(거래소 137·코스닥 2), 시총 약 160조(삼성전자우 약 125조),
@@ -247,7 +247,7 @@ $P^{adj}$ 는 `daily_bars_adjusted.close`, "직전" 은 그 종목의 바로 앞
 
 **(8)** $\quad \nu^{W}_c[\mathrm{ret}] = \Big(\prod_{i=N-W}^{N-1}(1+r_{c,i}/100)-1\Big)\times100$ [%]
 
-`scripts/sector_flow.py:459-478`(기하 누적 `scripts/sector_flow.py:472-473`) · `NAME_WINDOWS` `scripts/sector_flow.py:54`.
+`scripts/sector_flow.py:606-625`(기하 누적 `scripts/sector_flow.py:619-620`) · `NAME_WINDOWS` `scripts/sector_flow.py:58`.
 **결측일($r$=NaN)은 1 배로 본다**(그날 0%). 조정 종가가 하루 비어도 다음 유효일의 수익률이 직전 유효 종가에서 재므로 구간
 누적은 보존된다. 그 구간에 한 번도 거래가 없으면 그 창의 키 자체가 없다 — 이것이 §2.13·§3.1 의 "그 구간에 거래된 종목" 이다.
 
@@ -277,22 +277,22 @@ $P^{adj}$ 는 `daily_bars_adjusted.close`, "직전" 은 그 종목의 바로 앞
 
 **(9)** $\quad i_0 = N-W,\quad i_1 = N-1,\quad W\in\{5,20,60,120\}$ (화면은 1 도 — 블록이 아니라 `today` 에서, §2.19)
 
-`scripts/sector_numbers.py:307-310` · `WINDOWS` `scripts/sector_numbers.py:22`. $W>N$ 인 창은 만들지 않는다. 시장은 `전체`(모든
-시장의 합)와 시장별 단독이고 블록 키는 `"{창}|{시장}"` 이다(`scripts/sector_numbers.py:311-312`, `scripts/sector_numbers.py:473`).
+`scripts/sector_numbers.py:426-429` · `WINDOWS` `scripts/sector_numbers.py:23`. $W>N$ 인 창은 만들지 않는다. 시장은 `전체`(모든
+시장의 합)와 시장별 단독이고 블록 키는 `"{창}|{시장}"` 이다(`scripts/sector_numbers.py:430-431`, `scripts/sector_numbers.py:598`).
 그 시장에 종목이 하나도 없는 섹터 행(종목 수 0, 시총 0)은 화면에서 뺀다(`absent_row` `src/sectorflow/tui/flow_view.py:145-153`).
 
 ### 2.2 임펄스[억]
 
 **(10)** $\quad F^A_s = \sum_{m\in M}\sum_{i=i_0}^{i_1} f^A_{m,s,i}$ [억원]
 
-블록 생성 `scripts/sector_numbers.py:134-140`(`agg` 의 `s()`) · 주체 투영 `src/sectorflow/tui/flow_view.py:518-521` · 열 `src/sectorflow/tui/flow_view.py:2184`.
+블록 생성 `scripts/sector_numbers.py:178-206`(`agg` 의 `s()`) · 주체 투영 `src/sectorflow/tui/flow_view.py:518-521` · 열 `src/sectorflow/tui/flow_view.py:2184`.
 부호를 명시하고 천단위 구분을 넣은 정수로 적는다(`def fmt_amt` `src/sectorflow/tui/flow_view.py:248-251`).
 
 ### 2.3 가속[%p]
 
 **(11)** $\quad a^A_s = F^A_s / C_s \times 100$ [%p]
 
-블록 `scripts/sector_numbers.py:170` · 화면 `src/sectorflow/tui/flow_view.py:522` · 열 `src/sectorflow/tui/flow_view.py:2183`.
+블록 `scripts/sector_numbers.py:236` · 화면 `src/sectorflow/tui/flow_view.py:522` · 열 `src/sectorflow/tui/flow_view.py:2183`.
 금액만 보면 대형 섹터가 늘 이기므로 "어디로 쏠렸나" 는 규모로 정규화된 이쪽이 정직하다. 그래서 **기본 정렬이 가속**이다
 (`SORTS` 첫 항목 `src/sectorflow/tui/flow_view.py:162`(`SORTS`)). $C_s=0$ 이면 블록과 화면 모두 결측이고, 그런 행은 `absent_row` 로 빠진다.
 웹 뷰어도 같다 — 시총이 없는 (시장, 섹터)의 %p(랭킹 막대·전체 표 '기관 가속'·히트맵·누적 추이)는 0 이 아니라 결측(`—`)이고 정렬에서 맨 뒤다
@@ -308,8 +308,8 @@ $P^{adj}$ 는 `daily_bars_adjusted.close`, "직전" 은 그 종목의 바로 앞
 
 **(13)** $\quad \text{pct} = 100\times\dfrac{\#\{j: S_j<S_{\text{last}}\} + \tfrac12\big(\#\{j:S_j=S_{\text{last}}\}-1\big)}{|S|-1}$
 
-`rolling_pct` `scripts/sector_numbers.py:77-101` · `PCT_LOOKBACK = 260` `scripts/sector_numbers.py:61` · 주체별로 따로 싣는다
-`scripts/sector_numbers.py:323-331` · 열 `src/sectorflow/tui/flow_view.py:2186-2187`. 동률은 중간순위다. $W>n$ 이거나 $|S|<2$ 면 결측.
+`rolling_pct` `scripts/sector_numbers.py:99-130` · `PCT_LOOKBACK = LOOKBACK_DAYS` `scripts/sector_numbers.py:73`(260, `sectorflow.basis`) · 주체별로 따로 싣는다
+`scripts/sector_numbers.py:442-450` · 열 `src/sectorflow/tui/flow_view.py:2186-2187`. 동률은 중간순위다. $W>n$ 이거나 $|S|<2$ 면 결측.
 z-점수를 안 쓰는 이유: 창이 겹쳐 자기상관이 크고 260일 안의 비겹침 20일 창은 13개뿐이다.
 
 ### 2.5 추이[8]
@@ -318,7 +318,7 @@ z-점수를 안 쓰는 이유: 창이 겹쳐 자기상관이 크고 260일 안�
 
 **(14)** $\quad g_j = \sum_{u=i_0+\lfloor jn/k\rfloor}^{i_0+\lfloor (j+1)n/k\rfloor-1} f^A_{s,u},\quad n=i_1-i_0+1,\ k=\min(8,n)$
 
-`spark_segs` `scripts/sector_numbers.py:104-119` · `SPARK_SEGS = 8` `scripts/sector_numbers.py:58`. 조각 합의 총합이 임펄스와 정확히 같다.
+`spark_segs` `scripts/sector_numbers.py:133-157` · `SPARK_SEGS = 8` `scripts/sector_numbers.py:70`. 조각 합의 총합이 임펄스와 정확히 같다.
 
 (ii) 화면 단계에서 누적해 4단계 브라유(`⣀⣤⣶⣿`)로 그린다.
 
@@ -336,11 +336,11 @@ z-점수를 안 쓰는 이유: 창이 겹쳐 자기상관이 크고 260일 안�
 
 **(17)** $\quad \Delta v_s = \Big(\prod_{i=i_0}^{i_1}\big(1+\bar r_{s,i}/100\big)-1\Big)\times100$ [%], 여기서 $\bar r_{s,i}$ 는 고른 시장들의 가중합 $\sum_m w_{m,s,i}\bar r_{m,s,i}/\sum_m w_{m,s,i}$
 
-일별 가중평균 `scripts/sector_flow.py:522-531`(유효 종목만 `scripts/sector_flow.py:528`) · 구간 기하누적 `scripts/sector_numbers.py:149-162` ·
+일별 가중평균 `scripts/sector_flow.py:698-707`(유효 종목만 `scripts/sector_flow.py:704`) · 구간 기하누적 `scripts/sector_numbers.py:215-228` ·
 열 `src/sectorflow/tui/flow_view.py:2189`.
 
 - **수익률이 없는 종목은 분자에서도 가중치에서도 뺀다.** 남기면 평균이 0 쪽으로 끌린다.
-- 그날 유효 가중합이 0 이면 그날 기여는 0(1 배)이다. 구간 안에 한 번도 유효하지 않았으면 $\Delta v$ 는 결측이다(`scripts/sector_numbers.py:172`).
+- 그날 유효 가중합이 0 이면 그날 기여는 0(1 배)이다. 구간 안에 한 번도 유효하지 않았으면 $\Delta v$ 는 결측이다(`scripts/sector_numbers.py:238`).
 - KRX 업종지수를 버린 이유: 분자(자금)·분모(시총)는 `stocks.sector` 바구니인데 수익률만 다른 바구니면 짝이 어긋난다(부동산 20일
   업종지수 +6.0% vs 자체 바구니 +74.9%). 페이로드의 `iret` 은 대조용으로만 실린다.
 
@@ -354,29 +354,29 @@ z-점수를 안 쓰는 이유: 창이 겹쳐 자기상관이 크고 260일 안�
 
 **(20)** $\quad t=k/\mathrm{se}(k),\quad \mathrm{se}(k)=\sqrt{\dfrac{\mathrm{SSE}/(n-2)}{\sum_{\mathcal U}(\alpha_s-\bar\alpha)^2}},\quad n=|\mathcal U|$
 
-`scripts/sector_numbers.py:358-373`(표본 `scripts/sector_numbers.py:358`) · 블록에 저장 `scripts/sector_numbers.py:473-477`(k·b 소수 3자리, t 2자리) ·
+`scripts/sector_numbers.py:477-492`(표본 `scripts/sector_numbers.py:477`) · 블록에 저장 `scripts/sector_numbers.py:598-602`(k·b 소수 3자리, t 2자리) ·
 헤더 `block_meta` `src/sectorflow/tui/flow_view.py:675-687`.
 
 - **얇은 섹터(종목 10개 미만, §2.13)는 적합에서 뺀다.** 한두 종목의 등락이 섹터 수익률이 되는 점이 큰 지렛대를 가져 k 의 부호를
   바꾼 날이 있었다(2026-10-15 20|전체: 포함 −0.59 · 제외 +14.42).
-- $n\le2$ 면 $k=b=t=0$ 이다(`scripts/sector_numbers.py:372-373`). 그때 $x=-\Delta v$, U·ẍ 는 결측이 된다.
+- $n\le2$ 면 $k=b=t=0$ 이다(`scripts/sector_numbers.py:491-492`). 그때 $x=-\Delta v$, U·ẍ 는 결측이 된다.
 - 원점통과 회귀를 안 쓰는 이유: 절편이 없으면 시장 전체 드리프트가 전부 잔차로 밀려 부호가 장세를 따라간다.
 
 **(21)** $\quad \widehat{\Delta v}_s = k\,\alpha_s + b$ [%]
 
-`scripts/sector_numbers.py:378`. 예상Δv 는 표의 열이 아니다 — 미실현의 중간항이고 도움말에만 있다.
+`scripts/sector_numbers.py:497`. 예상Δv 는 표의 열이 아니다 — 미실현의 중간항이고 도움말에만 있다.
 
 $k$ 를 상수처럼 읽지 마라. 블록마다 다시 적합되고 창이 바뀌면 값도 t 도 바뀐다. 소스 주석에 남은 $k$ 예시
-(`scripts/sector_numbers.py:479`)는 다른 날의 값이다. 오늘의 $k$·$t$ 는 화면 헤더에 찍힌다.
+(`scripts/sector_numbers.py:604`)는 다른 날의 값이다. 오늘의 $k$·$t$ 는 화면 헤더에 찍힌다.
 
 ### 2.8 미실현[%p]
 
 **(22)** $\quad x_s = \widehat{\Delta v}_s - \Delta v_s$ [%p]
 
-`scripts/sector_numbers.py:379` · 열 `src/sectorflow/tui/flow_view.py:2195`(소수 1자리). $x>0$ 은 "그 유입이면 갔어야 할 만큼에서 덜 간 폭",
+`scripts/sector_numbers.py:498` · 열 `src/sectorflow/tui/flow_view.py:2195`(소수 1자리). $x>0$ 은 "그 유입이면 갔어야 할 만큼에서 덜 간 폭",
 $x<0$ 은 "이미 더 갔다" 다. OLS 잔차의 부호 반전이라 **적합 표본 $\mathcal U$ 안에서** 합이 0 이다. 얇은 섹터에도 같은 직선으로
 $x$ 를 내지만 그 값은 $\sum=0$ 에 들지 않는다. $\Delta v$ 나 $C$ 가 없는 섹터는 $\alpha,\widehat{\Delta v},x,U$ 가 전부 결측이다
-(`scripts/sector_numbers.py:375`, `scripts/sector_numbers.py:399`).
+(`scripts/sector_numbers.py:494`, `scripts/sector_numbers.py:518`).
 
 ### 2.9 (지움) 포텐셜[½kx²]
 
@@ -393,14 +393,14 @@ $x$ 를 내지만 그 값은 $\sum=0$ 에 들지 않는다. $\Delta v$ 나 $C$ �
 
 **(26)** $\quad \dot x=-\dfrac{x_3-x_1}{2\Delta}$ [%p/일], $\quad \ddot x=-\dfrac{x_3-2x_2+x_1}{\Delta^2}$ [%p/일²]
 
-`release` `scripts/sector_numbers.py:228-260` · 대입 `scripts/sector_numbers.py:401-409` · 열 `src/sectorflow/tui/flow_view.py:2196`(소수 3자리).
+`release` `scripts/sector_numbers.py:317-360` · 대입 `scripts/sector_numbers.py:520-528` · 열 `src/sectorflow/tui/flow_view.py:2196`(소수 3자리).
 $\dot x$ 는 페이로드에만 있고 표에 열이 없다(`SORTS` 에도 없다).
 
 - 조각별 $\alpha^{(p)}$ 의 **분모는 조각 끝이 아니라 블록 기간말 섹터 시총 $C_s$** 다.
 - **셋째 조각은 $i_1$ 까지** 간다 — $n$ 이 3 의 배수가 아니면 셋째 조각이 길다(20일 창: 6·6·8일). 그래도 나누는 값은 $\Delta$ 다.
 - 부호를 뒤집는 이유: $x$ 가 줄어드는 것이 풀리는 것이다. $\ddot x>0$ 은 "풀리는 속도가 빨라지고 있다" 다.
-- $n<9$ 면 $(\varnothing,\varnothing)$(`scripts/sector_numbers.py:247-248`). **5일 창에는 ẍ 가 없다** — §2.16 의 "종합 축에 5일이 없다" 의 원인이다.
-- 조각 하나라도 $\Delta v$ 나 $C$ 가 없으면 결측, 블록 $k=0$ 이어도 결측(`scripts/sector_numbers.py:402`). 2차 차분이라 짧은 조각에서 노이즈가 크다.
+- $n<9$ 면 $(\varnothing,\varnothing)$(`scripts/sector_numbers.py:347-348`). **5일 창에는 ẍ 가 없다** — §2.16 의 "종합 축에 5일이 없다" 의 원인이다.
+- 조각 하나라도 $\Delta v$ 나 $C$ 가 없으면 결측, 블록 $k=0$ 이어도 결측(`scripts/sector_numbers.py:521`). 2차 차분이라 짧은 조각에서 노이즈가 크다.
 
 ### 2.11 dW/dt[%p/일]
 
@@ -410,7 +410,7 @@ $\dot x$ 는 페이로드에만 있고 표에 열이 없다(`SORTS` 에도 없�
 
 **(28)** $\quad \dfrac{dW}{dt}=\dfrac{W_{\text{후}}-W_{\text{전}}}{\max(1,\,i_1-\text{mid})}$ [%p/일]
 
-`power` `scripts/sector_numbers.py:206-225` · 대입 `scripts/sector_numbers.py:400` · 열 `src/sectorflow/tui/flow_view.py:2206`.
+`power` `scripts/sector_numbers.py:285-314` · 대입 `scripts/sector_numbers.py:519` · 열 `src/sectorflow/tui/flow_view.py:2206`.
 $\alpha$ 의 분모는 역시 $C_s$ 다. 반쪽에서 $\Delta v$ 나 $C$ 가 없거나 반쪽이 안 나오는 짧은 구간($\text{mid}\le i_0$)이면 결측.
 $k$ 를 쓰지 않으므로 5일 창에서도 나온다 — ẍ 와 다른 점이다.
 
@@ -424,8 +424,8 @@ $k$ 를 쓰지 않으므로 5일 창에서도 나온다 — ẍ 와 다른 점�
 
 **(31)** $\quad \mathrm{pass}_s=[\,G_s\ne\varnothing\,]$ → 표의 `*` 마커(페이로드 키 `G_pass`)
 
-관문 `scripts/sector_numbers.py:433-436` · 단독 통과 0.5 `scripts/sector_numbers.py:437-442` · 순위(오름차순, 0-기반, 동률은 중간순위)
-`scripts/sector_numbers.py:443-466` · `G_pass` `scripts/sector_numbers.py:467-471` · 마커 열 `src/sectorflow/tui/flow_view.py:2180-2182` ·
+관문 `scripts/sector_numbers.py:552-555` · 단독 통과 0.5 `scripts/sector_numbers.py:556-561` · 순위(오름차순, 0-기반, 동률은 중간순위)
+`scripts/sector_numbers.py:562-591` · `G_pass` `scripts/sector_numbers.py:592-596` · 마커 열 `src/sectorflow/tui/flow_view.py:2180-2182` ·
 G 열 `_TABLE_COLS` (`src/sectorflow/tui/flow_view.py`). 열 이름은 2026-11-08 `선정` → `G` 로 되돌렸다 — 종목 층의
 `선정`(§3.9)과 설계가 같지 않은데(단독 후보·숨은 관문) 같은 이름을 쓰고 있었다. G·`*`·종합 G 는 `e` 로 켜는 탐색 모드에서만 보인다.
 
@@ -440,8 +440,8 @@ G 열 `_TABLE_COLS` (`src/sectorflow/tui/flow_view.py`). 열 이름은 2026-11-0
 
 **(32)** $\quad n_s=\#\{c:\ \text{sector}(c)=s\ \wedge\ \text{market}(c)\in M\ \wedge\ \nu^{W}_c\ne\varnothing\},\qquad \text{thin}_s=[\,n_s<10\,]$ → `~` 마커
 
-`names_count` `scripts/sector_numbers.py:269-291` · `MIN_NAMES = 10` `scripts/sector_numbers.py:266` · 창별로 다시 셈
-`scripts/sector_numbers.py:317-319` · 열 `src/sectorflow/tui/flow_view.py:2209` · 마커 `src/sectorflow/tui/flow_view.py:2180-2182`.
+`names_count` `scripts/sector_numbers.py:369-400` · `MIN_NAMES = THIN_MIN_MEMBERS` `scripts/sector_numbers.py:366`(10, `sectorflow.basis`) · 창별로 다시 셈
+`scripts/sector_numbers.py:436-438` · 열 `src/sectorflow/tui/flow_view.py:2209` · 마커 `src/sectorflow/tui/flow_view.py:2180-2182`.
 
 「상장 종목 수」가 아니라 「그 구간에 거래된 종목 수」다. `Enter` 로 여는 목록의 길이와 정확히 같다. `thin` 은 k 적합(§2.7)과
 G 관문(§2.12) 둘 다에서 쓰인다. 얇은 행은 회색으로 그린다. 마커를 글자로 두는 이유는 무색 터미널·색맹·`--dump` 에서 색이 사라지기 때문이다.
@@ -473,7 +473,7 @@ G 관문(§2.12) 둘 다에서 쓰인다. 얇은 행은 회색으로 그린다. 
 
 **(37)** $\quad \text{통과[구간]}=|\mathcal W_s|\,/\,|\mathcal W|$ (예 2/3)
 
-`scripts/sector_numbers.py:484-517`(창 고르기 `scripts/sector_numbers.py:488-491`, 평균 `scripts/sector_numbers.py:509-510`) ·
+`scripts/sector_numbers.py:609-642`(창 고르기 `scripts/sector_numbers.py:613-616`, 평균 `scripts/sector_numbers.py:634-635`) ·
 열 구성 `table_cols` `src/sectorflow/tui/flow_view.py:2245-2264`(통과 `src/sectorflow/tui/flow_view.py:2231-2232`) · 창별 G `_per_win`
 `src/sectorflow/tui/flow_view.py:2237-2242`(`def _per_win`).
 
@@ -481,8 +481,8 @@ G 관문(§2.12) 둘 다에서 쓰인다. 얇은 행은 회색으로 그린다. 
   통과한 섹터보다 위에 올 수 있다(도움말 `src/sectorflow/tui/flow_view.py:3162` 이 그렇게 적는다).
 - 그날 통과 섹터가 하나도 없는 창은 $\mathcal W$ 에서 빠진다. 5일 창은 ẍ 가 없어 늘 빠진다(§2.10). 남는 창이 2개 미만이면 종합이
   없고 화면이 그 사유를 적는다(`src/sectorflow/tui/flow_view.py:639-643`(`def empty_reason`)). "20·60·120 세 창" 은 관측 결과이지 상수가 아니다.
-- 종합의 `*` 는 판정할 수 있었던 창(얇지 않고 a·x·ẍ 가 다 있다) **모두**에서 통과했을 때 붙는다(`G_pass` `scripts/sector_numbers.py:512`).
-- 종합에는 주체별 값과 정렬이 없다(`정렬없음[G 순]`, 페이로드 순서 = $G^{\text{종합}}$ 내림차순 `scripts/sector_numbers.py:516`).
+- 종합의 `*` 는 판정할 수 있었던 창(얇지 않고 a·x·ẍ 가 다 있다) **모두**에서 통과했을 때 붙는다(`G_pass` `scripts/sector_numbers.py:637`).
+- 종합에는 주체별 값과 정렬이 없다(`정렬없음[G 순]`, 페이로드 순서 = $G^{\text{종합}}$ 내림차순 `scripts/sector_numbers.py:641`).
   견인주·종목 목록·4주체 줄은 대표 창 20일을 쓴다(`COMBINED_WIN` `src/sectorflow/tui/flow_view.py:622`).
 
 ### 2.17 헤더 · 주체 투영 · 정렬
@@ -960,9 +960,9 @@ KRX 주체(기타외국인 등)의 순매수 추정치에 결측과 식 (1)의 �
 
 | 표시 | 뜻 | 근거 |
 |---|---|---|
-| `장중·미확정` | 기준일이 오늘이고 KST 17시 전 | `_finalized` `scripts/sector_flow.py:67-74`, `FINALIZED_KST_HOUR = 17` `scripts/sector_flow.py:58` |
+| `장중·미확정` | 기준일이 오늘이고 KST 17시 전 | `_finalized` `scripts/sector_flow.py:71-84`, `FINALIZED_KST_HOUR = 17` `scripts/sector_flow.py:62` |
 | `마감·잠정` | 수집 창이 지났다(시계만 본다). 당일 수급은 잠정치다 | `src/sectorflow/tui/flow_view.py:2000-2009`(`status_chip`) |
-| `마감·확정` | 화~토 08:20 확정 모드가 `daily_finalize`(`finalize_both`·`rebuild_adjusted`) 성공을 확인하고 확정치로 다시 만든 리포트. 페이로드에 `final: true`, 폴더에 `FINAL.txt` | `scripts/daily_report.sh:209-266`(`FINAL_OK`), `scripts/daily_report.sh:442-477`, `scripts/finalize_done.py:100-148`(`def finalize_done`), `scripts/sector_flow.py:2125-2127` |
+| `마감·확정` | 화~토 08:20 확정 모드가 `daily_finalize`(`finalize_both`·`rebuild_adjusted`) 성공을 확인하고 확정치로 다시 만든 리포트. 페이로드에 `final: true`, 폴더에 `FINAL.txt` | `scripts/daily_report.sh:209-266`(`FINAL_OK`), `scripts/daily_report.sh:442-477`, `scripts/finalize_done.py:123-179`(`def finalize_done`), `scripts/sector_flow.py:2785-2787` |
 | `⚠ 검증 실패(VERIFY_FAILED.txt)` | 저장 직후 자기 검증에 걸렸다. 게시는 하고 다음 크론이 다시 만든다 — 다만 같은 기준일에 검증을 통과한 게시본이 있으면 바꿔 끼우지 않고 걸린 판을 `.rejected/` 에 비켜 둔다(1 로 알림) | `report_warnings` `src/sectorflow/tui/flow_view.py:2011-2029`, `scripts/daily_report.sh:370-392`(`VERIFY_RC`) |
 | `⚠ MM-DD 수집 미완` | 더 뒤 기준일 폴더에 `INCOMPLETE.txt` — 완전성 관문이 막아 `latest` 가 전날에 머문다 | `src/sectorflow/tui/flow_view.py:2027-2028`, `scripts/daily_report.sh:295-331`(`GATE_RC`) |
 | `⚠ N일 지난 리포트` | 기준일이 달력 4일 이상 지났다 | `STALE_DAYS = 4` `src/sectorflow/tui/flow_view.py:2034`, `staleness_warning` `src/sectorflow/tui/flow_view.py:2047-2053` |
@@ -1132,7 +1132,7 @@ $\mathrm{net}_a=\sum_s S_{s,a}$ 는 꼬리까지 더한 값이다(`actor_graph` 
 구간 첫날부터)을 셈한다(`stream_series` `src/sectorflow/flowmap.py:250-280`,
 묶음 `stream_data` `src/sectorflow/flowmap.py:347-351`). 위는 순매수, 아래는 순매도로 쌓고 날마다의 값을 직선으로 잇는다.
 섹터와 섹터를 잇는 구조는 데이터에도 그림에도 없다 — 같은 날 한 섹터의 순매도와 다른 섹터의 순매수는 같은 돈이라는 관측이 아니다.
-검증기 M 층이 이 띠를 일별 배열에서 다시 센다(허용오차 0.06억, `_vm_stream` `scripts/verify_report.py:5453`).
+검증기 M 층이 이 띠를 일별 배열에서 다시 센다(허용오차 0.06억, `_vm_stream` `scripts/verify_report.py:6573`).
 
 ---
 
@@ -1158,7 +1158,7 @@ $\mathrm{net}_a=\sum_s S_{s,a}$ 는 꼬리까지 더한 값이다(`actor_graph` 
 
 화면·도움말·README 쪽은 맞췄다. 남은 것은 `scripts/sector_numbers.py`·`flow_view.py` 안의 주석이다.
 
-1. **종목 선정의 단독 후보.** 섹터 G 는 단독 통과에 0.5 를 주는데(`scripts/sector_numbers.py:437-442`) 종목 선정은 후보가 하나면 점수가
-   없다(`src/sectorflow/tui/flow_view.py:839-840`). 그런데 주석 `scripts/sector_numbers.py:411-412` 은 둘을 "같은 설계" 라 적는다.
-2. **낡은 수치·참조.** x↔−Δv ρ 0.94~1.00 이 주석 `scripts/sector_numbers.py:430` 에 남아 있다(지금 정의로는 0.82~0.93).
+1. **종목 선정의 단독 후보.** 섹터 G 는 단독 통과에 0.5 를 주는데(`scripts/sector_numbers.py:556-561`) 종목 선정은 후보가 하나면 점수가
+   없다(`src/sectorflow/tui/flow_view.py:839-840`). 그런데 주석 `scripts/sector_numbers.py:530-531` 은 둘을 "같은 설계" 라 적는다.
+2. **낡은 수치·참조.** x↔−Δv ρ 0.94~1.00 이 주석 `scripts/sector_numbers.py:549` 에 남아 있다(지금 정의로는 0.82~0.93).
    `docs/GUARDRAILS.md` 를 가리키는 주석(`src/sectorflow/tui/flow_view.py:75`, `src/sectorflow/tui/flow_view.py:2091`)은 swing-it 의 파일이다.

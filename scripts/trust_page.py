@@ -38,14 +38,23 @@ import subprocess
 import sys
 from collections import Counter
 from datetime import datetime, timedelta, timezone
+from typing import TYPE_CHECKING, Any
 
 from sectorflow.wording import page_hits
+
+if TYPE_CHECKING:
+    from types import ModuleType
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TEMPLATE = os.path.join(REPO, "scripts", "templates", "trust.html")
 
 
-def _load_ops_ledger():
+def _load_ops_ledger() -> ModuleType:
+    """같은 폴더의 ``ops_ledger.py`` 를 모듈로 불러온다.
+
+    Returns:
+        불러온 ``ops_ledger`` 모듈.
+    """
     # 같은 폴더의 ops_ledger.py — 원장 읽기·SLO 통계·정정 목록의 정본을 그대로 쓴다(수식 복제 금지).
     import importlib.util
     spec = importlib.util.spec_from_file_location("_trust_ops_ledger",
@@ -79,7 +88,14 @@ FINAL_NONE_RE = re.compile(r"비교 없음: (.+)$", re.M)
 # ─────────────────────────────────────────────── 읽기 — 파일 하나씩, 순수 함수
 
 def parse_verify(text: str) -> dict:
-    """``VERIFY.txt`` → 검사 수·실패 수·문서 주장 수·실패 이름. 요약 줄이 없으면(검사기가 도중에 멈춤) 표시를 센다."""
+    """``VERIFY.txt`` → 검사 수·실패 수·문서 주장 수·실패 이름. 요약 줄이 없으면(검사기가 도중에 멈춤) 표시를 센다.
+
+    Args:
+        text: ``VERIFY.txt``(또는 ``VERIFY_FAILED.txt``) 본문.
+
+    Returns:
+        ``{"checks", "fails", "claims", "complete", "fail_names"}`` — ``complete`` 는 요약 줄이 있었는지다.
+    """
     m = None
     for m in SUMMARY_RE.finditer(text):
         pass
@@ -97,7 +113,14 @@ def parse_verify(text: str) -> dict:
 
 
 def parse_gate(text: str) -> dict[str, list[dict]]:
-    """관문 출력(크론 로그·``INCOMPLETE.txt``) → 기준일 → 시장별 판정. 같은 기준일이 여러 번이면 마지막 것."""
+    """관문 출력(크론 로그·``INCOMPLETE.txt``) → 기준일 → 시장별 판정. 같은 기준일이 여러 번이면 마지막 것.
+
+    Args:
+        text: 관문 출력이 섞인 글.
+
+    Returns:
+        기준일 → 시장별 판정(``market``·``ok``·``text``·``min`` 최저 비율) 목록. 판정 줄이 없는 기준일은 뺀다.
+    """
     out: dict[str, list[dict]] = {}
     cur = None
     for line in text.splitlines():
@@ -124,7 +147,14 @@ def parse_gate(text: str) -> dict[str, list[dict]]:
 
 
 def parse_final(text: str) -> dict:
-    """``FINAL.txt`` → 잠정→확정 변경 칸 수. 비교가 생기기 전 확정본은 ``kind="unknown"``."""
+    """``FINAL.txt`` → 잠정→확정 변경 칸 수. 비교가 생기기 전 확정본은 ``kind="unknown"``.
+
+    Args:
+        text: ``FINAL.txt`` 본문.
+
+    Returns:
+        ``kind`` 가 ``diff``(``sector``·``market`` = (바뀐 칸, 전체 칸))·``none``(``reason``)·``unknown`` 인 딕셔너리.
+    """
     mk, sc, no = FINAL_MKT_RE.search(text), FINAL_SEC_RE.search(text), FINAL_NONE_RE.search(text)
     if sc:
         return {"kind": "diff", "sector": (int(sc.group(2)), int(sc.group(1))),
@@ -135,7 +165,14 @@ def parse_final(text: str) -> dict:
 
 
 def rebuilt_fields(path: str) -> dict:
-    """``REBUILT.txt`` 의 ``key: 값`` 줄들(``commit:``·``finalize:`` — daily_report.sh 재구성이 쓴다)."""
+    """``REBUILT.txt`` 의 ``key: 값`` 줄들(``commit:``·``finalize:`` — daily_report.sh 재구성이 쓴다).
+
+    Args:
+        path: ``REBUILT.txt`` 경로.
+
+    Returns:
+        ``commit``·``finalize`` 키 중 있는 것. 파일이 없으면 빈 딕셔너리.
+    """
     out: dict[str, str] = {}
     for line in (_read(path) or "").splitlines():
         k, sep, v = line.partition(":")
@@ -145,6 +182,14 @@ def rebuilt_fields(path: str) -> dict:
 
 
 def _read(path: str) -> str | None:
+    """글 파일을 읽는다(UTF-8, 깨진 바이트는 바꿔 넣는다).
+
+    Args:
+        path: 파일 경로.
+
+    Returns:
+        파일 본문. 읽지 못하면 ``None``.
+    """
     try:
         with open(path, encoding="utf-8", errors="replace") as f:
             return f.read()
@@ -153,6 +198,14 @@ def _read(path: str) -> str | None:
 
 
 def report_dirs(root: str) -> list[str]:
+    """리포트 루트 아래 기준일 이름(``YYYY-MM-DD``) 폴더.
+
+    Args:
+        root: 리포트 루트.
+
+    Returns:
+        기준일 오름차순 폴더 이름 목록. 루트가 없으면 빈 목록.
+    """
     try:
         names = os.listdir(root)
     except FileNotFoundError:
@@ -161,7 +214,14 @@ def report_dirs(root: str) -> list[str]:
 
 
 def latest_dir(root: str) -> str | None:
-    """``latest`` 링크의 기준일. 없거나 깨졌으면 리포트가 있는 가장 늦은 폴더."""
+    """``latest`` 링크의 기준일. 없거나 깨졌으면 리포트가 있는 가장 늦은 폴더.
+
+    Args:
+        root: 리포트 루트.
+
+    Returns:
+        기준일 폴더 이름. 리포트가 하나도 없으면 ``None``.
+    """
     try:
         t = os.path.basename(os.path.normpath(os.readlink(os.path.join(root, "latest"))))
         if DATE_RE.match(t) and os.path.isdir(os.path.join(root, t)):
@@ -177,11 +237,23 @@ def archive_dirs(root: str) -> dict[str, list[str]]:
 
     꼴은 셋이다: ``<기준일>-provisional`` · ``<기준일>.<시각>``(daily_report.sh 재구성) · ``<묶음>/<기준일>``(일괄 재구성 전 보관).
     로그 묶음(``rebuild-…-logs``)처럼 리포트가 없는 폴더는 세지 않는다.
+
+    Args:
+        root: 리포트 루트.
+
+    Returns:
+        기준일 → 보관 폴더 경로 목록(오래된 판 먼저). ``.archive/`` 가 없으면 빈 딕셔너리.
     """
     base = os.path.join(root, ".archive")
     found: dict[str, list[str]] = {}
 
     def add(asof: str, path: str) -> None:
+        """리포트가 있는 보관 폴더면 그 기준일 목록에 넣는다.
+
+        Args:
+            asof: 기준일(ISO ``YYYY-MM-DD``).
+            path: 보관 폴더 경로.
+        """
         if os.path.exists(os.path.join(path, "payload.json")) or os.path.exists(os.path.join(path, "numbers.html")):
             found.setdefault(asof, []).append(path)
 
@@ -204,6 +276,14 @@ def archive_dirs(root: str) -> dict[str, list[str]]:
             continue
 
     def born(path: str) -> float:
+        """보관 폴더의 만든 시각 — ``payload.json``, 없으면 ``numbers.html`` 의 mtime.
+
+        Args:
+            path: 보관 폴더 경로.
+
+        Returns:
+            mtime(epoch 초). 둘 다 없으면 ``inf``.
+        """
         for f in ("payload.json", "numbers.html"):
             try:
                 return os.path.getmtime(os.path.join(path, f))
@@ -214,6 +294,17 @@ def archive_dirs(root: str) -> dict[str, list[str]]:
 
 
 def scan_day(root: str, d: str, gates: dict, path: str | None = None) -> dict:
+    """기준일 폴더 하나의 상태·자기 검증·관문·확정 변경·만든 시각을 읽는다.
+
+    Args:
+        root: 리포트 루트.
+        d: 기준일(ISO ``YYYY-MM-DD``).
+        gates: 크론 로그에서 읽은 관문 판정(:func:`parse_gate`).
+        path: 읽을 폴더. ``None`` 이면 ``<root>/<d>``(짓는 폴더를 읽을 때 준다).
+
+    Returns:
+        그날 한 행(``date``·``state``·``verify``·``verify_status``·``gate``·``gate_src``·``final``·``built``·``rebuilt``).
+    """
     p = path or os.path.join(root, d)
     has = {f: os.path.exists(os.path.join(p, f)) for f in (
         "numbers.html", "payload.json", "VERIFY.txt", "VERIFY_FAILED.txt", "CLAIMS.txt",
@@ -263,7 +354,15 @@ def scan_day(root: str, d: str, gates: dict, path: str | None = None) -> dict:
 
 
 def scan(root: str, build: tuple[str, str] | None = None) -> list[dict]:
-    """기준일 오름차순. ``build=(기준일, 짓는 폴더)`` 면 그 날은 짓는 폴더를 읽는다 — 곧 바꿔 낄 판이 그날의 지금 판이다."""
+    """기준일 오름차순. ``build=(기준일, 짓는 폴더)`` 면 그 날은 짓는 폴더를 읽는다 — 곧 바꿔 낄 판이 그날의 지금 판이다.
+
+    Args:
+        root: 리포트 루트.
+        build: ``(기준일, 짓는 폴더)``. 없으면 ``None``.
+
+    Returns:
+        기준일마다 :func:`scan_day` 의 행(``archived`` = 보관 원본 수를 더한다).
+    """
     gates = parse_gate(_read(os.path.join(root, "cron.log")) or "")
     arc = archive_dirs(root)
     names = report_dirs(root)
@@ -280,7 +379,14 @@ def scan(root: str, build: tuple[str, str] | None = None) -> list[dict]:
 # ─────────────────────────────────────────────── 첫 게시 — 바꿔 끼우기가 지운 결과를 되찾는다
 
 def first_publications(events: list[dict]) -> dict[str, dict]:
-    """기준일 → 재구성 아닌 가장 이른 게시 사건(원장). 재구성은 '첫 게시' 가 아니다."""
+    """기준일 → 재구성 아닌 가장 이른 게시 사건(원장). 재구성은 '첫 게시' 가 아니다.
+
+    Args:
+        events: 운영 사건 원장의 사건 목록.
+
+    Returns:
+        기준일 → 그날 첫 게시 사건.
+    """
     out: dict[str, tuple] = {}
     for e in events:
         asof = e.get("asof")
@@ -295,6 +401,14 @@ def first_publications(events: list[dict]) -> dict[str, dict]:
 
 
 def _archived_verify(path: str) -> dict | None:
+    """보관한 원본 폴더의 자기 검증 결과 — ``VERIFY_FAILED.txt`` 가 있으면 실패다.
+
+    Args:
+        path: 보관 폴더 경로.
+
+    Returns:
+        :func:`parse_verify` 결과에 ``status``(``pass``·``fail``)를 더한 것. 기록이 없으면 ``None``.
+    """
     failed = _read(os.path.join(path, "VERIFY_FAILED.txt"))
     if failed is not None:
         v = parse_verify(failed)
@@ -310,6 +424,11 @@ def attach_first(days: list[dict], events: list[dict], arc: dict[str, list[str]]
     """``day["first"]`` — 그날 첫 게시의 자기 검증 결과와 출처. 원장이 정본이고, 없으면 보관한 원본, 재구성이 아니면 지금 판.
 
     재구성한 날의 ``VERIFY.txt`` 는 나중 검사기가 나중 데이터로 돈 결과다 — 그것만 보면 첫 게시 때 걸린 날이 없어 보인다.
+
+    Args:
+        days: :func:`scan` 의 행들. 제자리에서 ``first`` 를 채운다.
+        events: 운영 사건 원장의 사건 목록.
+        arc: 기준일 → 보관 폴더(:func:`archive_dirs`).
     """
     pubs = first_publications(events)
     for d in days:
@@ -358,7 +477,15 @@ INCOMPLETE_MIN_EOK = 1000.0
 
 
 def market_totals(payload: dict, asof: str) -> dict | None:
-    """payload ``flows`` 의 그날 섹터 값을 시장별로 더한다 — {시장: {주체|"tv": 억}}. 옛 형식에도 ``flows`` 는 있다."""
+    """payload ``flows`` 의 그날 섹터 값을 시장별로 더한다 — {시장: {주체|"tv": 억}}. 옛 형식에도 ``flows`` 는 있다.
+
+    Args:
+        payload: 리포트 페이로드.
+        asof: 기준일(ISO ``YYYY-MM-DD``).
+
+    Returns:
+        시장 → 주체(와 ``tv``) → 합계[억원]. 기준일이 ``dates`` 에 없으면 ``None``.
+    """
     dates = payload.get("dates") or []
     if asof not in dates:
         return None
@@ -376,6 +503,14 @@ def market_totals(payload: dict, asof: str) -> dict | None:
 
 
 def _load_payload(folder: str) -> dict | None:
+    """폴더의 ``payload.json`` 을 읽는다.
+
+    Args:
+        folder: 리포트(또는 보관) 폴더.
+
+    Returns:
+        페이로드. 없거나 JSON 이 깨졌으면 ``None``.
+    """
     try:
         with open(os.path.join(folder, "payload.json"), encoding="utf-8") as f:
             return json.load(f)
@@ -388,6 +523,14 @@ def errata_cause(before: dict, after: dict, next_view: dict | None) -> tuple[str
 
     ``next_view`` = 다음 거래일 **원본** 게시본이 본 같은 기준일 값. 코드가 거의 같은 하루 뒤의 판이다. 그것이 지금 값과 같으면
     바뀐 것은 코드가 아니라 그 사이 DB 값(잠정치→확정치)이다.
+
+    Args:
+        before: 원본 게시본의 시장 합계(:func:`market_totals`, 억원).
+        after: 지금 판의 시장 합계(억원).
+        next_view: 다음 원본 게시본이 본 같은 기준일 시장 합계. 없으면 ``None``.
+
+    Returns:
+        ``(코드, 글)`` — 코드는 ``incomplete``·``same``·``unknown``·``provisional``·``later``·``mixed`` 중 하나.
     """
     short = []
     for m, a in after.items():
@@ -398,9 +541,27 @@ def errata_cause(before: dict, after: dict, next_view: dict | None) -> tuple[str
         return "incomplete", "수집이 덜 끝난 채 게시 — " + " · ".join(short)
 
     def gap(x: dict, y: dict) -> float:
+        """두 시장 합계의 칸별 |차| 합.
+
+        Args:
+            x: 기준 쪽 시장 합계(억원). 이 칸들만 본다.
+            y: 견줄 시장 합계(억원). 없는 칸은 0.
+
+        Returns:
+            |차| 합[억원].
+        """
         return sum(abs(v - y.get(m, {}).get(k, 0.0)) for m, a in x.items() for k, v in a.items())
 
     def same(x: dict, y: dict) -> bool:
+        """두 시장 합계가 칸마다 허용 차 안인가.
+
+        Args:
+            x: 기준 쪽 시장 합계(억원). 허용 차는 이쪽 거래대금으로 잡는다.
+            y: 견줄 시장 합계(억원).
+
+        Returns:
+            모든 칸이 허용 차(:data:`SAME_FLOOR_EOK`·:data:`SAME_TV_SHARE`) 안이면 ``True``.
+        """
         return all(abs(v - y.get(m, {}).get(k, 0.0)) <= max(SAME_FLOOR_EOK, SAME_TV_SHARE * abs(a.get("tv") or 0))
                    for m, a in x.items() for k, v in a.items())
     if same(after, before):
@@ -416,11 +577,27 @@ def errata_cause(before: dict, after: dict, next_view: dict | None) -> tuple[str
 
 
 def _signed(v: float) -> str:
+    """부호 붙은 정수 금액 — 음수는 수학 기호 ``−`` 로 적는다.
+
+    Args:
+        v: 금액(억원).
+
+    Returns:
+        `+1,234`·`−56` 꼴 문자열.
+    """
     return f"{v:+,.0f}".replace("-", "−")
 
 
 def errata_size(before: dict, after: dict) -> dict:
-    """전후 값 — 순매수는 가장 크게 바뀐 칸과 부호가 뒤집힌 칸, 거래대금은 시장마다."""
+    """전후 값 — 순매수는 가장 크게 바뀐 칸과 부호가 뒤집힌 칸, 거래대금은 시장마다.
+
+    Args:
+        before: 원본 게시본의 시장 합계(억원).
+        after: 지금 판의 시장 합계(억원).
+
+    Returns:
+        ``{"net": 칸 목록(최대 SIZE_ROWS), "tv": 시장별 거래대금 전후}`` — 금액은 억원.
+    """
     cells = []
     for m, a in after.items():
         for k, ko in NET_ACTORS:
@@ -437,11 +614,29 @@ def errata_size(before: dict, after: dict) -> dict:
 
 
 def errata_sizes(days: list[dict], arc: dict[str, list[str]], root: str, build: tuple[str, str] | None) -> dict[str, dict]:
-    """기준일 → {"origin": 원본 폴더 이름, "size": ..., "cause": (코드, 글)} — 원본과 지금 판이 둘 다 있는 날만."""
+    """기준일 → {"origin": 원본 폴더 이름, "size": ..., "cause": (코드, 글)} — 원본과 지금 판이 둘 다 있는 날만.
+
+    Args:
+        days: :func:`scan` 의 행들.
+        arc: 기준일 → 보관 폴더(:func:`archive_dirs`).
+        root: 리포트 루트.
+        build: ``(기준일, 짓는 폴더)``. 없으면 ``None``.
+
+    Returns:
+        기준일 → 원본 폴더(``.archive/`` 기준 상대 경로)·크기(:func:`errata_size`)·원인(:func:`errata_cause`).
+    """
     dated = sorted(arc)
     views: dict[str, dict] = {}                        # 원본 payload 는 비싸다 — 다음날 칸에서 다시 쓴다
 
     def origin_payload(d: str) -> dict | None:
+        """기준일의 첫 원본 게시본 — 경로와 끝 며칠의 시장 합계(메모).
+
+        Args:
+            d: 기준일(ISO ``YYYY-MM-DD``).
+
+        Returns:
+            ``{"path", "totals": {기준일: 시장 합계}}``. 읽을 원본이 없으면 ``None``.
+        """
         if d not in views:
             for path in arc.get(d, []):
                 if (P := _load_payload(path)) is not None:
@@ -484,6 +679,12 @@ def folder_errata(days: list[dict]) -> list[dict]:
 
     재구성(``REBUILT.txt``)과 섹터 칸이 바뀐 확정(``FINAL.txt`` 의 diff>0)만 보이고, 바꿔 끼우며 지워진
     흔적은 못 본다 — 그래서 페이지가 출처를 같이 적는다.
+
+    Args:
+        days: :func:`scan` 의 행들.
+
+    Returns:
+        정정 행(``asof``·``kind``·``detail``·``backfill``) 목록.
     """
     rows = []
     for d in days:
@@ -500,12 +701,26 @@ def folder_errata(days: list[dict]) -> list[dict]:
 
 
 def ledger_report_events(events: list[dict]) -> list[dict]:
-    """원장에서 게시 이력을 말하는 사건 — report·archive. 프로브·잡만 있으면 이력으로는 빈 원장이다."""
+    """원장에서 게시 이력을 말하는 사건 — report·archive. 프로브·잡만 있으면 이력으로는 빈 원장이다.
+
+    Args:
+        events: 운영 사건 원장의 사건 목록.
+
+    Returns:
+        ``event`` 가 ``report``·``archive`` 인 사건만.
+    """
     return [e for e in events if e.get("event") in ("report", "archive")]
 
 
 def verify_layers(folder: str | None) -> list[tuple[str, str]]:
-    """최신 ``VERIFY.txt`` 의 층 머리줄 — 방법 절이 지금 검사기를 말하게."""
+    """최신 ``VERIFY.txt`` 의 층 머리줄 — 방법 절이 지금 검사기를 말하게.
+
+    Args:
+        folder: ``VERIFY.txt`` 가 있는 폴더. ``None`` 이면 읽지 않는다.
+
+    Returns:
+        ``(층 기호, 층 이름)`` 목록. 없으면 빈 목록.
+    """
     t = _read(os.path.join(folder, "VERIFY.txt")) if folder else None
     return LAYER_RE.findall(t or "")
 
@@ -587,7 +802,15 @@ CHECKS = [
 
 
 def git_info(commit: str, repo: str = REPO) -> tuple[str, int] | None:
-    """(커밋 시각 KST 분까지, epoch). git 이 없거나 해시가 없으면 None — 페이지는 해시만 싣는다."""
+    """(커밋 시각 KST 분까지, epoch). git 이 없거나 해시가 없으면 None — 페이지는 해시만 싣는다.
+
+    Args:
+        commit: 커밋 해시.
+        repo: git 저장소 경로.
+
+    Returns:
+        ``("YYYY-MM-DD HH:MM", epoch 초)``. 못 읽으면 ``None``.
+    """
     try:
         out = subprocess.run(["git", "-C", repo, "log", "-1", "--format=%ct", commit],
                              capture_output=True, text=True, timeout=10)
@@ -600,7 +823,14 @@ def git_info(commit: str, repo: str = REPO) -> tuple[str, int] | None:
 
 
 def prereg_gaps(info: dict) -> list[int]:
-    """사전등록 커밋 → 결과 커밋 간격[분], 연구마다."""
+    """사전등록 커밋 → 결과 커밋 간격[분], 연구마다.
+
+    Args:
+        info: 커밋 해시 → :func:`git_info` 결과(없으면 ``None``).
+
+    Returns:
+        두 커밋 시각을 다 아는 연구의 간격[분] 목록.
+    """
     gaps = []
     for _label, pre, res in {lk[0]: lk for r in VALIDATION + CHECKS for lk in r["links"]}.values():
         if pre and res[1] and info.get(pre[1]) and info.get(res[1]):
@@ -621,10 +851,26 @@ E = html.escape
 
 
 def _pct(x: float) -> str:
+    """몫을 소수 첫째 자리 % 로 적는다.
+
+    Args:
+        x: 몫(0~1).
+
+    Returns:
+        `98.5%` 꼴 문자열.
+    """
     return f"{x * 100:.1f}%"
 
 
 def gate_cell(day: dict) -> str:
+    """표의 완전성 관문 칸.
+
+    Args:
+        day: :func:`scan` 의 한 행.
+
+    Returns:
+        통과(최저 비율)·막힘(사유)·기록 없음 중 하나의 HTML.
+    """
     g = day["gate"]
     if not g:
         return '<span class="dim">기록 없음</span>'
@@ -638,6 +884,14 @@ def gate_cell(day: dict) -> str:
 
 
 def verify_cell(day: dict) -> str:
+    """표의 지금 판 자기 검증 칸 — ``VERIFY.txt`` 로 잇는다.
+
+    Args:
+        day: :func:`scan` 의 한 행.
+
+    Returns:
+        통과·실패·중단·기록 없음 중 하나의 HTML.
+    """
     v = day["verify"]
     if v is None:
         return '<span class="dim">기록 없음</span>'
@@ -655,6 +909,14 @@ def verify_cell(day: dict) -> str:
 
 
 def final_cell(day: dict) -> str:
+    """표의 잠정→확정 변경 칸.
+
+    Args:
+        day: :func:`scan` 의 한 행.
+
+    Returns:
+        바뀐 칸 수·비교 없음·기록 없음의 HTML. 확정이 아니면 ``—``.
+    """
     f = day["final"]
     if day["state"] not in ("확정", "확정 미확인") or f is None:
         return '<span class="dim">—</span>'
@@ -669,7 +931,14 @@ def final_cell(day: dict) -> str:
 
 
 def first_cell(day: dict) -> str:
-    """첫 게시의 자기 검증 — 지금 판과 따로. 재구성한 날이면 이 칸만이 그때 걸렸는지를 말한다."""
+    """첫 게시의 자기 검증 — 지금 판과 따로. 재구성한 날이면 이 칸만이 그때 걸렸는지를 말한다.
+
+    Args:
+        day: :func:`attach_first` 를 거친 한 행.
+
+    Returns:
+        통과·실패·안 만듦·기록 없음 중 하나의 HTML.
+    """
     f = day.get("first") or {"status": "unknown", "src": None}
     src = f.get("src")
     tip = f"출처: {src}" + (" · 백필 복원" if f.get("backfill") else "") if src else ""
@@ -690,6 +959,14 @@ def first_cell(day: dict) -> str:
 
 
 def state_cell(day: dict) -> str:
+    """표의 상태 칸 — 확정·잠정 등 표지와 재구성·원본 보관 표지.
+
+    Args:
+        day: :func:`scan` 의 한 행.
+
+    Returns:
+        상태 표지 HTML.
+    """
     st = day["state"]
     href = {"확정": "FINAL.txt", "확정 미확인": "REBUILT.txt", "확정 기록 없음": "REBUILT.txt",
             "수집 미완": "INCOMPLETE.txt"}.get(st)
@@ -706,6 +983,14 @@ def state_cell(day: dict) -> str:
 
 
 def strip_html(days: list[dict]) -> str:
+    """지금 판 자기 검증 띠 — 기준일마다 한 칸.
+
+    Args:
+        days: :func:`scan` 의 행들.
+
+    Returns:
+        띠 HTML.
+    """
     cells = []
     for day in days:
         st = day["verify_status"]
@@ -718,6 +1003,14 @@ def strip_html(days: list[dict]) -> str:
 
 
 def first_strip_html(days: list[dict]) -> str:
+    """첫 게시 자기 검증 띠 — 기준일마다 한 칸.
+
+    Args:
+        days: :func:`attach_first` 를 거친 행들.
+
+    Returns:
+        띠 HTML.
+    """
     cells = []
     for day in days:
         st = (day.get("first") or {}).get("status", "unknown")
@@ -727,6 +1020,14 @@ def first_strip_html(days: list[dict]) -> str:
 
 
 def tiles_html(days: list[dict]) -> str:
+    """머리 타일 — 기준일 수와 상태·검증 결과별 일수.
+
+    Args:
+        days: :func:`attach_first` 를 거친 행들.
+
+    Returns:
+        타일 HTML.
+    """
     c = Counter(d["verify_status"] for d in days)
     s = Counter(d["state"] for d in days)
     first = Counter((d.get("first") or {}).get("status", "unknown") for d in days)
@@ -746,7 +1047,14 @@ def tiles_html(days: list[dict]) -> str:
 
 
 def fail_reasons_html(days: list[dict]) -> str:
-    """첫 게시와 지금 판에서 걸린 사유 — 하루에 같은 이름은 한 번. 지금 판만 세면 재구성이 그때의 실패를 지운다."""
+    """첫 게시와 지금 판에서 걸린 사유 — 하루에 같은 이름은 한 번. 지금 판만 세면 재구성이 그때의 실패를 지운다.
+
+    Args:
+        days: :func:`attach_first` 를 거친 행들.
+
+    Returns:
+        사유별 일수(많은 순) HTML. 실패 기록이 없으면 그렇다고 적은 한 문단.
+    """
     cnt: Counter = Counter()
     last: dict[str, str] = {}
     n_first = 0
@@ -773,6 +1081,14 @@ def fail_reasons_html(days: list[dict]) -> str:
 
 
 def days_table_html(days: list[dict]) -> str:
+    """기준일 표의 행들 — 늦은 날 먼저.
+
+    Args:
+        days: :func:`attach_first` 를 거친 행들.
+
+    Returns:
+        ``<tr>`` 들을 이은 HTML. 행이 없으면 빈 문자열.
+    """
     rows = []
     for d in reversed(days):
         v = d["verify"]
@@ -790,6 +1106,13 @@ def export_docs(dest: str, repo: str = REPO) -> dict[tuple[str, str | None], str
 
     ``None`` 은 지금 판이고, 커밋이 붙은 칸은 그 커밋 시점의 문서다(``git show``). git 이 없으면 지금 판으로 잇는다 — 페이지가
     "그 커밋 시점" 이라 적으므로 그때는 그 칸의 링크가 어떤 판인지 파일 이름으로 드러난다(커밋이 안 붙는다).
+
+    Args:
+        dest: 사본 폴더(``validation/``)를 만들 상위 폴더.
+        repo: 문서를 읽을 저장소 경로.
+
+    Returns:
+        ``(문서 경로, 커밋 또는 None)`` → 페이지에서 쓸 상대 링크.
     """
     out = os.path.join(dest, DOCS_DIR)
     os.makedirs(out, exist_ok=True)
@@ -823,13 +1146,34 @@ def export_docs(dest: str, repo: str = REPO) -> dict[tuple[str, str | None], str
 
 
 def _doc_link(links: dict, path: str, commit: str | None, label: str) -> str:
+    """문서 사본 링크 — 그 커밋 사본이 없으면 지금 판 사본으로, 그것도 없으면 링크 없는 코드.
+
+    Args:
+        links: :func:`export_docs` 의 링크 표.
+        path: 문서 경로(저장소 기준).
+        commit: 커밋 해시. ``None`` 이면 지금 판.
+        label: 보일 글.
+
+    Returns:
+        ``<a><code>`` 또는 ``<code>`` HTML.
+    """
     href = links.get((path, commit)) or links.get((path, None))
     code = f"<code>{E(label)}</code>"
     return f'<a href="{E(href)}">{code}</a>' if href else code
 
 
-def _links_cell(rows, docs: dict, info: dict) -> str:
-    """연구마다 사전등록 → 결과 커밋과 그 간격. 링크는 그 커밋 시점 문서의 사본이다."""
+def _links_cell(rows: list[tuple[str, tuple[str, str] | None, tuple[str, str | None]]], docs: dict,
+                info: dict) -> str:
+    """연구마다 사전등록 → 결과 커밋과 그 간격. 링크는 그 커밋 시점 문서의 사본이다.
+
+    Args:
+        rows: ``(연구 이름, (사전등록 파일, 커밋) 또는 None, (결과 파일, 커밋 또는 None))`` 목록.
+        docs: :func:`export_docs` 의 링크 표.
+        info: 커밋 해시 → :func:`git_info` 결과.
+
+    Returns:
+        ``<br>`` 로 이은 HTML.
+    """
     parts = []
     for label, pre, res in rows:
         rpath, rh = res
@@ -846,7 +1190,18 @@ def _links_cell(rows, docs: dict, info: dict) -> str:
     return "<br>".join(parts)
 
 
-def validation_rows(rows, docs: dict, info: dict, why_label: str = "무엇을 봤나 · 왜") -> str:
+def validation_rows(rows: list[dict[str, Any]], docs: dict, info: dict, why_label: str = "무엇을 봤나 · 왜") -> str:
+    """검증 결과 표의 행들 — 질문·판정·까닭·사전등록 → 결과.
+
+    Args:
+        rows: :data:`VALIDATION` 이나 :data:`CHECKS` 의 행들.
+        docs: :func:`export_docs` 의 링크 표.
+        info: 커밋 해시 → :func:`git_info` 결과.
+        why_label: 까닭 칸의 ``data-label``.
+
+    Returns:
+        ``<tr data-qid>`` 들을 이은 HTML.
+    """
     out = []
     for r in rows:
         out.append(f"<tr data-qid=\"{E(r['id'])}\"><td><b>{E(r['q'])}</b> <span class=\"qid\">{E(r['id'])}</span></td>"
@@ -857,6 +1212,15 @@ def validation_rows(rows, docs: dict, info: dict, why_label: str = "무엇을 �
 
 
 def docs_html(docs: dict, repo: str = REPO) -> str:
+    """문서 사본 목록 — 수식 정본·SLO·``docs/validation/`` 의 지금 판.
+
+    Args:
+        docs: :func:`export_docs` 의 링크 표.
+        repo: 문서 첫 줄(제목)을 읽을 저장소 경로.
+
+    Returns:
+        사본이 있는 문서만 담은 ``<ul>`` HTML.
+    """
     items = [("docs/formulas.md", "화면 값의 수식 정의 — 정본, 지표마다 근거 수준"),
              ("docs/slo.md", "운영 SLO 정의·측정법")]
     for p, h in sorted(docs, key=str):
@@ -868,12 +1232,29 @@ def docs_html(docs: dict, repo: str = REPO) -> str:
 
 
 def layers_html(layers: list[tuple[str, str]]) -> str:
+    """자기 검증 층 목록.
+
+    Args:
+        layers: :func:`verify_layers` 의 ``(층 기호, 층 이름)`` 목록.
+
+    Returns:
+        ``<ul>`` HTML. 층이 없으면 못 읽었다고 적은 한 토막.
+    """
     if not layers:
         return ' <span class="dim">(최신 VERIFY.txt 가 없어 층 목록을 못 읽었다)</span>'
     return '<ul class="tight">' + "".join(f"<li><b>{E(k)}</b> {E(t)}</li>" for k, t in layers) + "</ul>"
 
 
 def _days_list(label: str, ds: list) -> str:
+    """`늦음 2일 — 날짜, 날짜` 꼴 한 토막.
+
+    Args:
+        label: 앞에 붙일 말.
+        ds: 기준일 문자열이나 ``{"asof", "at"}`` 사건 목록.
+
+    Returns:
+        일수와 날짜를 적은 문자열.
+    """
     names = [d if isinstance(d, str) else f"{d['asof']}({d['at']})" for d in ds]
     return f"{label} {len(ds)}일" + (" — " + ", ".join(names) if names else "")
 
@@ -883,6 +1264,15 @@ def slo_html(st: dict | None, has_reports: bool, first_fail_days: int = 0, n_day
 
     프로브(웹 응답)만 쌓인 원장이면 그 줄만 싣고, 게시·확정 준시성은 게시 사건이 쌓인 뒤부터 잰다 —
     빈 집계를 그리면 '늦은 날 0일' 이 '늦은 날 없음' 으로 읽힌다.
+
+    Args:
+        st: ``ops.stats`` 의 30일 통계. 원장이 없으면 ``None``.
+        has_reports: 원장에 게시 이력 사건(report·archive)이 있는지.
+        first_fail_days: 전 기간 첫 게시 검증 실패 일수.
+        n_days: 전 기간 기준일 수.
+
+    Returns:
+        SLO 카드 HTML.
     """
     if st is None:
         return ('<div class="card"><p class="dim">운영 사건 원장(<code>events.jsonl</code>)이 아직 없다 — '
@@ -921,7 +1311,14 @@ def slo_html(st: dict | None, has_reports: bool, first_fail_days: int = 0, n_day
 
 
 def _size_cells(sz: dict | None) -> tuple[str, str, str]:
-    """(순매수 칸, 거래대금 칸, 원인 칸) — 시장 합계의 전 → 후[억]."""
+    """(순매수 칸, 거래대금 칸, 원인 칸) — 시장 합계의 전 → 후[억].
+
+    Args:
+        sz: :func:`errata_sizes` 의 그날 값. 없으면 ``None``.
+
+    Returns:
+        세 칸의 HTML. 값이 없으면 모른다고 적는다.
+    """
     if not sz:
         return ('<span class="dim">—</span>', '<span class="dim">—</span>',
                 '<span class="dim">보관한 원본 payload 가 없어 크기를 모른다</span>')
@@ -935,7 +1332,14 @@ FINAL_DIFF_LINE = re.compile(r"^\s+(\S+) (\S+) 1일\s+(\S+) → (\S+) \(\S+\)$",
 
 
 def final_market_moves(path: str) -> str:
-    """확정 정정의 시장 합계 — ``FINAL.txt`` 가 잠정→확정 1일 칸을 그대로 적어 둔다(바꿔 낀 잠정본은 보관하지 않는다)."""
+    """확정 정정의 시장 합계 — ``FINAL.txt`` 가 잠정→확정 1일 칸을 그대로 적어 둔다(바꿔 낀 잠정본은 보관하지 않는다).
+
+    Args:
+        path: ``FINAL.txt`` 경로.
+
+    Returns:
+        ``<br>`` 로 이은 시장 합계 전 → 후(최대 :data:`SIZE_ROWS` 줄). 시장 합계 절이 없으면 빈 문자열.
+    """
     body = _read(path) or ""
     head, sep, rest = body.partition("시장 합계:")
     if not sep:
@@ -945,7 +1349,17 @@ def final_market_moves(path: str) -> str:
 
 
 def errata_html(rows: list[dict], source: str, sizes: dict | None = None, root: str | None = None) -> str:
-    """정정 목록 — 첫 게시 뒤 숫자가 바뀐 날과 **얼마나** 바뀌었나. 숨기지 않는 것이 이 페이지의 존재 이유다."""
+    """정정 목록 — 첫 게시 뒤 숫자가 바뀐 날과 **얼마나** 바뀌었나. 숨기지 않는 것이 이 페이지의 존재 이유다.
+
+    Args:
+        rows: 정정 행(원장 ``ops.errata_rows`` 또는 :func:`folder_errata`).
+        source: 출처 — ``ledger`` 또는 ``folders``.
+        sizes: :func:`errata_sizes` 결과. 없으면 ``None``.
+        root: 리포트 루트(확정 정정의 ``FINAL.txt`` 를 읽는다). 없으면 ``None``.
+
+    Returns:
+        정정 표(또는 '정정 없음' 카드) HTML.
+    """
     sizes = sizes or {}
     src = ('출처: 운영 사건 원장(<code>ops_ledger.py --errata</code>)' if source == "ledger" else
            '출처: 폴더 표시(<code>REBUILT.txt</code>·<code>FINAL.txt</code>) — 원장 도입 전이라 바꿔 끼우며 '
@@ -974,7 +1388,22 @@ def errata_html(rows: list[dict], source: str, sizes: dict | None = None, root: 
 
 def render(root: str, now: datetime | None = None, repo: str = REPO, window: int | None = None,
            build: tuple[str, str] | None = None, docs: dict | None = None) -> str:
-    """페이지 문자열. ``build=(기준일, 짓는 폴더)`` 면 그날은 곧 바꿔 낄 그 폴더를 읽는다. ``window`` 는 시험용 — 기본은 전 기준일."""
+    """페이지 문자열. ``build=(기준일, 짓는 폴더)`` 면 그날은 곧 바꿔 낄 그 폴더를 읽는다. ``window`` 는 시험용 — 기본은 전 기준일.
+
+    Args:
+        root: 리포트 루트.
+        now: 지금 시각. ``None`` 이면 KST 현재 시각이다.
+        repo: git·문서를 읽을 저장소 경로.
+        window: 최근 몇 기준일만 띠·표에 실을지. ``None`` 이면 전부.
+        build: ``(기준일, 짓는 폴더)``. 없으면 ``None``.
+        docs: :func:`export_docs` 의 링크 표. 없으면 ``None``.
+
+    Returns:
+        템플릿을 다 채운 ``trust.html`` 문자열.
+
+    Raises:
+        ValueError: 템플릿에 못 채운 자리표시자가 남았을 때.
+    """
     now = now or datetime.now(KST)
     all_days = scan(root, build)
     arc = archive_dirs(root)
@@ -1020,11 +1449,27 @@ def render(root: str, now: datetime | None = None, repo: str = REPO, window: int
 
 
 def banned_hits(page: str) -> list[str]:
+    """페이지에 들어간 금칙어(``sectorflow.wording.page_hits``).
+
+    Args:
+        page: 페이지 HTML.
+
+    Returns:
+        걸린 말 목록. 없으면 빈 목록.
+    """
     return page_hits(page)
 
 
 def in_published_folder(root: str, out: str) -> bool:
-    """``out`` 이 게시된 기준일 폴더 안인가 — 그 폴더는 배치가 통째로 바꿔 끼우는 단위다(symlink ``latest`` 도 푼다)."""
+    """``out`` 이 게시된 기준일 폴더 안인가 — 그 폴더는 배치가 통째로 바꿔 끼우는 단위다(symlink ``latest`` 도 푼다).
+
+    Args:
+        root: 리포트 루트.
+        out: 쓰려는 파일 경로.
+
+    Returns:
+        ``<root>/<기준일>/`` 안이면 ``True``.
+    """
     r, o = os.path.realpath(root), os.path.dirname(os.path.realpath(out))
     while o.startswith(r + os.sep):
         if DATE_RE.match(os.path.basename(o)) and os.path.dirname(o) == r:
@@ -1033,7 +1478,18 @@ def in_published_folder(root: str, out: str) -> bool:
     return False
 
 
-def main(argv=None) -> int:
+def main(argv: list[str] | None = None) -> int:
+    """CLI — ``trust.html`` 과 문서 사본(``validation/``)을 쓴다.
+
+    Args:
+        argv: 명령줄 인자. ``None`` 이면 ``sys.argv[1:]`` 이다.
+
+    Returns:
+        종료 코드 — 0 성공, 1 리포트 폴더 없음, 2 인자 오류·게시된 폴더 안·금칙어.
+
+    Raises:
+        SystemExit: 인자가 잘못됐을 때(``argparse`` 가 낸다).
+    """
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--root", default=os.path.join(REPO, "reports"), help="리포트 폴더(읽기만 한다)")
     where = ap.add_mutually_exclusive_group(required=True)

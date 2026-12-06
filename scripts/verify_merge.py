@@ -94,6 +94,10 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Mapping
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # scripts/ 는 패키지가 아니다
 import memcap  # noqa: E402 — 자식 프로세스의 메모리 상한
@@ -118,27 +122,59 @@ class Section:
     (레포의 `test_research_imports` 가 그렇게 한다) 모듈이 `sys.modules` 에 없어
     dataclasses 가 `AttributeError: 'NoneType' object has no attribute '__dict__'`
     로 죽는다. 하네스가 레포 자신의 검사를 깨면 그 하네스는 못 쓴다.
+
+    Attributes:
+        name: 항목 이름(``worktree``·``lint``·``mutations`` 등).
+        status: 판정 — ``PASS``·``REJECT``·``WARN``·``SKIP`` 중 하나.
+        lines: 보고서에 적을 근거 줄들.
     """
 
     def __init__(self, name: str, status: str = PASS,
-                 lines: list[str] | None = None):
+                 lines: list[str] | None = None) -> None:
+        """항목을 만든다.
+
+        Args:
+            name: 항목 이름.
+            status: 처음 판정. 기본은 ``PASS`` 다.
+            lines: 처음 근거 줄들. None 이면 빈 목록이다.
+        """
         self.name = name
         self.status = status
         self.lines: list[str] = lines if lines is not None else []
 
     def say(self, msg: str) -> None:
+        """판정을 바꾸지 않고 근거 줄을 더한다.
+
+        Args:
+            msg: 적을 줄.
+        """
         self.lines.append(msg)
 
     def fail(self, msg: str) -> None:
+        """판정을 ``REJECT`` 로 바꾸고 이유를 적는다.
+
+        Args:
+            msg: 거부 이유.
+        """
         self.status = REJECT
         self.lines.append("REJECT — " + msg)
 
     def warn(self, msg: str) -> None:
+        """``REJECT`` 가 아니면 판정을 ``WARN`` 으로 바꾸고 경고를 적는다.
+
+        Args:
+            msg: 경고 내용.
+        """
         if self.status != REJECT:
             self.status = WARN
         self.lines.append("WARN — " + msg)
 
     def skip(self, msg: str) -> None:
+        """판정이 ``PASS`` 일 때만 ``SKIP`` 으로 바꾸고 건너뛴 이유를 적는다.
+
+        Args:
+            msg: 건너뛴 이유.
+        """
         if self.status == PASS:
             self.status = SKIP
         self.lines.append("SKIP — " + msg)
@@ -146,13 +182,36 @@ class Section:
 
 # --------------------------------------------------------------------------- 공통
 
-def run(cmd: list[str], cwd: Path, env: dict | None = None,
-        timeout: int = 1200) -> subprocess.CompletedProcess:
+def run(cmd: list[str], cwd: Path, env: dict[str, str] | None = None,
+        timeout: int = 1200) -> subprocess.CompletedProcess[str]:
+    """자식 프로세스를 메모리 상한을 걸고 돌려 출력을 텍스트로 모은다.
+
+    Args:
+        cmd: 실행할 명령과 인자.
+        cwd: 작업 폴더.
+        env: 환경 변수. None 이면 지금 환경을 물려준다.
+        timeout: 시간 상한(초).
+
+    Returns:
+        끝난 프로세스(``stdout``·``stderr`` 는 문자열).
+
+    Raises:
+        subprocess.TimeoutExpired: ``timeout`` 초 안에 끝나지 않았을 때 그대로 올린다.
+    """
     return subprocess.run(cmd, cwd=str(cwd), capture_output=True, text=True,
                           timeout=timeout, env=env, preexec_fn=memcap.cap_memory)
 
 
 def git(cwd: Path, *args: str) -> str:
+    """git 명령을 돌려 표준출력을 앞뒤 공백을 걷어 돌려준다.
+
+    Args:
+        cwd: git 을 돌릴 폴더.
+        *args: ``git`` 뒤에 붙일 인자.
+
+    Returns:
+        strip 한 표준출력. 실패해도 예외 없이 그때의 출력(대개 빈 문자열)이다.
+    """
     p = run(["git", *args], cwd, timeout=60)
     return p.stdout.strip()
 
@@ -160,16 +219,32 @@ def git(cwd: Path, *args: str) -> str:
 def porcelain(cwd: Path) -> list[str]:
     """``git status --porcelain`` 줄 — **strip 하지 않는다.** :func:`git` 은 앞뒤 공백을
     걷어 첫 줄의 ``" M"`` 이 ``"M"`` 이 되고, ``ln[3:]`` 이 경로 첫 글자를 먹었다
-    (``cripts/verify_merge.py`` — 첫 줄이 고친 검사 파일이면 새 검사 목록에서 빠진다)."""
+    (``cripts/verify_merge.py`` — 첫 줄이 고친 검사 파일이면 새 검사 목록에서 빠진다).
+
+    Args:
+        cwd: git 저장소 폴더.
+
+    Returns:
+        상태 줄 목록(앞 3글자가 상태 표시와 공백이다).
+    """
     return run(["git", "status", "--porcelain"], cwd, timeout=60).stdout.splitlines()
 
 
 def tail(text: str, n: int = 2000) -> str:
+    """긴 출력의 끝 ``n`` 글자만 남긴다.
+
+    Args:
+        text: 줄일 글.
+        n: 남길 글자 수.
+
+    Returns:
+        strip 한 글. 길면 ``"…\\n"`` 뒤에 끝 ``n`` 글자를 붙인 것이다.
+    """
     text = text.strip()
     return text if len(text) <= n else "…\n" + text[-n:]
 
 
-def py_env(worktree: Path) -> dict:
+def py_env(worktree: Path) -> dict[str, str]:
     """워크트리 소스를 **확실히** 임포트하게 하는 환경.
 
     함정: 이 저장소의 ``.venv`` 는 ``.pth`` 로 메인 저장소의 ``src`` 를 가리킨다.
@@ -177,6 +252,12 @@ def py_env(worktree: Path) -> dict:
     워크트리를 한 줄도 안 고쳐도 초록이 나온다(이 저장소의 상습 실패 모드 —
     "기능은 있고 쓰는 쪽이 안 씀" 의 검증판). PYTHONPATH 가 site-packages 보다
     앞서므로 이걸로 이기고, §임포트출처 검사가 실제로 이겼는지 확인한다.
+
+    Args:
+        worktree: 검증할 워크트리 루트.
+
+    Returns:
+        ``PYTHONPATH`` 를 워크트리 ``src``·루트로 두고 바이트코드 쓰기를 끈 환경 사본.
     """
     env = dict(os.environ)
     env["PYTHONPATH"] = str(worktree / "src") + os.pathsep + str(worktree)
@@ -186,6 +267,15 @@ def py_env(worktree: Path) -> dict:
 
 
 def interpreter(worktree: Path, explicit: str | None) -> str:
+    """검사를 돌릴 파이썬 인터프리터 경로를 고른다.
+
+    Args:
+        worktree: 검증할 워크트리 루트.
+        explicit: 명시한 인터프리터. 있으면 그대로 쓴다.
+
+    Returns:
+        ``explicit`` → 메인 레포 ``.venv`` → 워크트리 ``.venv`` → 지금 인터프리터 순으로 처음 있는 것.
+    """
     if explicit:
         return explicit
     for cand in (REPO / ".venv/bin/python", worktree / ".venv/bin/python"):
@@ -197,7 +287,16 @@ def interpreter(worktree: Path, explicit: str | None) -> str:
 # --------------------------------------------------------------------------- 1. 워크트리
 
 def sec_worktree(wt: Path, base: str, py: str) -> tuple[Section, list[str]]:
-    """워크트리가 검증 가능한 상태인가 + 임포트가 정말 워크트리에서 오는가."""
+    """워크트리가 검증 가능한 상태인가 + 임포트가 정말 워크트리에서 오는가.
+
+    Args:
+        wt: 검증할 워크트리 루트.
+        base: 기준 브랜치(또는 리비전).
+        py: 파이썬 인터프리터 경로.
+
+    Returns:
+        (판정 항목, merge-base 이후 새 커밋 sha 목록). 워크트리가 아니거나 merge-base 가 없으면 목록은 비어 있다.
+    """
     s = Section("worktree")
     if not (wt / ".git").exists():
         s.fail(f"{wt} 는 git 워크트리가 아니다")
@@ -244,6 +343,13 @@ def _ok_identity(addr: str, want: str) -> bool:
     **머지된 브랜치를 판정할 때마다 REJECT** 가 난다.
 
     허용은 이 둘로 좁힌다. 임의 도메인을 열면 규칙이 사라진다.
+
+    Args:
+        addr: 커밋의 author 또는 committer 메일 주소.
+        want: 레포 설정의 ``user.email``.
+
+    Returns:
+        허용 주소면 True.
     """
     return (addr == want
             or addr == "noreply@github.com"
@@ -258,6 +364,13 @@ def sec_identity(wt: Path, commits: list[str]) -> Section:
 
     ⚠️ 같은 규칙이 ``.github/workflows/commit-identity.yml`` 에도 있다. 봐주는 주소를 바꿀 때는
     둘을 같이 고쳐야 한다. 한쪽만 고쳐서 PR 검사가 계속 빨갛던 적이 있다.
+
+    Args:
+        wt: 검증할 워크트리 루트.
+        commits: 검사할 새 커밋 sha 목록.
+
+    Returns:
+        신원 판정 항목.
     """
     s = Section("identity")
     want_mail = git(wt, "config", "--get", "user.email")
@@ -282,10 +395,20 @@ def sec_identity(wt: Path, commits: list[str]) -> Section:
 
 #: CI 와 **같은 범위**를 본다. `src/ tests/` 만 보고 "통과" 라고 적었다가 CI 가
 #: 빨간 채로 남은 적이 있다 — 범위가 다르면 통과 보고가 거짓말이 된다.
-RUFF_PATHS = ("src/", "tests/", "scripts/", "research/")
+RUFF_PATHS = ("src/", "tests/", "scripts/", "research/", "site/", "hatch_build.py")
 
 
-def _ruff(py: str, cwd: Path, env: dict) -> set[str]:
+def _ruff(py: str, cwd: Path, env: dict[str, str]) -> set[str]:
+    """``RUFF_PATHS`` 에 ruff 를 돌려 위반을 줄번호 없이 모은다.
+
+    Args:
+        py: 파이썬 인터프리터 경로(옆에 ``ruff`` 가 있으면 그것을 쓴다).
+        cwd: 검사할 트리의 루트.
+        env: 자식 프로세스 환경.
+
+    Returns:
+        ``"경로: 코드 메시지"`` 꼴 위반 집합.
+    """
     ruff = Path(py).parent / "ruff"
     cmd = ([str(ruff)] if ruff.exists() else [py, "-m", "ruff"]) + \
         ["check", "--output-format", "concise", *RUFF_PATHS]
@@ -304,6 +427,15 @@ def sec_lint(wt: Path, py: str, base_sha: str, scratch: Path) -> Section:
     기준이 이미 빨간 상태일 수 있다(실제로 그랬다: 79e14df 에 8건이 남아 있었고
     뒤늦게 별도 커밋으로 고쳤다). 그걸 워크트리에 물리면 남의 빚으로 남을
     REJECT 하게 된다 — 판정이 틀리는 것보다 나쁜 건, 판정을 안 믿게 되는 것이다.
+
+    Args:
+        wt: 검증할 워크트리 루트.
+        py: 파이썬 인터프리터 경로.
+        base_sha: 기준 커밋 sha(이 트리를 풀어 기준 위반을 센다).
+        scratch: 기준 트리를 풀 임시 폴더.
+
+    Returns:
+        린트 판정 항목.
     """
     s = Section("lint")
     env = py_env(wt)
@@ -330,6 +462,15 @@ def sec_lint(wt: Path, py: str, base_sha: str, scratch: Path) -> Section:
 
 
 def sec_tests(wt: Path, py: str) -> Section:
+    """워크트리 소스로 전체 pytest 를 돌린다.
+
+    Args:
+        wt: 검증할 워크트리 루트.
+        py: 파이썬 인터프리터 경로.
+
+    Returns:
+        테스트 판정 항목(실패면 ``REJECT``).
+    """
     s = Section("tests")
     p = run([py, "-m", "pytest", "-q"], wt, py_env(wt), timeout=1800)
     last = [ln for ln in p.stdout.strip().splitlines() if ln.strip()][-1:] or [""]
@@ -354,7 +495,14 @@ EXEMPT_PLACEHOLDER = re.compile(r"^\W*(todo|fixme|tbd|xxx|later|나중에)\b", r
 
 
 def _comments(lines: list[str]) -> dict[int, str]:
-    """줄 번호 → 그 줄의 주석(``tokenize`` 의 COMMENT 토큰). 토큰화가 안 되는 파일이면 빈 표."""
+    """줄 번호 → 그 줄의 주석(``tokenize`` 의 COMMENT 토큰). 토큰화가 안 되는 파일이면 빈 표.
+
+    Args:
+        lines: 파일의 줄들.
+
+    Returns:
+        1부터 센 줄 번호 → 주석 문자열.
+    """
     import io
     import tokenize
     out: dict[int, str] = {}
@@ -371,7 +519,17 @@ def _exempt_reason(lines: list[str], lo: int, hi: int,
                    comments: dict[int, str] | None = None) -> str | None:
     """``lines[lo-1 .. hi-1]``(함수 본문) 또는 그 바로 위에 붙은 주석 줄들의 면제 이유.
 
-    위쪽은 빈 줄을 만나면 멈춘다 — 앞 함수의 면제가 다음 함수로 번지면 안 된다."""
+    위쪽은 빈 줄을 만나면 멈춘다 — 앞 함수의 면제가 다음 함수로 번지면 안 된다.
+
+    Args:
+        lines: 파일의 줄들.
+        lo: 함수 첫 줄 번호(데코레이터 포함, 1부터).
+        hi: 함수 끝 줄 번호.
+        comments: 미리 구한 :func:`_comments` 표. None 이면 여기서 구한다.
+
+    Returns:
+        길이·자리표시 조건을 통과한 첫 면제 이유. 없으면 None.
+    """
     comments = _comments(lines) if comments is None else comments
     cand = list(range(lo, hi + 1))
     i = lo - 1
@@ -389,14 +547,30 @@ def guard_names_test(guard: str, test: str) -> bool:
     """변이의 가드 nodeid 가 이 새 검사를 가리키는가 — **파일까지** 같아야 한다.
 
     함수 이름만 맞대면 다른 파일의 동명 가드(지금도 9쌍 있다)가 새 검사의 변이 미선언을 덮는다. 새 검사 쪽은
-    ``파일::함수`` 이고 가드는 클래스·매개변수가 붙을 수 있다(``파일::Class::test_x[a]``)."""
+    ``파일::함수`` 이고 가드는 클래스·매개변수가 붙을 수 있다(``파일::Class::test_x[a]``).
+
+    Args:
+        guard: 변이 선언의 가드 nodeid.
+        test: 새 검사의 ``파일::함수`` nodeid.
+
+    Returns:
+        파일과 함수 이름이 모두 같으면 True.
+    """
     g_file, _, g_rest = guard.partition("::")
     t_file, _, t_name = test.partition("::")
     return g_file == t_file and g_rest.split("::")[-1].split("[")[0] == t_name
 
 
 def changed_files(wt: Path, base_sha: str) -> set[str]:
-    """merge-base 이후 커밋 + 작업 트리(커밋 안 된 것 포함)에서 바뀐 경로."""
+    """merge-base 이후 커밋 + 작업 트리(커밋 안 된 것 포함)에서 바뀐 경로.
+
+    Args:
+        wt: 워크트리 루트.
+        base_sha: 기준(merge-base) 커밋 sha.
+
+    Returns:
+        레포 루트 기준 상대 경로 집합.
+    """
     out = set(git(wt, "diff", "--name-only", f"{base_sha}..HEAD").splitlines())
     out |= {ln[3:] for ln in porcelain(wt)}
     return {f for f in out if f}
@@ -407,6 +581,13 @@ def new_test_functions(wt: Path, base_sha: str) -> dict[str, str | None]:
 
     diff 의 변경 줄 번호를 새 파일의 AST 에 겹쳐 그 줄을 품은 ``def test_*`` 를 찾는다.
     파일 단위로 세면 "한 줄 고친 파일의 검사 40개" 가 전부 미선언으로 뜬다.
+
+    Args:
+        wt: 워크트리 루트.
+        base_sha: 기준(merge-base) 커밋 sha.
+
+    Returns:
+        ``tests/파일.py::test_이름`` → 면제 이유 또는 None.
     """
     out: dict[str, str | None] = {}
     files = [f for f in changed_files(wt, base_sha)
@@ -439,11 +620,19 @@ def new_test_functions(wt: Path, base_sha: str) -> dict[str, str | None]:
     return out
 
 
-def removed_mutations(base_text: str, spec_doc: dict) -> list[str]:
+def removed_mutations(base_text: str, spec_doc: dict[str, Any]) -> list[str]:
     """기준에는 있었는데 지금 없는 변이 — ``[[removed]]`` 에 이유가 없으면 그 이유로 REJECT 할 문장들.
 
     버그가 표현 불가능해져 지우는 것은 정상이다. 다만 이유가 diff 에 남아야 한다 — 검사를 약하게 만든 PR 이 변이를
-    같이 지우면 아무 신호 없이 통과했다."""
+    같이 지우면 아무 신호 없이 통과했다.
+
+    Args:
+        base_text: 기준 커밋의 ``tests/mutations.toml`` 본문. 비었거나 TOML 이 깨졌으면 검사하지 않는다.
+        spec_doc: 지금 ``mutations.toml`` 을 읽은 표(``mutation``·``removed`` 목록).
+
+    Returns:
+        이유가 없거나 짧은 삭제마다 한 문장. 문제가 없으면 빈 목록.
+    """
     if not base_text:
         return []
     try:
@@ -461,8 +650,15 @@ def removed_mutations(base_text: str, spec_doc: dict) -> list[str]:
     return out
 
 
-def mutation_edits(m: dict) -> list[dict]:
-    """한 변이의 편집 목록 — 단일 편집(file·find·replace)도 목록 하나로."""
+def mutation_edits(m: dict[str, Any]) -> list[dict[str, Any]]:
+    """한 변이의 편집 목록 — 단일 편집(file·find·replace)도 목록 하나로.
+
+    Args:
+        m: ``[[mutation]]`` 선언 하나.
+
+    Returns:
+        ``file``·``find``·``replace`` 를 가진 편집 표 목록.
+    """
     return m.get("edits") or [{"file": m.get("file"), "find": m.get("find"),
                                "replace": m.get("replace", "")}]
 
@@ -485,7 +681,15 @@ GUARD_COST = {
 }
 
 
-def mutation_cost(m: dict) -> float:
+def mutation_cost(m: dict[str, Any]) -> float:
+    """변이 하나의 예상 실행 비용 — 가장 비싼 가드 비용에 pytest 기동 1초를 더한다.
+
+    Args:
+        m: ``[[mutation]]`` 선언 하나.
+
+    Returns:
+        예상 비용(초, 대략). :data:`GUARD_COST` 에 없는 가드는 1초로 친다.
+    """
     cost = 1.0
     for g in m.get("guards") or []:
         cost = max(cost, GUARD_COST.get(g, GUARD_COST.get(g.split("::")[0], 1.0)))
@@ -493,15 +697,35 @@ def mutation_cost(m: dict) -> float:
 
 
 def parse_shard(text: str) -> tuple[int, int]:
+    """``"i/n"`` 꼴 샤드 지정을 읽는다.
+
+    Args:
+        text: 샤드 지정 문자열(예: ``"2/4"``).
+
+    Returns:
+        (i, n) — 1 ≤ i ≤ n.
+
+    Raises:
+        ValueError: 꼴이 틀렸거나 i 가 1..n 밖일 때.
+    """
     m = re.fullmatch(r"\s*(\d+)\s*/\s*(\d+)\s*", text or "")
     if not m or not 1 <= int(m.group(1)) <= int(m.group(2)):
         raise ValueError(f"샤드는 i/n (1 ≤ i ≤ n) 이어야 한다: {text!r}")
     return int(m.group(1)), int(m.group(2))
 
 
-def shard_of(muts: list[dict], i: int, n: int) -> list[dict]:
+def shard_of(muts: list[dict[str, Any]], i: int, n: int) -> list[dict[str, Any]]:
     """예상 비용이 큰 것부터 지금 가장 가벼운 몫에 넣는다(LPT). 결정적이다 — 같은 목록이면 샤드마다
-    같은 배정이 나와야 몫이 겹치거나 빠지지 않는다(id 로 동률을 깬다)."""
+    같은 배정이 나와야 몫이 겹치거나 빠지지 않는다(id 로 동률을 깬다).
+
+    Args:
+        muts: 나눌 변이 선언 목록.
+        i: 이 샤드 번호(1부터).
+        n: 샤드 수.
+
+    Returns:
+        ``i`` 번 몫의 변이들(선언 순서).
+    """
     load = [0.0] * n
     pick: list[list[dict]] = [[] for _ in range(n)]
     for m in sorted(muts, key=lambda m: (-mutation_cost(m), str(m.get("id")))):
@@ -522,7 +746,14 @@ _MOD_REF = re.compile(r"sectorflow(?:\.\w+)+")
 
 def module_refs(text: str) -> set[str]:
     """파이썬 소스가 참조하는 ``sectorflow`` 점 경로 — import 문(``from a.b import c`` → ``a.b.c``)과
-    문자열 안의 점 경로(``python -c "from sectorflow.tui.flow_app import main"``). 파싱이 안 되면 글자로."""
+    문자열 안의 점 경로(``python -c "from sectorflow.tui.flow_app import main"``). 파싱이 안 되면 글자로.
+
+    Args:
+        text: 파이썬 소스 본문.
+
+    Returns:
+        ``sectorflow`` 로 시작하는 점 경로 집합.
+    """
     try:
         tree = ast.parse(text)
     except SyntaxError:
@@ -539,7 +770,15 @@ def module_refs(text: str) -> set[str]:
 
 
 def _refs_hit(refs: set[str], mods: set[str]) -> bool:
-    """참조가 바뀐 모듈 자체이거나 그 안의 이름(``sectorflow.tui.flow_view.State``)이면 닿는다."""
+    """참조가 바뀐 모듈 자체이거나 그 안의 이름(``sectorflow.tui.flow_view.State``)이면 닿는다.
+
+    Args:
+        refs: 한 파일이 참조하는 점 경로들.
+        mods: 바뀐 모듈 점 경로들.
+
+    Returns:
+        하나라도 닿으면 True.
+    """
     return any(r == m or r.startswith(m + ".") for r in refs for m in mods)
 
 
@@ -548,14 +787,39 @@ def affected_guard_files(wt: Path, changed: set[str], guard_files: set[str]) -> 
 
     src 모듈은 그걸 참조하는 src 모듈로 닫고, 그 모듈을 참조하는 scripts 의 이름까지 넓힌 뒤, 가드 파일
     본문이 그 모듈명이나 스크립트 이름을 언급하면 닿는다고 본다. 서브프로세스로 띄우는 스크립트·
-    ``python -c "from sectorflow…"`` 도 글자로 남으므로 잡힌다."""
+    ``python -c "from sectorflow…"`` 도 글자로 남으므로 잡힌다.
+
+    Args:
+        wt: 워크트리 루트.
+        changed: 바뀐 파일 경로들.
+        guard_files: 후보 가드 파일 경로들.
+
+    Returns:
+        바뀐 코드에 닿는 가드 파일 경로 집합.
+    """
     def read(rel: str) -> str:
+        """워크트리 안의 파일을 읽는다.
+
+        Args:
+            rel: 워크트리 기준 상대 경로.
+
+        Returns:
+            본문. 못 읽으면 빈 문자열.
+        """
         try:
             return (wt / rel).read_text("utf-8")
         except (OSError, UnicodeDecodeError):
             return ""
 
     def mod_of(rel: str) -> str:
+        """``src/`` 아래 파일 경로를 모듈 점 경로로 바꾼다.
+
+        Args:
+            rel: ``src/…/x.py`` 꼴 경로.
+
+        Returns:
+            점 경로(``__init__.py`` 는 패키지 이름).
+        """
         parts = rel[len("src/"):-len(".py")].split("/")
         return ".".join(parts[:-1] if parts[-1] == "__init__" else parts)
 
@@ -581,13 +845,23 @@ def affected_guard_files(wt: Path, changed: set[str], guard_files: set[str]) -> 
     return out
 
 
-def changed_scope(muts: list[dict], changed: set[str], base_muts: dict[str, dict],
-                  wt: Path | None = None) -> tuple[list[dict], str]:
+def changed_scope(muts: list[dict[str, Any]], changed: set[str], base_muts: dict[str, dict[str, Any]],
+                  wt: Path | None = None) -> tuple[list[dict[str, Any]], str]:
     """로컬 pre-push 용 — 이 브랜치가 건드린 것과 닿는 변이만.
 
     고르는 기준: 편집 대상 파일이 바뀌었다 · 가드 파일이 바뀌었다 · 가드가 바뀐 src 모듈·스크립트를
     (import·문자열로) 참조한다(:func:`affected_guard_files`) · 선언이 기준에 없거나 달라졌다.
-    정적 참조라 동적 import 는 놓칠 수 있다 — 그래서 **전체는 GitHub 이 돈다.**"""
+    정적 참조라 동적 import 는 놓칠 수 있다 — 그래서 **전체는 GitHub 이 돈다.**
+
+    Args:
+        muts: 지금 선언된 변이 목록.
+        changed: 바뀐 파일 경로들.
+        base_muts: 기준 커밋의 변이 id → 선언.
+        wt: 워크트리 루트. None 이면 import 참조로 넓히지 않는다.
+
+    Returns:
+        (고른 변이 목록, 고른 이유 한 줄).
+    """
     hit = sorted({f for f in changed if f in FULL_TRIGGERS or f.startswith(FULL_TRIGGER_DIRS)})
     if hit:
         return list(muts), f"{', '.join(hit)} 가 바뀌어 전체"
@@ -604,11 +878,21 @@ def changed_scope(muts: list[dict], changed: set[str], base_muts: dict[str, dict
     return out, f"바뀐 파일 {len(changed)}개에 닿는 변이만(가드 파일 {len(touched)}개가 바뀐 코드를 참조)"
 
 
-def direct_scope(muts: list[dict], changed: set[str], base_muts: dict[str, dict]) -> tuple[list[dict], str]:
+def direct_scope(muts: list[dict[str, Any]], changed: set[str],
+                 base_muts: dict[str, dict[str, Any]]) -> tuple[list[dict[str, Any]], str]:
     """PR CI 용 — 이 PR 이 **직접** 건드린 변이만. 넓히기(:data:`FULL_TRIGGERS`·import 폐포)는 안 한다.
 
     넓혀서 생기는 안전은 main push 의 전체 실행(배포 관문)과 로컬 pre-push(``changed``)가 맡는다. 새로 선언한 변이를
-    앞에 둔다 — 시간 예산에 걸려 멈춰도 이 PR 이 새로 주장한 것은 먼저 돌았다."""
+    앞에 둔다 — 시간 예산에 걸려 멈춰도 이 PR 이 새로 주장한 것은 먼저 돌았다.
+
+    Args:
+        muts: 지금 선언된 변이 목록.
+        changed: 바뀐 파일 경로들.
+        base_muts: 기준 커밋의 변이 id → 선언.
+
+    Returns:
+        (고른 변이 목록 — 새 선언 먼저, 고른 이유 한 줄).
+    """
     out = []
     for m in muts:
         files = {e.get("file") for e in mutation_edits(m)}
@@ -619,8 +903,16 @@ def direct_scope(muts: list[dict], changed: set[str], base_muts: dict[str, dict]
     return out, f"바뀐 파일 {len(changed)}개가 직접 닿는 변이만"
 
 
-def auto_scope(env: dict, only: set[str]) -> str:
-    """로컬 ci-local(``CI`` 는 있고 ``GITHUB_ACTIONS`` 는 없다)이 주입 검증만 부르면 changed."""
+def auto_scope(env: Mapping[str, str], only: set[str]) -> str:
+    """로컬 ci-local(``CI`` 는 있고 ``GITHUB_ACTIONS`` 는 없다)이 주입 검증만 부르면 changed.
+
+    Args:
+        env: 환경 변수 표(보통 ``os.environ``).
+        only: 돌릴 항목 이름들.
+
+    Returns:
+        ``"changed"`` 또는 ``"all"``.
+    """
     if env.get("CI") and not env.get("GITHUB_ACTIONS") and only == {"mutations"}:
         return "changed"
     return "all"
@@ -657,18 +949,43 @@ def pytest_sessionfinish(session, exitstatus):
 '''
 
 
-def guard_items(results: dict, guard: str) -> dict:
-    """가드 nodeid 에 해당하는 실행 결과들 — 파라미터(``[...]``)·클래스 하위까지."""
+def guard_items(results: dict[str, dict[str, Any]], guard: str) -> dict[str, dict[str, Any]]:
+    """가드 nodeid 에 해당하는 실행 결과들 — 파라미터(``[...]``)·클래스 하위까지.
+
+    Args:
+        results: 기준선 nodeid → ``{"outcome", "dur", "msg"}``.
+        guard: 가드 nodeid(파일 또는 ``파일::검사``).
+
+    Returns:
+        그 가드에 드는 결과만 남긴 표.
+    """
     return {k: v for k, v in results.items()
             if k == guard or k.startswith(guard + "[") or k.startswith(guard + "::")}
 
 
 def run_baseline(wt: Path, py: str, guards: list[str], scratch: Path,
-                 timeout: int = 1800, full: bool = False) -> tuple[dict, list[str], str]:
+                 timeout: int = 1800,
+                 full: bool = False) -> tuple[dict[str, dict[str, Any]], list[str], str]:
     """모든 가드를 **pytest 한 번**에 — 결과, 못 찾은 nodeid, 출력 꼬리. ``full`` 이면 nodeid 없이 전체를 돈다.
 
     없는 nodeid 가 하나라도 있으면 pytest 는 아무것도 안 돌리고 끝난다(종료코드 4). 그 이름을
-    걷어내고 다시 돈다. 뒤의 주입 실행이 쓰도록 ``.pyc`` 를 여기서 남긴다(모듈 머리말)."""
+    걷어내고 다시 돈다. 뒤의 주입 실행이 쓰도록 ``.pyc`` 를 여기서 남긴다(모듈 머리말).
+
+    Args:
+        wt: 워크트리 루트.
+        py: 파이썬 인터프리터 경로.
+        guards: 돌릴 가드 nodeid 들.
+        scratch: 플러그인·결과 JSON 을 둘 임시 폴더.
+        timeout: pytest 한 번의 시간 상한(초).
+        full: True 면 nodeid 없이 전체 pytest 를 돈다.
+
+    Returns:
+        (nodeid → ``{"outcome", "dur", "msg"}`` 결과, 못 찾은 가드 nodeid, pytest 출력).
+        pytest 가 0·1 밖의 종료코드로 끝나면 결과는 빈 표다.
+
+    Raises:
+        subprocess.TimeoutExpired: pytest 가 ``timeout`` 을 넘기면 그대로 올린다.
+    """
     plug_dir = scratch / "baseline_plugin"
     plug_dir.mkdir(parents=True, exist_ok=True)
     (plug_dir / "vm_baseline.py").write_text(BASELINE_PLUGIN, "utf-8")
@@ -722,7 +1039,14 @@ ENV_FULL_RE = re.compile(r"^(?:E\s+|(?:FAILED|ERROR) \S+ - )?\w*Error: \[Errno (
 
 
 def env_full(text: str) -> str | None:
-    """출력에 임시 폴더 용량 오류가 있으면 사람에게 줄 설명."""
+    """출력에 임시 폴더 용량 오류가 있으면 사람에게 줄 설명.
+
+    Args:
+        text: pytest 출력 또는 실패 메시지.
+
+    Returns:
+        설명 문장. 용량 오류가 없으면 None.
+    """
     if not ENV_FULL_RE.search(text or ""):
         return None
     return (f"환경: 임시 폴더 용량(Errno 28/122) — 검사 판정이 아니다. TMPDIR={tempfile.gettempdir()} "
@@ -730,6 +1054,14 @@ def env_full(text: str) -> str | None:
 
 
 def _first_failure(stdout: str) -> str:
+    """pytest 출력에서 첫 실패 줄을 찾는다.
+
+    Args:
+        stdout: pytest 표준출력.
+
+    Returns:
+        ``FAILED``·``ERROR`` 로 시작하거나 `` failed`` 를 품은 첫 줄. 없으면 빈 문자열.
+    """
     return next((ln for ln in stdout.splitlines()
                  if ln.startswith("FAILED") or ln.startswith("ERROR") or " failed" in ln), "").strip()
 
@@ -740,15 +1072,38 @@ _stamps = itertools.count(1)
 
 
 def _stamp_mutant(target: Path, original_ns: int) -> None:
+    """주입한 파일의 mtime 을 원본 + 2초 × 번호로 둔다(``.pyc`` 재사용을 막는다).
+
+    Args:
+        target: 변이를 넣은 소스 파일.
+        original_ns: 원본의 mtime(나노초).
+    """
     os.utime(target, ns=(original_ns, original_ns + 2_000_000_000 * next(_stamps)))
 
 
-def _failed_tests(results: dict) -> list[str]:
+def _failed_tests(results: dict[str, dict[str, Any]]) -> list[str]:
+    """기준선 결과에서 실패한 검사 nodeid 를 고른다(수집 오류 항목은 뺀다).
+
+    Args:
+        results: 기준선 nodeid → 결과 표.
+
+    Returns:
+        정렬한 실패 nodeid 목록.
+    """
     return sorted(k for k, v in results.items() if v["outcome"] == "failed" and not k.startswith("<collect>"))
 
 
-def _say_baseline(s: Section, results: dict, guards: list[str], full: bool, secs: float) -> None:
-    """기준선 한 줄. 전체를 돌았으면 검사를 겸하므로 가드가 아닌 검사의 실패도 여기서 막는다."""
+def _say_baseline(s: Section, results: dict[str, dict[str, Any]], guards: list[str], full: bool,
+                  secs: float) -> None:
+    """기준선 한 줄. 전체를 돌았으면 검사를 겸하므로 가드가 아닌 검사의 실패도 여기서 막는다.
+
+    Args:
+        s: 적을 판정 항목.
+        results: 기준선 nodeid → 결과 표.
+        guards: 가드 nodeid 들.
+        full: 전체 pytest 를 돌았는지.
+        secs: 기준선에 든 시간(초).
+    """
     if not full:
         s.say(f"기준선: 가드 {len(set(guards))}개를 pytest 한 번에 ({secs:.0f}초)")
         return
@@ -766,7 +1121,22 @@ def sec_mutations(wt: Path, py: str, base_sha: str, spec_path: Path | None,
                   baseline_json: Path | None = None) -> Section:
     """**핵심.** 워크트리가 선언한 변이를 실제로 주입해 선언한 검사가 빨개지는가.
 
-    ``baseline_json`` — 부모(:func:`sec_mutations_parallel`)가 이 트리의 사본에서 돈 기준선. 있으면 다시 안 돈다."""
+    ``baseline_json`` — 부모(:func:`sec_mutations_parallel`)가 이 트리의 사본에서 돈 기준선. 있으면 다시 안 돈다.
+
+    Args:
+        wt: 워크트리 루트(변이를 이 트리에 넣고 되돌린다).
+        py: 파이썬 인터프리터 경로.
+        base_sha: 기준(merge-base) 커밋 sha.
+        spec_path: 변이 선언 파일. None 이면 ``tests/mutations.toml``.
+        shard: (i, n) — 이 몫만 돈다. None 이면 전부.
+        budget_min: 시간 예산(분). 두 배를 넘기면 멈추고 REJECT 한다.
+        scope: ``"all"``·``"changed"``·``"direct"`` 중 하나.
+        full_baseline: True 면 기준선을 전체 pytest 로 돌아 검사를 겸한다.
+        baseline_json: 이미 돈 기준선 결과 JSON. 있으면 기준선을 다시 돌지 않는다.
+
+    Returns:
+        주입 검증 판정 항목.
+    """
     import time
     t_start = time.monotonic()
     s = Section("mutations")
@@ -1042,11 +1412,24 @@ _COPY_SKIP_ROOT = {".venv", "reports", ".pytest_cache", ".ruff_cache", "coverage
 
 
 def can_parallel(wt: Path) -> bool:
-    """사본이 자기 ``.git`` 을 가질 수 있는가. 링크드 워크트리의 ``.git`` 은 파일이라 사본들이 인덱스 하나를 나눠 쓰게 된다."""
+    """사본이 자기 ``.git`` 을 가질 수 있는가. 링크드 워크트리의 ``.git`` 은 파일이라 사본들이 인덱스 하나를 나눠 쓰게 된다.
+
+    Args:
+        wt: 워크트리 루트.
+
+    Returns:
+        ``.git`` 이 폴더면 True.
+    """
     return (wt / ".git").is_dir()
 
 
 def _clone_tree(wt: Path, dst: Path) -> None:
+    """워크트리를 ``.git`` 째 사본으로 뜬다 — 뿌리의 :data:`_COPY_SKIP_ROOT` 는 빼고 ``.venv`` 는 링크로 잇는다.
+
+    Args:
+        wt: 원본 워크트리 루트.
+        dst: 사본을 만들 경로(아직 없어야 한다).
+    """
     root = str(wt)
     shutil.copytree(wt, dst, symlinks=True, ignore=lambda d, names: _COPY_SKIP_ROOT & set(names) if d == root else set())
     if (wt / ".venv").exists():                  # 검사가 ``.venv`` 를 찾으면 같은 것을 본다(판 분리는 PYTHONPATH 가 이긴다)
@@ -1060,7 +1443,20 @@ def sec_mutations_parallel(wt: Path, py: str, base_sha: str, spec_path: Path | N
     """주입을 트리 사본 ``workers`` 개에서 동시에 — 기준선은 여기서 한 번, 몫 나누기·판정은 :func:`sec_mutations` 그대로.
 
     사본마다 자식 하네스(``--shard i/n``)를 띄운다. 자식은 스레드 없이 혼자 돌아 ``preexec_fn`` 이 안전하고, 사본·임시 폴더가 따로라
-    서로의 주입을 못 본다. 어느 자식이든 결과를 못 남기면(죽음·메모리) 그 몫은 안 돈 것이다 — REJECT 다."""
+    서로의 주입을 못 본다. 어느 자식이든 결과를 못 남기면(죽음·메모리) 그 몫은 안 돈 것이다 — REJECT 다.
+
+    Args:
+        wt: 워크트리 루트.
+        py: 파이썬 인터프리터 경로.
+        base_sha: 기준(merge-base) 커밋 sha.
+        spec_path: 변이 선언 파일. None 이면 ``tests/mutations.toml``.
+        budget_min: 시간 예산(분). 기준선에 쓴 만큼 빼고 자식에게 넘긴다.
+        workers: 동시에 띄울 사본·자식 수.
+        full_baseline: True 면 기준선을 전체 pytest 로 돈다.
+
+    Returns:
+        몫들의 판정을 모은 주입 검증 항목.
+    """
     import time
     t_start = time.monotonic()
     s = Section("mutations")
@@ -1133,7 +1529,16 @@ def sec_mutations_parallel(wt: Path, py: str, base_sha: str, spec_path: Path | N
 
 
 def budget_verdict(elapsed_s: float, budget_min: float | None, stopped: int) -> tuple[str, str]:
-    """시간 예산 판정 — 멈췄거나 넘으면 REJECT, 75% 를 넘으면 WARN."""
+    """시간 예산 판정 — 멈췄거나 넘으면 REJECT, 75% 를 넘으면 WARN.
+
+    Args:
+        elapsed_s: 걸린 시간(초).
+        budget_min: 시간 예산(분). None·0 이면 판정하지 않는다.
+        stopped: 예산 때문에 돌리지 않은 변이 수.
+
+    Returns:
+        (판정 ``PASS``·``WARN``·``REJECT``, 이유 문장 — PASS 면 빈 문자열).
+    """
     if not budget_min:
         return PASS, ""
     if stopped:
@@ -1457,6 +1862,16 @@ def sec_render(wt: Path, py: str, report: str, scratch: Path,
     바뀐 것처럼) 화면이 아니라 표가 틀린 것이다. 워크트리는 변이 선언 파일의
     ``[render.expect]`` 로 갱신한다: ``"미실현[%p]" = []`` 는 "이 열은 이제
     뜻이 달라 값 검사에서 빼라"(구조 검사는 그대로 받는다)는 뜻이다.
+
+    Args:
+        wt: 워크트리 루트.
+        py: 파이썬 인터프리터 경로.
+        report: 리포트 폴더(``numbers.html`` 이 있어야 돈다, ``~`` 허용).
+        scratch: 스모크 스크립트·``expect.json`` 을 둘 임시 폴더.
+        spec: 변이 선언 파일(``[render.expect]`` 를 읽는다). None 이면 갱신 없음.
+
+    Returns:
+        렌더 판정 항목. 실데이터가 없으면 ``SKIP``.
     """
     s = Section("render")
     rpt = Path(os.path.expanduser(report))
@@ -1578,6 +1993,17 @@ sys.exit(1 if bad else 0)
 
 
 def sec_pty(wt: Path, py: str, report: str, scratch: Path) -> Section:
+    """실제 curses 경로를 pty 에서 띄워 본다(POSIX 전용).
+
+    Args:
+        wt: 워크트리 루트.
+        py: 파이썬 인터프리터 경로.
+        report: 리포트 폴더(``numbers.html`` 이 있어야 돈다, ``~`` 허용).
+        scratch: 스모크 스크립트를 둘 임시 폴더.
+
+    Returns:
+        pty 판정 항목. Windows 거나 실데이터가 없으면 ``SKIP``.
+    """
     s = Section("pty")
     if sys.platform == "win32":
         s.skip("pty 는 POSIX 전용")
@@ -1605,7 +2031,16 @@ ALL = ("worktree", "identity", "lint", "tests", "mutations",
 def build_demo(wt: Path, py: str, scratch: Path) -> tuple[str, str]:
     """이 워크트리 코드로 합성 데모 리포트를 짓는다 — (폴더, 오류). DB·실데이터가 없는 곳(CI)에서 화면 층을 늘 돌리려고.
 
-    옛 사본이 아니라 **지금 코드가 만든** 폴더를 본다. 새 표지·새 열이 옛 리포트에 가려지지 않는다."""
+    옛 사본이 아니라 **지금 코드가 만든** 폴더를 본다. 새 표지·새 열이 옛 리포트에 가려지지 않는다.
+
+    Args:
+        wt: 워크트리 루트.
+        py: 파이썬 인터프리터 경로.
+        scratch: 데모 폴더를 지을 임시 폴더.
+
+    Returns:
+        (데모 폴더 경로, 오류 문장). 성공하면 오류는 빈 문자열, 실패하면 폴더가 빈 문자열.
+    """
     out = scratch / "demo"
     p = run([py, "-c", "import sys; from sectorflow.demo import ensure; ensure(sys.argv[1], force=True)", str(out)],
             wt, py_env(wt), timeout=900)
@@ -1620,7 +2055,27 @@ def verify(wt: Path, base: str, report: str, only: set[str], py: str,
            scope: str = "all", demo: bool = False,
            required: frozenset[str] | set[str] = frozenset(), workers: int = 1, full_baseline: bool = False,
            baseline_json: Path | None = None) -> tuple[str, list[Section]]:
-    """``required`` — 사용자가 이름을 대어 요청한 층. 그 층의 SKIP 은 PASS 가 아니라 REJECT 다(폴더 오타로 아무것도 안 돌고 초록이었다)."""
+    """``required`` — 사용자가 이름을 대어 요청한 층. 그 층의 SKIP 은 PASS 가 아니라 REJECT 다(폴더 오타로 아무것도 안 돌고 초록이었다).
+
+    Args:
+        wt: 검증할 워크트리 루트.
+        base: 기준 브랜치(또는 리비전).
+        report: 화면 층이 볼 리포트 폴더.
+        only: 돌릴 항목 이름들(:data:`ALL` 의 부분집합).
+        py: 파이썬 인터프리터 경로.
+        spec: 변이 선언 파일. None 이면 워크트리의 ``tests/mutations.toml``.
+        shard: (i, n) — 주입 검증의 이 몫만 돈다.
+        budget_min: 주입 검증 시간 예산(분).
+        scope: 주입 검증 범위 ``"all"``·``"changed"``·``"direct"``.
+        demo: True 면 화면 층을 이 코드로 지은 합성 데모로 돈다.
+        required: 이름을 대어 요청한 층들.
+        workers: 주입 검증을 동시에 돌릴 사본 수.
+        full_baseline: True 면 기준선을 전체 pytest 로 돈다.
+        baseline_json: 이미 돈 기준선 결과 JSON(자식 하네스용).
+
+    Returns:
+        (전체 판정 ``PASS``·``REJECT``, 항목별 판정 목록).
+    """
     secs: list[Section] = []
     scratch = Path(tempfile.mkdtemp(prefix="verify_merge."))
     try:
@@ -1637,6 +2092,11 @@ def verify(wt: Path, base: str, report: str, only: set[str], py: str,
             s0.say(f"화면 층은 이 코드로 지은 합성 데모로 돈다: {report}")
 
         def mutations() -> Section:
+            """범위·동시 수에 맞춰 주입 검증을 돈다.
+
+            Returns:
+                주입 검증 판정 항목.
+            """
             # changed·direct 는 가드만, 하나씩 돈다 — ci-local 은 같은 워크플로의 전체 pytest 를 이미 돌았다.
             full = full_baseline and scope == "all" and shard is None
             if workers > 1 and scope == "all" and shard is None and can_parallel(wt):
@@ -1667,6 +2127,16 @@ def verify(wt: Path, base: str, report: str, only: set[str], py: str,
 
 
 def render_report(wt: Path, verdict: str, secs: list[Section]) -> str:
+    """판정과 항목별 근거를 사람이 읽을 보고서 글로 짠다.
+
+    Args:
+        wt: 검증한 워크트리 루트.
+        verdict: 전체 판정.
+        secs: 항목별 판정 목록.
+
+    Returns:
+        여러 줄 보고서.
+    """
     out = ["", "=" * 78, f"머지 검증 — {wt}", "=" * 78]
     for s in secs:
         out.append("")
@@ -1704,6 +2174,15 @@ SELF_TEST_GUARD = "tests/test_tui_flow_view.py::test_data_cells_sit_under_their_
 
 
 def _self_spec(guard: str, find: str = SELF_TEST_FIND) -> str:
+    """자기 검증용 ``[[mutation]]`` 선언 하나를 TOML 글로 만든다.
+
+    Args:
+        guard: 가드 nodeid.
+        find: 앵커. 기본은 :data:`SELF_TEST_FIND`.
+
+    Returns:
+        ``mutations.toml`` 에 쓸 TOML 본문.
+    """
     return ("[[mutation]]\n"
             'id = "accel-cell-shows-wrong-field"\n'
             'why = "가속 열이 다른 값을 그린다"\n'
@@ -1720,7 +2199,14 @@ def _scratch_repo(dst: Path, base: str, mail: str, name: str) -> None:
     레포 검사 중엔 이력을 읽는 것이 있다(``tests/test_screenshots_fresh.py`` 는 원장 sha 의 감시 경로
     트리를, ``test_trust_page`` 의 사전등록 검사는 커밋 조상 관계를 본다). 뿌리 커밋 하나로 만들던 때는
     손 안 댄 ``clean`` 이 그 검사로 REJECT 났다(#59·#114·#116, 2026-11-21~12-05 주간 자기 검증).
-    시나리오 판정은 ``base..HEAD`` 만 보니 원본 이력이 이어져도 "새 커밋 0건" 은 그대로다."""
+    시나리오 판정은 ``base..HEAD`` 만 보니 원본 이력이 이어져도 "새 커밋 0건" 은 그대로다.
+
+    Args:
+        dst: 새 저장소를 만들 폴더.
+        base: 복제할 기준 리비전(이 레포에서 ``git archive`` 한다).
+        mail: 새 저장소의 ``user.email``.
+        name: 새 저장소의 ``user.name``.
+    """
     dst.mkdir(parents=True, exist_ok=True)
     tar = subprocess.run(["git", "archive", base], cwd=str(REPO),
                          capture_output=True, timeout=120)
@@ -1738,16 +2224,33 @@ def _scratch_repo(dst: Path, base: str, mail: str, name: str) -> None:
 
 
 def self_test(py: str, report: str) -> int:
+    """일부러 깨진 워크트리 시나리오들로 하네스가 맞는 항목에서 맞는 판정을 내는지 본다.
+
+    Args:
+        py: 파이썬 인터프리터 경로.
+        report: 화면 층이 볼 리포트 폴더.
+
+    Returns:
+        모든 시나리오가 나와야 할 판정을 냈으면 0, 아니면 1.
+    """
     print(SELF_SCENARIOS)
     mail = git(REPO, "config", "--get", "user.email") or "a@b.c"
     name = git(REPO, "config", "--get", "user.name") or "x"
     root = Path(tempfile.mkdtemp(prefix="verify_merge.selftest."))
     results: list[tuple[str, str, str, bool]] = []
 
-    def scenario(tag: str, only: set[str], want: str, setup,
+    def scenario(tag: str, only: set[str], want: str, setup: Callable[[Path], None],
                  by: str | None = None) -> None:
         """`by` = 그 판정을 내야 하는 항목. 엉뚱한 이유로 난 REJECT 는 통과가 아니다
-        (예: 하네스 자신이 레포 검사를 깨서 pytest 가 빨개진 것)."""
+        (예: 하네스 자신이 레포 검사를 깨서 pytest 가 빨개진 것).
+
+        Args:
+            tag: 시나리오 이름(임시 저장소 폴더 이름도 된다).
+            only: 돌릴 항목 이름들.
+            want: 나와야 할 전체 판정.
+            setup: 임시 저장소를 깨뜨리는 함수.
+            by: 그 판정을 내야 하는 항목 이름. None 이면 어느 항목이든 된다.
+        """
         wt = root / tag
         _scratch_repo(wt, "HEAD", mail, name)
         if only == {"mutations"}:
@@ -1771,6 +2274,13 @@ def self_test(py: str, report: str) -> int:
                     print("      " + ln[:200])
 
     def commit(wt: Path, msg: str, mail_override: str | None = None) -> None:
+        """임시 저장소의 변경을 모두 커밋한다.
+
+        Args:
+            wt: 임시 저장소 루트.
+            msg: 커밋 메시지.
+            mail_override: 주면 author·committer 메일을 이것으로 덮는다(신원 위반 시나리오용).
+        """
         subprocess.run(["git", "add", "-A"], cwd=str(wt), capture_output=True)
         env = dict(os.environ)
         if mail_override:
@@ -1787,6 +2297,11 @@ def self_test(py: str, report: str) -> int:
 
     # ② 테스트 실패
     def break_test(wt: Path) -> None:
+        """늘 실패하는 검사 파일을 넣고 커밋한다.
+
+        Args:
+            wt: 임시 저장소 루트.
+        """
         (wt / "tests/test_zz_broken.py").write_text(
             "def test_broken():\n    assert False, '일부러 깨뜨림'\n", "utf-8")
         commit(wt, "broken test")
@@ -1794,6 +2309,11 @@ def self_test(py: str, report: str) -> int:
 
     # ③ 신원 위반 — 회사 이메일이 새어 들어간 커밋
     def bad_identity(wt: Path) -> None:
+        """다른 메일 주소로 커밋을 하나 만든다.
+
+        Args:
+            wt: 임시 저장소 루트.
+        """
         (wt / "README.md").write_text(
             (wt / "README.md").read_text("utf-8") + "\n", "utf-8")
         commit(wt, "leak", mail_override="someone@corp.example.com")
@@ -1802,6 +2322,11 @@ def self_test(py: str, report: str) -> int:
 
     # ④ 변이를 못 잡는 검사 — 이 하네스의 존재 이유
     def blind_guard(wt: Path) -> None:
+        """변이를 못 잡는 검사를 가드로 선언하고 커밋한다.
+
+        Args:
+            wt: 임시 저장소 루트.
+        """
         (wt / "tests/test_zz_blind.py").write_text(
             '"""폭만 보는 검사 — 셀이 통째로 빠져도 초록이다."""\n'
             "from sectorflow.tui.flow_view import cell_width\n\n\n"
@@ -1815,6 +2340,11 @@ def self_test(py: str, report: str) -> int:
 
     # ⑤ 진짜 잡는 검사 — 같은 변이를 기존 정렬 검사에 걸면 REJECT 가 아니어야 한다.
     def real_guard(wt: Path) -> None:
+        """변이를 잡는 기존 정렬 검사를 가드로 선언하고 커밋한다.
+
+        Args:
+            wt: 임시 저장소 루트.
+        """
         (wt / "tests/mutations.toml").write_text(
             _self_spec(SELF_TEST_GUARD), "utf-8")
         commit(wt, "real guard")
@@ -1822,18 +2352,32 @@ def self_test(py: str, report: str) -> int:
 
     # ⑤-2 앵커가 사라진 변이 — 예전엔 경고로 넘어가 변이 셋이 조용히 죽었다. REJECT 여야 한다.
     def dead_anchor(wt: Path) -> None:
+        """어디에도 없는 앵커로 변이를 선언하고 커밋한다.
+
+        Args:
+            wt: 임시 저장소 루트.
+        """
         (wt / "tests/mutations.toml").write_text(
             _self_spec(SELF_TEST_GUARD, find="이 앵커는 어디에도 없다"), "utf-8")
         commit(wt, "dead anchor")
     scenario("dead-anchor", {"mutations"}, REJECT, dead_anchor, by="mutations")
 
     def _one_mutation(wt: Path) -> None:
-        """⑥·⑦ 은 새 검사 판정만 본다 — 변이 302개를 시나리오마다 다시 주입할 이유가 없다."""
+        """⑥·⑦ 은 새 검사 판정만 본다 — 변이 302개를 시나리오마다 다시 주입할 이유가 없다.
+
+        Args:
+            wt: 임시 저장소 루트.
+        """
         (wt / "tests/mutations.toml").write_text(_self_spec(SELF_TEST_GUARD), "utf-8")
 
     # ⑥ 변이 미선언 새 검사 → REJECT. 예전엔 경고였고(이 시나리오가 PASS 를 못박았다) 그 사이
     #    미선언 검사 14개가 쌓였다.
     def undeclared(wt: Path) -> None:
+        """변이 선언 없는 새 검사를 넣고 커밋한다.
+
+        Args:
+            wt: 임시 저장소 루트.
+        """
         _one_mutation(wt)
         (wt / "tests/test_zz_new.py").write_text(
             "def test_new_but_undeclared():\n    assert True\n", "utf-8")
@@ -1843,6 +2387,11 @@ def self_test(py: str, report: str) -> int:
 
     # ⑦ 같은 새 검사에 이유 있는 면제 표시 → PASS. 이유 없는 표시는 ⑥ 과 같다(REJECT).
     def exempted(wt: Path) -> None:
+        """이유 있는 면제 표시를 단 새 검사를 넣고 커밋한다.
+
+        Args:
+            wt: 임시 저장소 루트.
+        """
         _one_mutation(wt)
         (wt / "tests/test_zz_new.py").write_text(
             "# mutation-exempt: 픽스처 자체를 보는 검사라 주입할 소스가 없다\n"
@@ -1851,6 +2400,11 @@ def self_test(py: str, report: str) -> int:
     scenario("exempt-test", {"mutations"}, PASS, exempted)
 
     def bare_exempt(wt: Path) -> None:
+        """이유 없는 면제 표시를 단 새 검사를 넣고 커밋한다.
+
+        Args:
+            wt: 임시 저장소 루트.
+        """
         _one_mutation(wt)
         (wt / "tests/test_zz_new.py").write_text(
             "def test_new_bare_exempt():  # mutation-exempt:\n    assert True\n", "utf-8")
@@ -1868,6 +2422,17 @@ def self_test(py: str, report: str) -> int:
 # --------------------------------------------------------------------------- CLI
 
 def main(argv: list[str] | None = None) -> int:
+    """명령줄 진입점 — 인자를 읽어 검증하고 보고서를 표준출력에 찍는다.
+
+    Args:
+        argv: 명령줄 인자. None 이면 ``sys.argv[1:]``.
+
+    Returns:
+        판정이 PASS 면 0, 아니면 1(자기 검증은 :func:`self_test` 의 값).
+
+    Raises:
+        SystemExit: 인자 오류(워크트리 경로 없음·모르는 항목·틀린 샤드)일 때 ``argparse`` 가 올린다.
+    """
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("worktree", nargs="?", help="검증할 워크트리 경로")
     ap.add_argument("--base", default=DEFAULT_BASE, help="기준 브랜치/커밋")

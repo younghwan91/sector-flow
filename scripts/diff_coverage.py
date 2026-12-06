@@ -31,6 +31,7 @@ import subprocess
 import sys
 import tomllib
 from pathlib import Path
+from typing import Any
 
 ROOTS = ("src/", "scripts/")
 #: 줄 커버리지를 잴 수 없어 변이 유무로 보는 파일.
@@ -38,13 +39,32 @@ UNMEASURABLE = (".sh", ".html")
 
 
 def git(*args: str, cwd: Path | None = None) -> str:
+    """경로 따옴표를 끈 git 을 불러 표준 출력을 돌려준다.
+
+    Args:
+        *args: ``git`` 뒤에 붙일 인자.
+        cwd: git 을 돌릴 폴더. None 이면 현재 폴더.
+
+    Returns:
+        git 의 표준 출력.
+
+    Raises:
+        subprocess.CalledProcessError: git 이 0 이 아닌 코드로 끝나면(``check=True``).
+    """
     # quotePath 끄기 — 한글 경로가 "\355\225..." 로 따옴표 쳐져 와서 coverage 의 경로와 안 맞았다.
     return subprocess.run(["git", "-c", "core.quotePath=false", *args], cwd=cwd, capture_output=True,
                           text=True, check=True).stdout
 
 
 def _unquote(path: str) -> str:
-    """git 이 특수 문자(따옴표·탭·줄바꿈)가 든 경로를 C 문자열로 감싼 경우 푼다."""
+    """git 이 특수 문자(따옴표·탭·줄바꿈)가 든 경로를 C 문자열로 감싼 경우 푼다.
+
+    Args:
+        path: git 이 찍은 경로(따옴표로 감쌌을 수 있다).
+
+    Returns:
+        따옴표·이스케이프를 푼 UTF-8 경로. 감싸지 않았으면 그대로.
+    """
     if len(path) >= 2 and path[0] == path[-1] == '"':
         raw = path[1:-1].encode("latin-1", "backslashreplace").decode("unicode_escape")
         return raw.encode("latin-1").decode("utf-8")
@@ -52,14 +72,30 @@ def _unquote(path: str) -> str:
 
 
 def new_files(base: str, cwd: Path | None = None) -> set[str]:
-    """merge-base 이후 **새로 생긴** 파일."""
+    """merge-base 이후 **새로 생긴** 파일.
+
+    Args:
+        base: 기준 브랜치/커밋(``HEAD`` 와의 merge-base 를 쓴다).
+        cwd: git 을 돌릴 폴더.
+
+    Returns:
+        ``src/``·``scripts/`` 아래 새로 더해진 파일 경로 집합.
+    """
     mb = git("merge-base", base, "HEAD", cwd=cwd).strip()
     return {_unquote(p) for p in git("diff", "--name-only", "--diff-filter=A", mb, "--", *ROOTS,
                                      cwd=cwd).splitlines() if p}
 
 
 def changed_lines(base: str, cwd: Path | None = None) -> dict[str, set[int]]:
-    """merge-base(base, HEAD) 이후 바뀐(더해진) 줄 번호 — 새 파일 기준. 작업 트리 변경도 넣는다."""
+    """merge-base(base, HEAD) 이후 바뀐(더해진) 줄 번호 — 새 파일 기준. 작업 트리 변경도 넣는다.
+
+    Args:
+        base: 기준 브랜치/커밋.
+        cwd: git 을 돌릴 폴더.
+
+    Returns:
+        ``.py`` 경로 → 더해진 줄 번호(1부터) 집합. 줄이 없는 파일은 뺀다.
+    """
     mb = git("merge-base", base, "HEAD", cwd=cwd).strip()
     diff = git("diff", "-U0", "--no-color", "--no-ext-diff", mb, "--", *ROOTS, cwd=cwd)
     out: dict[str, set[int]] = {}
@@ -77,14 +113,29 @@ def changed_lines(base: str, cwd: Path | None = None) -> dict[str, set[int]]:
 
 
 def changed_unmeasurable(base: str, cwd: Path | None = None) -> set[str]:
-    """merge-base 이후 바뀐 ``.sh``·``.html`` (지운 파일 제외)."""
+    """merge-base 이후 바뀐 ``.sh``·``.html`` (지운 파일 제외).
+
+    Args:
+        base: 기준 브랜치/커밋.
+        cwd: git 을 돌릴 폴더.
+
+    Returns:
+        줄 커버리지를 잴 수 없는 바뀐 파일 경로 집합.
+    """
     mb = git("merge-base", base, "HEAD", cwd=cwd).strip()
     names = git("diff", "--name-only", "--diff-filter=d", mb, "--", *ROOTS, cwd=cwd).splitlines()
     return {p for p in map(_unquote, names) if p.endswith(UNMEASURABLE)}
 
 
 def mutation_targets(root: Path) -> set[str]:
-    """``tests/mutations.toml`` 이 주입하는 파일들. 선언이 없으면 빈 집합."""
+    """``tests/mutations.toml`` 이 주입하는 파일들. 선언이 없으면 빈 집합.
+
+    Args:
+        root: 레포 뿌리.
+
+    Returns:
+        변이 선언의 ``file``(다중 편집이면 ``edits`` 의 각 ``file``) 집합.
+    """
     spec = root / "tests" / "mutations.toml"
     if not spec.is_file():
         return set()
@@ -95,7 +146,17 @@ def mutation_targets(root: Path) -> set[str]:
 
 
 def statement_lines(source: str) -> set[int]:
-    """coverage 가 없을 때 쓰는 근사 — 문장이 시작하는 줄(독스트링·함수 머리 포함)."""
+    """coverage 가 없을 때 쓰는 근사 — 문장이 시작하는 줄(독스트링·함수 머리 포함).
+
+    Args:
+        source: 파이썬 소스 텍스트.
+
+    Returns:
+        문장이 시작하는 줄 번호 집합.
+
+    Raises:
+        SyntaxError: 소스를 파싱하지 못하면 그대로 올린다(호출자가 받는다).
+    """
     lines: set[int] = set()
     for node in ast.walk(ast.parse(source)):
         if isinstance(node, ast.stmt):
@@ -103,8 +164,18 @@ def statement_lines(source: str) -> set[int]:
     return lines
 
 
-def measure(changed: dict[str, set[int]], cov: dict, root: Path) -> list[dict]:
-    """파일마다 (바뀐 실행 줄, 그중 실행된 줄, 안 덮인 줄)."""
+def measure(changed: dict[str, set[int]], cov: dict[str, Any], root: Path) -> list[dict[str, Any]]:
+    """파일마다 (바뀐 실행 줄, 그중 실행된 줄, 안 덮인 줄).
+
+    Args:
+        changed: 파일 경로 → 바뀐 줄 번호 집합(``changed_lines``).
+        cov: ``coverage json`` 출력(``files`` 아래 ``executed_lines``·``missing_lines``).
+        root: 레포 뿌리. coverage 가 모르는 파일은 여기서 읽어 직접 센다.
+
+    Returns:
+        행 목록. 각 행은 ``path``·``lines``(바뀐 실행 줄)·``hit``(실행된 줄)·``miss``(안 덮인 줄, 정렬)·
+        ``measured``(coverage 가 잰 파일인가)를 갖는다. 지운 파일과 바뀐 실행 줄이 없는 파일은 뺀다.
+    """
     files = cov.get("files", {})
     rows = []
     for path, lines in sorted(changed.items()):
@@ -129,6 +200,14 @@ def measure(changed: dict[str, set[int]], cov: dict, root: Path) -> list[dict]:
 
 
 def ranges(nums: list[int]) -> str:
+    """정렬된 줄 번호를 ``3-5,9`` 꼴의 구간 문자열로 줄인다.
+
+    Args:
+        nums: 오름차순 줄 번호.
+
+    Returns:
+        쉼표로 이은 구간 문자열. 비면 빈 문자열.
+    """
     out, start, prev = [], None, None
     for n in nums:
         if start is None:
@@ -143,11 +222,21 @@ def ranges(nums: list[int]) -> str:
     return ",".join(out)
 
 
-def report(rows: list[dict], minimum: float, new: set[str] | None = None,
+def report(rows: list[dict[str, Any]], minimum: float, new: set[str] | None = None,
            new_minimum: float = 50.0) -> tuple[bool, str]:
     """전체 몫이 ``minimum`` 미만이거나, **새 파일** 하나라도 ``new_minimum`` 미만이면 실패.
 
-    새 파일 바닥이 따로 있는 이유: 큰 PR 에서는 아무도 안 돌린 새 스크립트 하나가 전체 80% 안에 묻힌다."""
+    새 파일 바닥이 따로 있는 이유: 큰 PR 에서는 아무도 안 돌린 새 스크립트 하나가 전체 80% 안에 묻힌다.
+
+    Args:
+        rows: ``measure`` 의 행 목록.
+        minimum: 전체 변경 줄 커버리지 하한(%).
+        new: 새로 생긴 파일 경로 집합. None 이면 빈 집합.
+        new_minimum: 새 파일 하나하나의 커버리지 하한(%).
+
+    Returns:
+        (통과 여부, 사람이 읽을 보고문).
+    """
     new = new or set()
     total = sum(len(r["lines"]) for r in rows)
     hit = sum(len(r["hit"]) for r in rows)
@@ -172,6 +261,17 @@ def report(rows: list[dict], minimum: float, new: set[str] | None = None,
 
 
 def main(argv: list[str] | None = None) -> int:
+    """명령행 진입점. 변경 줄 커버리지와 잴 수 없는 파일의 변이 유무를 본다.
+
+    Args:
+        argv: 명령행 인자. None 이면 ``sys.argv[1:]``.
+
+    Returns:
+        종료 코드 — 0 통과, 1 실패, 2 커버리지 결과 파일 없음.
+
+    Raises:
+        subprocess.CalledProcessError: git 호출이 실패하면 그대로 올린다.
+    """
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--base", default="origin/main", help="기준 브랜치/커밋 (merge-base 를 쓴다)")
     ap.add_argument("--json", default="coverage.json", help="`coverage json` 출력")

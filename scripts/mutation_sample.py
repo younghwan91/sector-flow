@@ -38,6 +38,7 @@ import tempfile
 import time
 from collections import Counter
 from pathlib import Path
+from typing import Any
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # scripts/ 는 패키지가 아니다
 import memcap  # noqa: E402 — 검사 프로세스의 메모리 상한
@@ -65,13 +66,36 @@ ARITH = {ast.Add: "-", ast.Sub: "+", ast.Mult: "/", ast.Div: "*"}
 SHALLOW = ("tests/test_mutation_spec.py", "tests/test_docs_refs.py")
 
 
-def mutants(source: str, path: str, executed: set[int] | None = None, only: set[int] | None = None) -> list[dict]:
-    """``source`` 에서 뽑을 수 있는 변이 전부. 열은 바이트 기준(``ast`` 와 같다). 줄을 넘는 식은 뺀다."""
+def mutants(source: str, path: str, executed: set[int] | None = None,
+            only: set[int] | None = None) -> list[dict[str, Any]]:
+    """``source`` 에서 뽑을 수 있는 변이 전부. 열은 바이트 기준(``ast`` 와 같다). 줄을 넘는 식은 뺀다.
+
+    Args:
+        source: 파이썬 소스 텍스트.
+        path: 레포 뿌리 기준 파일 경로(변이의 ``file`` 로 적는다).
+        executed: 실행된 줄 번호. None 이면 거르지 않는다.
+        only: 이 줄들에서만 뽑는다. None 이면 거르지 않는다.
+
+    Returns:
+        변이 사전 목록 — ``file``·``line``·``c0``·``c1``(바이트 열)·``old``·``new``·``kind``·``text``.
+
+    Raises:
+        SyntaxError: 소스를 파싱하지 못하면.
+    """
     lines = source.splitlines(keepends=True)
     tree = ast.parse(source)
     out: list[dict] = []
 
     def add(lno: int, c0: int, c1: int, new: str, kind: str) -> None:
+        """거르기를 지난 자리에서 글자가 실제로 바뀌면 변이 하나를 더한다.
+
+        Args:
+            lno: 줄 번호(1부터).
+            c0: 바꿀 구간의 시작 바이트 열.
+            c1: 바꿀 구간의 끝 바이트 열.
+            new: 넣을 글자.
+            kind: 변이 종류(``cmp``·``bool``·``arith``·``const``·``negif``·``retnone``).
+        """
         if (executed is not None and lno not in executed) or (only is not None and lno not in only):
             return
         old = lines[lno - 1].encode()[c0:c1].decode()
@@ -80,6 +104,15 @@ def mutants(source: str, path: str, executed: set[int] | None = None, only: set[
                         "text": lines[lno - 1].strip()[:150]})
 
     def between(a: ast.expr, b: ast.expr) -> str:
+        """두 식 사이의 글자(연산자 자리)를 앞뒤 공백 없이 돌려준다.
+
+        Args:
+            a: 왼쪽 식.
+            b: 오른쪽 식(``a`` 가 끝나는 줄에서 시작해야 한다).
+
+        Returns:
+            ``a`` 끝과 ``b`` 시작 사이의 글자.
+        """
         return lines[a.end_lineno - 1].encode()[a.end_col_offset:b.col_offset].decode().strip()
 
     for n in ast.walk(tree):
@@ -109,8 +142,19 @@ def mutants(source: str, path: str, executed: set[int] | None = None, only: set[
     return out
 
 
-def apply_mutant(root: Path, m: dict) -> bytes:
-    """주입하고 원본 바이트를 돌려준다. 그 자리가 ``old`` 가 아니면 코드가 바뀐 것이다 — ``ValueError``."""
+def apply_mutant(root: Path, m: dict[str, Any]) -> bytes:
+    """주입하고 원본 바이트를 돌려준다. 그 자리가 ``old`` 가 아니면 코드가 바뀐 것이다 — ``ValueError``.
+
+    Args:
+        root: 주입할 체크아웃의 뿌리.
+        m: 변이 사전(:func:`mutants`).
+
+    Returns:
+        주입 전 파일의 원본 바이트.
+
+    Raises:
+        ValueError: 그 자리의 글자가 ``old`` 와 다르면.
+    """
     p = root / m["file"]
     orig = p.read_bytes()
     lines = orig.split(b"\n")
@@ -123,11 +167,26 @@ def apply_mutant(root: Path, m: dict) -> bytes:
 
 
 def verdict(rc: "int | str") -> str:
+    """pytest 종료코드를 판정 이름으로 바꾼다.
+
+    Args:
+        rc: pytest 종료코드, 또는 ``"timeout"``·``"memory"``·``"invalid"``.
+
+    Returns:
+        ``survived``(0)·``killed``(1)·``timeout``, 그 밖은 ``invalid``.
+    """
     return {0: "survived", 1: "killed", "timeout": "timeout"}.get(rc, "invalid")
 
 
 def first_failure(stdout: str) -> str:
-    """요약의 첫 ``FAILED``·``ERROR`` 줄의 nodeid. 없으면 빈 문자열."""
+    """요약의 첫 ``FAILED``·``ERROR`` 줄의 nodeid. 없으면 빈 문자열.
+
+    Args:
+        stdout: pytest 의 표준 출력.
+
+    Returns:
+        첫 실패 검사의 nodeid, 없으면 빈 문자열.
+    """
     for ln in stdout.splitlines():
         if ln.startswith(("FAILED ", "ERROR ")):
             return ln.split(" ", 1)[1].split(" - ", 1)[0].strip()
@@ -135,6 +194,18 @@ def first_failure(stdout: str) -> str:
 
 
 def pytest_once(root: Path, tmp: Path, tests: list[str], deselect: list[str], timeout: int) -> tuple["int | str", str]:
+    """메모리 상한을 건 pytest 를 한 번 돌린다. 소스 글자를 보는 검사(:data:`SHALLOW`)는 뺀다.
+
+    Args:
+        root: pytest 를 돌릴 체크아웃의 뿌리.
+        tmp: 이번 실행의 ``TMPDIR``. 끝나면 지운다.
+        tests: 돌릴 검사 경로·nodeid. 비면 전체.
+        deselect: 뺄 nodeid.
+        timeout: 상한(초).
+
+    Returns:
+        (종료코드 또는 ``"timeout"``·``"memory"``, 첫 실패 nodeid).
+    """
     tmp.mkdir(parents=True, exist_ok=True)
     env = {**os.environ, "PYTHONPATH": f"{root}/src{os.pathsep}{root}", "PYTHONDONTWRITEBYTECODE": "1",
            "TMPDIR": str(tmp)}
@@ -157,9 +228,24 @@ def pytest_once(root: Path, tmp: Path, tests: list[str], deselect: list[str], ti
     return p.returncode, first_failure(p.stdout)
 
 
-def _pytest_with_confirm(root: Path, tmp: Path, m: dict, orig: bytes, mutated: bytes, tests: list[str],
+def _pytest_with_confirm(root: Path, tmp: Path, m: dict[str, Any], orig: bytes, mutated: bytes, tests: list[str],
                          deselect: list[str], timeout: int, flaky: list[str]) -> tuple["int | str", str]:
-    """주입한 채 돌리고, 잡았으면 원본에서 그 검사를 다시 본다. 원본에서도 빨간 검사는 빼고 다시 돈다(세 번까지)."""
+    """주입한 채 돌리고, 잡았으면 원본에서 그 검사를 다시 본다. 원본에서도 빨간 검사는 빼고 다시 돈다(세 번까지).
+
+    Args:
+        root: 주입한 체크아웃의 뿌리.
+        tmp: pytest 의 ``TMPDIR``.
+        m: 변이 사전.
+        orig: 원본 파일 바이트(재확인할 때 잠시 되돌린다).
+        mutated: 주입한 파일 바이트(재확인 뒤 다시 넣는다).
+        tests: 돌릴 검사. 비면 전체.
+        deselect: 뺄 nodeid.
+        timeout: 한 pytest 의 상한(초).
+        flaky: 원본에서도 빨간 검사를 덧붙일 목록(호출자의 것을 고친다).
+
+    Returns:
+        (종료코드 또는 ``"timeout"``·``"memory"``·``"invalid"``, 첫 실패 nodeid).
+    """
     p = root / m["file"]
     skip = list(deselect)
     for _ in range(3):
@@ -176,8 +262,23 @@ def _pytest_with_confirm(root: Path, tmp: Path, m: dict, orig: bytes, mutated: b
     return "invalid", first
 
 
-def judge(root: Path, m: dict, deselect: list[str], timeout: int, tmp: "Path | None" = None) -> dict:
-    """묶음 검사 → 살아남으면 전체 pytest. 소스는 무슨 일이 있어도 되돌린다."""
+def judge(root: Path, m: dict[str, Any], deselect: list[str], timeout: int,
+          tmp: "Path | None" = None) -> dict[str, Any]:
+    """묶음 검사 → 살아남으면 전체 pytest. 소스는 무슨 일이 있어도 되돌린다.
+
+    Args:
+        root: 주입할 체크아웃의 뿌리.
+        m: 변이 사전(``tests`` 에 묶음 검사가 있다).
+        deselect: 뺄 nodeid.
+        timeout: 한 pytest 의 상한(초).
+        tmp: pytest 의 ``TMPDIR``. None 이면 시스템 임시 폴더 아래.
+
+    Returns:
+        변이 사전에 ``rc``·``verdict``·``stage``(``group``·``full``)·``first``·``flaky``·``dt``(초)를 더한 사전.
+
+    Raises:
+        ValueError: 변이 자리가 표본과 다르면(:func:`apply_mutant`).
+    """
     t0 = time.monotonic()
     tmp = tmp or Path(tempfile.gettempdir()) / f"sf-mutsample-{root.name}-tmp"
     orig = apply_mutant(root, m)
@@ -196,6 +297,16 @@ def judge(root: Path, m: dict, deselect: list[str], timeout: int, tmp: "Path | N
 
 
 def changed_lines(root: Path, base: str, path: str) -> set[int]:
+    """``base`` 와 ``HEAD`` 사이에 한 파일에서 더해진 줄 번호.
+
+    Args:
+        root: 레포 뿌리.
+        base: 기준 커밋.
+        path: 레포 뿌리 기준 파일 경로.
+
+    Returns:
+        새 파일 기준 줄 번호 집합.
+    """
     d = subprocess.run(["git", "diff", "-U0", base, "HEAD", "--", path], cwd=root, capture_output=True, text=True).stdout
     out: set[int] = set()
     for m in re.finditer(r"^@@ -\S+ \+(\d+)(?:,(\d+))? @@", d, re.M):
@@ -204,9 +315,22 @@ def changed_lines(root: Path, base: str, path: str) -> set[int]:
     return out
 
 
-def draw(root: Path, cov: dict, seed: int, per: int, base: str,
-         groups: "dict[str, tuple[list[str], list[str], bool]]" = GROUPS) -> tuple[list[dict], dict[str, int]]:
-    """묶음마다 ``per`` 개. 연산자 종류를 고르게 맞추지 않는다 — 코드에 있는 비율 그대로."""
+def draw(root: Path, cov: dict[str, Any], seed: int, per: int, base: str,
+         groups: "dict[str, tuple[list[str], list[str], bool]]" = GROUPS
+         ) -> tuple[list[dict[str, Any]], dict[str, int]]:
+    """묶음마다 ``per`` 개. 연산자 종류를 고르게 맞추지 않는다 — 코드에 있는 비율 그대로.
+
+    Args:
+        root: 레포 뿌리.
+        cov: ``coverage json`` 출력(실행된 줄만 뽑는다).
+        seed: 난수 시드.
+        per: 묶음마다 뽑을 변이 수.
+        base: 바뀐 줄만 뽑는 묶음의 기준 커밋.
+        groups: 묶음 → (대상 파일, 먼저 돌릴 검사, 바뀐 줄만 뽑을까).
+
+    Returns:
+        (``group``·``tests`` 를 더한 변이 표본, 묶음 → 뽑을 수 있던 변이 수).
+    """
     rnd = random.Random(seed)
     sample, sizes = [], {}
     for g, (files, tests, diff_only) in groups.items():
@@ -222,17 +346,50 @@ def draw(root: Path, cov: dict, seed: int, per: int, base: str,
 
 
 def clone_at_head(repo: Path, dst: Path) -> Path:
+    """레포의 HEAD 를 하드링크 없이 복제한다.
+
+    Args:
+        repo: 복제할 레포.
+        dst: 복제본 폴더.
+
+    Returns:
+        ``dst``.
+
+    Raises:
+        subprocess.CalledProcessError: ``git clone`` 이 실패하면.
+    """
     subprocess.run(["git", "clone", "-q", "--no-hardlinks", str(repo), str(dst)], check=True)
     return dst
 
 
-def run_all(sample: list[dict], repo: Path, workers: int, deselect: list[str], timeout: int,
-            work: Path) -> list[dict]:
+def run_all(sample: list[dict[str, Any]], repo: Path, workers: int, deselect: list[str], timeout: int,
+            work: Path) -> list[dict[str, Any]]:
+    """작업자마다 클론을 하나씩 두고 표본을 나눠 판정한다. 판정마다 한 줄을 찍는다.
+
+    Args:
+        sample: 변이 표본.
+        repo: 복제할 레포.
+        workers: 동시 작업자(클론) 수.
+        deselect: 뺄 nodeid.
+        timeout: 한 pytest 의 상한(초).
+        work: 클론과 임시 폴더를 둘 작업 폴더.
+
+    Returns:
+        표본 순서대로의 판정 사전(:func:`judge`).
+    """
     q: "queue.Queue[Path]" = queue.Queue()
     for i in range(workers):
         q.put(clone_at_head(repo, work / f"w{i}"))
 
-    def job(m: dict) -> dict:
+    def job(m: dict[str, Any]) -> dict[str, Any]:
+        """빈 클론 하나를 빌려 변이 하나를 판정하고 돌려놓는다.
+
+        Args:
+            m: 변이 사전.
+
+        Returns:
+            판정 사전(:func:`judge`).
+        """
         root = q.get()
         try:
             r = judge(root, m, deselect, timeout, work / f"{root.name}.tmp")
@@ -247,6 +404,17 @@ def run_all(sample: list[dict], repo: Path, workers: int, deselect: list[str], t
 
 
 def main(argv: list[str] | None = None) -> int:
+    """명령행 진입점. 표본을 뽑거나(``--replay`` 면 다시 읽어) 판정하고 ``--out`` 에 적는다.
+
+    Args:
+        argv: 명령행 인자. None 이면 ``sys.argv[1:]``.
+
+    Returns:
+        종료 코드 0.
+
+    Raises:
+        SystemExit: 인자가 잘못되면 argparse 가 낸다.
+    """
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--seed", type=int, default=8)
     ap.add_argument("--per", type=int, default=25, help="묶음마다 뽑을 변이 수")

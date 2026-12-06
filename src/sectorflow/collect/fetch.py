@@ -35,7 +35,14 @@ class TruncatedResponse(RuntimeError):
 
 
 def to_int(s: object) -> int:
-    """키움 숫자 문자열(``'+322500'``·``'-1979879'``·``''``) → int. 못 읽으면 0(quant-airflow 와 같다)."""
+    """키움 숫자 문자열(``'+322500'``·``'-1979879'``·``''``) → int. 못 읽으면 0(quant-airflow 와 같다).
+
+    Args:
+        s: 키움 응답 값(문자열·숫자·``None``).
+
+    Returns:
+        정수. 비었거나 못 읽으면 0.
+    """
     text = str(s or "").replace("+", "").strip()
     try:
         return int(text)
@@ -44,6 +51,14 @@ def to_int(s: object) -> int:
 
 
 def to_float(s: object) -> float:
+    """키움 숫자 문자열 → float. 못 읽으면 0.0(:func:`to_int` 와 같은 규칙).
+
+    Args:
+        s: 키움 응답 값(문자열·숫자·``None``).
+
+    Returns:
+        실수. 비었거나 못 읽으면 0.0.
+    """
     text = str(s or "").replace("+", "").strip()
     try:
         return float(text)
@@ -52,7 +67,17 @@ def to_float(s: object) -> float:
 
 
 def iso(dt: str) -> str:
-    """``YYYYMMDD`` → ``YYYY-MM-DD``(리포트 코드의 날짜 모양)."""
+    """``YYYYMMDD`` → ``YYYY-MM-DD``(리포트 코드의 날짜 모양).
+
+    Args:
+        dt: ``YYYYMMDD`` 날짜 문자열(앞뒤 공백은 뗀다).
+
+    Returns:
+        ISO 날짜 문자열.
+
+    Raises:
+        ValueError: 숫자 8자리가 아닐 때.
+    """
     dt = str(dt).strip()
     if len(dt) == 8 and dt.isdigit():
         return f"{dt[:4]}-{dt[4:6]}-{dt[6:]}"
@@ -60,15 +85,34 @@ def iso(dt: str) -> str:
 
 
 # ── stocks ─────────────────────────────────────────────────────────────────
-def is_common_stock(row: dict) -> bool:
-    """보통주만 — quant-airflow ``supply_demand.is_common_stock`` 과 같은 규칙."""
+def is_common_stock(row: dict[str, Any]) -> bool:
+    """보통주만 — quant-airflow ``supply_demand.is_common_stock`` 과 같은 규칙.
+
+    Args:
+        row: :func:`stock_list` 행(``market``·``code``).
+
+    Returns:
+        시장이 거래소·코스닥이고 코드가 0 으로 끝나면 참.
+    """
     return row["market"] in ("거래소", "코스닥") and row["code"].endswith("0")
 
 
-def stock_list(api: KiwoomRest, market: str, *, max_pages: int = STOCK_LIST_MAX_PAGES) -> list[dict]:
+def stock_list(api: KiwoomRest, market: str, *, max_pages: int = STOCK_LIST_MAX_PAGES) -> list[dict[str, str]]:
     """한 시장의 전 종목(ETF·우선주 포함 — 거르는 것은 :func:`is_common_stock`). 연속조회로 쪽을 잇는다.
 
     ``max_pages`` 에서 잘리면 :class:`TruncatedResponse` — 일부만 담긴 목록은 섹터 합계를 조용히 줄인다.
+
+    Args:
+        api: 키움 세션.
+        market: :data:`MARKETS` 의 키(``kospi``·``kosdaq``).
+        max_pages: ka10099 쪽 상한.
+
+    Returns:
+        ``code``·``name``·``market``·``sector``(키움 업종명)·``kind`` 사전 목록.
+
+    Raises:
+        TruncatedResponse: 쪽 상한에서 잘렸을 때.
+        EmptyResponse: 종목이 0개일 때.
     """
     info: dict = {}
     rows = api.request_pages("ka10099", {"mrkt_tp": MARKETS[market]}, "list", max_pages=max_pages, info=info)
@@ -88,8 +132,27 @@ def investor_flow(api: KiwoomRest, code: str, anchor: str, *, max_pages: int = 3
     """``anchor``(YYYYMMDD)부터 과거로 ``max_pages`` 쪽(한 쪽 ≈ 100거래일). ``oldest`` 에 닿으면 멈춘다.
 
     ``amt_qty_tp=2`` = 수량(주). 리포트는 수량 × 종가로 금액을 복원한다.
+
+    Args:
+        api: 키움 세션.
+        code: 종목코드.
+        anchor: 가장 최근 날(``YYYYMMDD``). 여기서 과거로 받는다.
+        max_pages: 쪽 상한.
+        oldest: 이 날(``YYYYMMDD``) 이하의 행이 든 쪽을 받으면 멈춘다. 빈 값이면 쪽 상한까지.
+        info: :meth:`KiwoomRest.request_pages` 의 쪽 정보를 채울 사전.
+
+    Returns:
+        ka10059 원 행 목록(거르지 않았다).
     """
     def _stop(page: list[dict]) -> bool:
+        """이 쪽이 ``oldest`` 에 닿았나.
+
+        Args:
+            page: 한 쪽의 행.
+
+        Returns:
+            가장 이른 ``dt`` 가 ``oldest`` 이하면 참.
+        """
         return bool(oldest and page and min(str(r.get("dt", "")) for r in page) <= oldest)
 
     return api.request_pages(
@@ -99,7 +162,16 @@ def investor_flow(api: KiwoomRest, code: str, anchor: str, *, max_pages: int = 3
 
 
 def sd_records(code: str, rows: list[dict], *, oldest: str = "") -> list[tuple]:
-    """ka10059 행 → ``supply_demand`` 튜플 (code, date, close, flu_rt, acc_trde_qty, *11주체, source)."""
+    """ka10059 행 → ``supply_demand`` 튜플 (code, date, close, flu_rt, acc_trde_qty, *11주체, source).
+
+    Args:
+        code: 종목코드.
+        rows: ka10059 원 행.
+        oldest: 이 날(``YYYYMMDD``)보다 이른 행은 버린다. 빈 값이면 다 쓴다.
+
+    Returns:
+        ``supply_demand`` 행 튜플 목록. 종가는 절댓값, 주체 열은 순매매 수량(주).
+    """
     out = []
     for r in rows:
         dt = str(r.get("dt", "")).strip()
@@ -113,14 +185,33 @@ def sd_records(code: str, rows: list[dict], *, oldest: str = "") -> list[tuple]:
 
 # ── daily_bars (ka10081) ───────────────────────────────────────────────────
 def daily_chart(api: KiwoomRest, code: str, anchor: str, *, adjusted: bool) -> list[dict]:
-    """한 쪽(약 600봉). ``adjusted`` 면 수정주가(``upd_stkpc_tp=1``) — **한 응답 안은 같은 수정 기준**이다."""
+    """한 쪽(약 600봉). ``adjusted`` 면 수정주가(``upd_stkpc_tp=1``) — **한 응답 안은 같은 수정 기준**이다.
+
+    Args:
+        api: 키움 세션.
+        code: 종목코드.
+        anchor: 기준일(``YYYYMMDD``). 여기서 과거로 받는다.
+        adjusted: 수정주가로 받을지.
+
+    Returns:
+        ka10081 원 행 목록.
+    """
     return api.request_pages(
         "ka10081", {"stk_cd": code, "base_dt": anchor, "upd_stkpc_tp": "1" if adjusted else "0"},
         CHART_KEY, max_pages=1)
 
 
 def bar_records(code: str, rows: list[dict], *, oldest: str = "") -> list[tuple]:
-    """(code, date, open, high, low, close, volume, trade_value[백만원], source)."""
+    """(code, date, open, high, low, close, volume, trade_value[백만원], source).
+
+    Args:
+        code: 종목코드.
+        rows: ka10081 원 행.
+        oldest: 이 날(``YYYYMMDD``)보다 이른 행은 버린다. 빈 값이면 다 쓴다.
+
+    Returns:
+        ``daily_bars`` 행 튜플 목록. 가격은 절댓값.
+    """
     out = []
     for r in rows:
         dt = str(r.get("dt", "")).strip()
@@ -133,7 +224,15 @@ def bar_records(code: str, rows: list[dict], *, oldest: str = "") -> list[tuple]
 
 
 def event_records(code: str, rows: list[dict]) -> list[tuple]:
-    """수정주가 이벤트가 찍힌 행 → (code, date, upd_stkpc_tp, upd_rt). quant-airflow ``_row_to_event`` 와 같다."""
+    """수정주가 이벤트가 찍힌 행 → (code, date, upd_stkpc_tp, upd_rt). quant-airflow ``_row_to_event`` 와 같다.
+
+    Args:
+        code: 종목코드.
+        rows: ka10081 원 행.
+
+    Returns:
+        ``corporate_actions`` 행 튜플 목록. ``upd_rt``(%)를 못 읽으면 ``None``.
+    """
     out = []
     for r in rows:
         tp = str(r.get("upd_stkpc_tp") or "").strip()
@@ -151,14 +250,33 @@ def event_records(code: str, rows: list[dict]) -> list[tuple]:
 
 # ── shares (ka10001) ───────────────────────────────────────────────────────
 def listed_shares(api: KiwoomRest, code: str) -> "int | None":
-    """현재 상장주식수(주). 없거나 0 이면 ``None`` — 0 을 적재하면 시총이 0 으로 고정된다(listed_shares.py:80)."""
+    """현재 상장주식수(주). 없거나 0 이면 ``None`` — 0 을 적재하면 시총이 0 으로 고정된다(listed_shares.py:80).
+
+    Args:
+        api: 키움 세션.
+        code: 종목코드.
+
+    Returns:
+        상장주식수(주, ``flo_stk`` 천 주 × 1,000). 없거나 0 이하면 ``None``.
+    """
     data, _ = api.request("ka10001", {"stk_cd": code})
     n = to_int(data.get("flo_stk")) * SHARES_UNIT
     return n if n > 0 else None
 
 
 # ── sector_index (ka20003 · ka20006) ───────────────────────────────────────
-def industry_list(api: KiwoomRest) -> list[dict]:
+def industry_list(api: KiwoomRest) -> list[dict[str, str]]:
+    """키움 업종 코드·이름 전부(:data:`INDEX_SCOPES` 를 합친다).
+
+    Args:
+        api: 키움 세션.
+
+    Returns:
+        ``{"code", "name"}`` 사전 목록. 같은 코드는 뒤의 이름 하나.
+
+    Raises:
+        EmptyResponse: 업종이 0개일 때.
+    """
     seen: dict[str, str] = {}
     for scope in INDEX_SCOPES:
         data, _ = api.request("ka20003", {"inds_cd": scope})
@@ -170,12 +288,32 @@ def industry_list(api: KiwoomRest) -> list[dict]:
 
 
 def industry_daily(api: KiwoomRest, code: str, anchor: str) -> list[dict]:
+    """업종 일봉 한 쪽(ka20006).
+
+    Args:
+        api: 키움 세션.
+        code: 업종 코드.
+        anchor: 기준일(``YYYYMMDD``). 여기서 과거로 받는다.
+
+    Returns:
+        ka20006 원 행 목록.
+    """
     return api.request_pages("ka20006", {"inds_cd": code, "base_dt": anchor}, INDEX_CHART_KEY,
                              max_pages=1)
 
 
 def index_records(code: str, name: str, rows: list[dict], *, oldest: str = "") -> list[tuple]:
-    """(code, name, date, open, high, low, close, volume, trade_value) — quant-airflow ``sector_index._row_to_record``."""
+    """(code, name, date, open, high, low, close, volume, trade_value) — quant-airflow ``sector_index._row_to_record``.
+
+    Args:
+        code: 업종 코드.
+        name: 업종 이름.
+        rows: ka20006 원 행.
+        oldest: 이 날(``YYYYMMDD``)보다 이른 행은 버린다. 빈 값이면 다 쓴다.
+
+    Returns:
+        ``sector_index`` 행 튜플 목록. 가격은 절댓값.
+    """
     out = []
     for r in rows:
         dt = str(r.get("dt", "")).strip()
@@ -188,7 +326,15 @@ def index_records(code: str, name: str, rows: list[dict], *, oldest: str = "") -
 
 
 def shape(obj: Any, depth: int = 0) -> Any:
-    """응답의 **모양**만 — 키 목록·행 수·첫 행의 키. 값(시세·토큰)은 싣지 않는다(smoke 로그용)."""
+    """응답의 **모양**만 — 키 목록·행 수·첫 행의 키. 값(시세·토큰)은 싣지 않는다(smoke 로그용).
+
+    Args:
+        obj: 응답 본문 또는 그 일부.
+        depth: 재귀 깊이(값에는 쓰지 않는다).
+
+    Returns:
+        사전은 키 → 모양, 목록은 ``{"len", "row_keys"}``, 나머지는 타입 이름.
+    """
     if isinstance(obj, dict):
         return {k: shape(v, depth + 1) if isinstance(v, (dict, list)) else type(v).__name__
                 for k, v in obj.items()}
