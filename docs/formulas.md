@@ -1132,7 +1132,7 @@ $\mathrm{net}_a=\sum_s S_{s,a}$ 는 꼬리까지 더한 값이다(`actor_graph` 
 구간 첫날부터)을 셈한다(`stream_series` `src/sectorflow/flowmap.py:250-280`,
 묶음 `stream_data` `src/sectorflow/flowmap.py:347-351`). 위는 순매수, 아래는 순매도로 쌓고 날마다의 값을 직선으로 잇는다.
 섹터와 섹터를 잇는 구조는 데이터에도 그림에도 없다 — 같은 날 한 섹터의 순매도와 다른 섹터의 순매수는 같은 돈이라는 관측이 아니다.
-검증기 M 층이 이 띠를 일별 배열에서 다시 센다(허용오차 0.06억, `_vm_stream` `scripts/verify_report.py:5436`).
+검증기 M 층이 이 띠를 일별 배열에서 다시 센다(허용오차 0.06억, `_vm_stream` `scripts/verify_report.py:5453`).
 
 ---
 

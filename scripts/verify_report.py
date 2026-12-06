@@ -794,6 +794,32 @@ def check_trade_value_units(cur, day: "str | None" = None, ph: str = "%s") -> No
 
 # ─────────────────────────────────────────────── C. 계산
 
+def window_blocks_identical(blocks: dict, n_dates: int) -> list[str]:
+    """같은 시장에서 이웃한 두 창의 순매수 열이 똑같은 쌍(``"5|전체 == 20|전체"``) — 창 인자가 계산에 닿지 않는다는 표시.
+
+    블록 키는 ``"<창>|<시장>"`` 이다. 예전에는 키를 글자 순으로 늘어놓고 이웃끼리 견줬는데, 창마다 시장이 셋이라 이웃한
+    두 키는 늘 시장이 달라 비교가 한 번도 일어나지 않았다(늘 통과, AUDIT_MASTER H-3). 그래서 시장별로 묶고 창을 숫자 순으로
+    놓는다. 자료가 큰 창보다 짧으면 두 창이 같은 날들을 세어 같아도 버그가 아니고, 순매수가 전부 비었거나 0 이면 견줄
+    값이 없어 건너뛴다.
+    """
+    by_mkt: dict[str, list[tuple[int, str]]] = {}
+    for k in blocks:
+        w, _, m = k.partition("|")
+        if w.isdigit():
+            by_mkt.setdefault(m, []).append((int(w), k))
+    same = []
+    for ks in by_mkt.values():
+        ks.sort()
+        for (_wa, ka), (wb, kb) in zip(ks, ks[1:]):
+            if wb >= n_dates:
+                continue
+            va = [r.get("inst") for r in blocks[ka].get("rows") or []]
+            vb = [r.get("inst") for r in blocks[kb].get("rows") or []]
+            if any(v for v in va) and va == vb:
+                same.append(f"{ka} == {kb}")
+    return same
+
+
 def layer_d(D: dict, P: dict, html: str) -> None:
     """D. **부류 검사** — 오늘 나온 버그들이 전부 같은 모양이었다:
     *계산에 들어가는 두 값이 서로 다른 집합·시점·파라미터에서 나오는데 아무도
@@ -861,16 +887,7 @@ def layer_d(D: dict, P: dict, html: str) -> None:
 
     # ④ **블록 간 값이 실제로 달라야 한다** — 창을 바꿨는데 값이 완전히 같으면
     #    파라미터가 계산에 도달하지 않는다는 신호다(민감도 격자가 그 모양이었다).
-    keys = sorted(D["blocks"])
-    same = []
-    for i in range(len(keys) - 1):
-        a, b = D["blocks"][keys[i]], D["blocks"][keys[i + 1]]
-        if keys[i].split("|")[1] != keys[i + 1].split("|")[1]:
-            continue
-        va = [r.get("inst") for r in a["rows"]]
-        vb = [r.get("inst") for r in b["rows"]]
-        if va == vb:
-            same.append(f"{keys[i]} == {keys[i+1]}")
+    same = window_blocks_identical(D["blocks"], len(P.get("dates") or []))
     chk("D", "창이 다르면 값도 다른가(파라미터가 계산에 도달하는가)", not same,
         ", ".join(same[:2]))
 

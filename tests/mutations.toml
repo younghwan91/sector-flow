@@ -15564,3 +15564,68 @@ guards = ["tests/test_edge_krx_calendar.py::test_date_objects_and_strings_agree_
 file = "scripts/krx_calendar.py"
 find = "    return day if isinstance(day, date) else date.fromisoformat(day)"
 replace = "    return date.fromisoformat(str(day))"
+
+[[mutation]]
+id = "audit-backfill-truncated-stock-saved-as-done"
+why = "쪽 상한에서 잘린 종목을 받은 쪽만 저장하고 완료로 표시하면 --resume 이 건너뛰어 앞 구간이 영영 빈다(AUDIT_MASTER H-1)"
+guards = ["tests/test_collect_backfill.py::test_truncated_stock_is_neither_saved_nor_marked_done"]
+file = "src/sectorflow/collect/run.py"
+find = '''raise FlowTruncated(f"잘림: {info.get('pages')}쪽에서 멈춰 {first} 앞을 못 받았다")'''
+replace = "pass"
+
+[[mutation]]
+id = "audit-daily-truncated-stock-saved-as-done"
+why = "daily 가 잘린 종목을 저장하면 마지막 저장일이 끝날이 되어 사이 구멍을 다시 받지 않는다(AUDIT_MASTER H-1)"
+guards = ["tests/test_collect_daily.py::test_daily_truncated_stock_is_rolled_back_and_left_stale"]
+file = "src/sectorflow/collect/run.py"
+find = '''raise FlowTruncated(f"잘림: {info.get('pages')}쪽에서 멈춰 {first} 앞을 못 받았다(마지막 저장일 {since})")'''
+replace = "pass"
+
+[[mutation]]
+id = "audit-broker-key-files-not-ignored"
+why = "키 파일 규칙이 좁아지면 kiwoom.env 가 git add . 에 실려 공개 레포 이력에 남는다(AUDIT_MASTER H-2)"
+guards = ["tests/test_secret_files.py::test_broker_key_files_are_ignored[kiwoom.env]"]
+file = ".gitignore"
+find = "*.env"
+replace = "*.env.local"
+
+[[mutation]]
+id = "audit-window-blocks-grouped-by-window"
+why = "창으로 묶으면 같은 창의 다른 시장끼리 견줘 창 인자가 계산에 닿지 않는 버그를 다시 못 잡는다(AUDIT_MASTER H-3)"
+guards = ["tests/test_verify_window_blocks.py::test_same_values_in_two_windows_of_one_market_are_caught_among_three_markets",
+          "tests/test_verify_window_blocks.py::test_windows_are_ordered_by_number_not_by_text"]
+file = "scripts/verify_report.py"
+find = "by_mkt.setdefault(m, []).append((int(w), k))"
+replace = "by_mkt.setdefault(w, []).append((int(w), k))"
+
+[[mutation]]
+id = "audit-window-blocks-sorted-as-text"
+why = "키를 글자 순으로 늘어놓으면 120 이 5 앞에 와 이웃한 창 짝이 틀린다"
+guards = ["tests/test_verify_window_blocks.py::test_windows_are_ordered_by_number_not_by_text"]
+file = "scripts/verify_report.py"
+find = "        ks.sort()"
+replace = "        ks.sort(key=lambda t: t[1])"
+
+[[mutation]]
+id = "audit-window-blocks-compares-a-block-with-itself"
+why = "두 창 중 하나만 읽으면 값이 달라도 늘 같다고 보고해 정상 리포트를 막는다"
+guards = ["tests/test_verify_window_blocks.py::test_different_values_pass"]
+file = "scripts/verify_report.py"
+find = '''vb = [r.get("inst") for r in blocks[kb].get("rows") or []]'''
+replace = "vb = va"
+
+[[mutation]]
+id = "audit-window-blocks-short-history-flagged"
+why = "자료가 큰 창 길이와 같으면 두 창이 같은 날들을 세 값이 같은 게 정상이다 — 그날을 버그로 막으면 상장 초기 리포트가 실패한다"
+guards = ["tests/test_verify_window_blocks.py::test_short_history_and_empty_columns_are_not_flagged"]
+file = "scripts/verify_report.py"
+find = "if wb >= n_dates:"
+replace = "if wb > n_dates:"
+
+[[mutation]]
+id = "audit-window-blocks-empty-columns-flagged"
+why = "순매수가 비었거나 0 뿐이면 견줄 것이 없다 — 같다고 막으면 수급 결측일에 리포트가 실패한다"
+guards = ["tests/test_verify_window_blocks.py::test_short_history_and_empty_columns_are_not_flagged"]
+file = "scripts/verify_report.py"
+find = "if any(v for v in va) and va == vb:"
+replace = "if va == vb:"
