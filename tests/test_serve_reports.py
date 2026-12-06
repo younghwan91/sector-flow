@@ -397,13 +397,15 @@ def test_final_note_is_served_as_text(get, root):
 
 # ── serve.sh — 떠 있는데 대답이 없는 서버 ─────────────────────────────────────
 
+#: 가짜 서버는 크론 서버와 같은 인자(--root·--host·--port·--pidfile)를 받는다 — :func:`_start_as_cron_server`.
 HUNG = """
 import os, socket, sys, time
+arg = dict(zip(sys.argv[1::2], sys.argv[2::2]))
 s = socket.socket()
 s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-s.bind(("127.0.0.1", int(sys.argv[1])))
+s.bind(("127.0.0.1", int(arg["--port"])))
 s.listen(16)                       # 연결은 받아 두고(백로그) 대답은 영영 안 한다
-open(sys.argv[2], "w").write(str(os.getpid()))
+open(arg["--pidfile"], "w").write(str(os.getpid()))
 time.sleep(120)
 """
 
@@ -470,17 +472,36 @@ def _until(cond, timeout: float = 30) -> bool:
     return False
 
 
+def _free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def _start_as_cron_server(r: Path, port: int, code: str, procs: list) -> subprocess.Popen:
+    """가짜 서버를 크론 서버와 **같은 명령줄**로 띄운다 — serve.sh 는 명령줄이 자기가 띄우는 인자와 글자 그대로 같은
+    프로세스만 끈다(#129). 가짜 코드를 잠깐 ``scripts/serve_reports.py`` 자리에 두고, 뜬 뒤(pid 를 적은 뒤) 진짜 사본으로 되돌린다."""
+    script = r / "scripts" / "serve_reports.py"
+    real = script.read_text("utf-8")
+    pidfile = r / "reports" / ".serve.pid"
+    pidfile.unlink(missing_ok=True)
+    script.write_text(code, "utf-8")
+    try:
+        p = subprocess.Popen(["flock", str(r / "reports" / ".serve.lock"), sys.executable, str(script),
+                              "--root", str(r / "reports"), "--host", "127.0.0.1", "--port", str(port),
+                              "--pidfile", str(pidfile)], start_new_session=True)
+        procs.append(p)
+        assert _until(lambda: pidfile.exists() and pidfile.read_text().strip() != "", 10)
+    finally:
+        script.write_text(real, "utf-8")
+    return p
+
+
 def test_serve_sh_restarts_a_server_that_stops_answering(web):
     """프로세스만 살아 있고 대답이 없으면 잠금만 보는 크론은 며칠이고 0 이다 — 아무도 모른다."""
     r, port, procs = web
-    (r / "hung").mkdir()
-    (r / "hung" / "serve_reports.py").write_text(HUNG)
     pidfile = r / "reports" / ".serve.pid"
-    hung = subprocess.Popen(["flock", str(r / "reports" / ".serve.lock"), sys.executable,
-                             str(r / "hung" / "serve_reports.py"), str(port), str(pidfile)],
-                            start_new_session=True)
-    procs.append(hung)
-    assert _until(pidfile.exists, 10)
+    hung = _start_as_cron_server(r, port, HUNG, procs)
     hung_pid = int(pidfile.read_text())
 
     stub, alert_log = _alert_stub(r)
@@ -498,6 +519,56 @@ def test_serve_sh_restarts_a_server_that_stops_answering(web):
     assert f"pid {hung_pid}" in alert and "대답하지 않는다" in alert and "curl" in alert, alert
 
 
+def test_serve_sh_kills_the_hung_cron_server_not_a_hand_started_one(web):
+    """같은 체크아웃에서 손으로 띄운 서버(기본값)가 있어도 serve.sh 는 멈춘 크론 서버를 끈다 — 명령줄에 serve_reports.py
+    가 있는지만 보던 때는 .serve.pid 가 손 서버를 가리키면 손 서버를 끄고, 멈춘 크론 서버는 잠금을 쥔 채 남았다(#129)."""
+    r, port, procs = web
+    pidfile = r / "reports" / ".serve.pid"
+    hung = _start_as_cron_server(r, port, HUNG, procs)
+    hand_port = _free_port()
+    hand = subprocess.Popen([sys.executable, str(r / "scripts" / "serve_reports.py"), "--port", str(hand_port)],
+                            stdout=subprocess.DEVNULL, start_new_session=True)
+    procs.append(hand)
+    assert _until(lambda: _healthy(hand_port), 20)
+    # 옛 코드의 손 서버나 --pidfile 을 준 손 실행이 pid 파일을 덮어쓴 자리 — serve.sh 는 그래도 크론 서버를 찾아야 한다.
+    pidfile.write_text(str(hand.pid))
+
+    p = _serve_sh(r, port)
+    procs.append(p)
+    assert _until(lambda: _healthy(port), 40), "멈춘 크론 서버를 끄고 다시 띄우지 못했다"
+    assert hung.wait(timeout=10) is not None
+    assert hand.poll() is None and _healthy(hand_port), "손으로 띄운 서버를 껐다"
+    assert int(pidfile.read_text()) not in (hand.pid, 0)
+    os.kill(int(pidfile.read_text()), signal.SIGTERM)
+    p.communicate(timeout=15)
+
+
+def test_only_the_server_given_a_pidfile_writes_it_and_clears_the_misses(tmp_path):
+    """손으로 띄운 서버(인자 없음)는 .serve.pid·.serve.misses 를 안 바꾼다 — 바꾸면 serve.sh 가 멈춘 크론 서버 대신 손
+    서버를 노리고, 크론의 기동 실패 횟수가 지워진다(#129). serve.sh 가 --pidfile 을 준 서버만 둘을 만진다."""
+    repo = tmp_path / "repo"
+    (repo / "scripts").mkdir(parents=True)
+    (repo / "reports").mkdir()
+    shutil.copy(REPO / "scripts" / "serve_reports.py", repo / "scripts" / "serve_reports.py")
+    misses, pidfile = repo / "reports" / ".serve.misses", repo / "reports" / ".serve.pid"
+    misses.write_text("5")
+
+    def run(*extra: str) -> int:
+        p = subprocess.Popen([sys.executable, str(repo / "scripts" / "serve_reports.py"), "--port", "0", *extra],
+                             stdout=subprocess.PIPE, text=True)
+        try:
+            assert "http://" in p.stdout.readline()  # 떴다는 줄 — pid·횟수는 그 앞에서 정리된다
+        finally:
+            p.send_signal(signal.SIGTERM)
+            p.wait(timeout=10)
+        return p.pid
+
+    run()
+    assert not pidfile.exists() and misses.read_text() == "5", "손으로 띄운 서버가 크론의 pid·기동 실패 횟수를 바꿨다"
+    pid = run("--pidfile", str(pidfile))
+    assert pidfile.read_text() == str(pid) and not misses.exists()
+
+
 UNHEALTHY = """
 import http.server, os, sys
 class H(http.server.BaseHTTPRequestHandler):
@@ -509,23 +580,17 @@ class H(http.server.BaseHTTPRequestHandler):
         self.wfile.write(b)
     def log_message(self, *a):
         pass
-s = http.server.HTTPServer(("127.0.0.1", int(sys.argv[1])), H)
-open(sys.argv[2], "w").write(str(os.getpid()))
+arg = dict(zip(sys.argv[1::2], sys.argv[2::2]))
+s = http.server.HTTPServer(("127.0.0.1", int(arg["--port"])), H)
+open(arg["--pidfile"], "w").write(str(os.getpid()))
 s.serve_forever()
 """
 
 
 def _start_unhealthy(r: Path, port: int, procs: list) -> int:
-    (r / "sick").mkdir(exist_ok=True)
-    (r / "sick" / "serve_reports.py").write_text(UNHEALTHY)
-    pidfile = r / "reports" / ".serve.pid"
-    pidfile.unlink(missing_ok=True)
-    sick = subprocess.Popen(["flock", str(r / "reports" / ".serve.lock"), sys.executable,
-                             str(r / "sick" / "serve_reports.py"), str(port), str(pidfile)],
-                            start_new_session=True)
-    procs.append(sick)
-    assert _until(pidfile.exists, 10) and _until(lambda: _status(port) == 503, 10)
-    return int(pidfile.read_text())
+    _start_as_cron_server(r, port, UNHEALTHY, procs)
+    assert _until(lambda: _status(port) == 503, 10)
+    return int((r / "reports" / ".serve.pid").read_text())
 
 
 def _status(port: int) -> int | None:

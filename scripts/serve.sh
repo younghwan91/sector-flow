@@ -37,6 +37,16 @@ fi
 # 한 번(serve_reports.SOFT_FAIL_ALERT_EVERY 와 같은 1시간). 연속 횟수는 .serve.restarts, 건강하면 지운다.
 RESTARTS="$REPO/reports/.serve.restarts"
 RESTART_ALERT_EVERY=12
+# **끌 대상은 이 크론이 띄운 서버뿐이다.** 그 서버의 인자(맨 아래 exec)를 한 곳에 두고, 끄기 전에 /proc 의 명령줄이
+# 이 인자와 글자 그대로 같은지 본다(첫 칸 python3 은 셈에서 뺀다 — 해석기 경로는 환경마다 다르다). 예전에는 명령줄에
+# serve_reports.py 가 있는지만 봐서, 같은 체크아웃에서 손으로 띄운 서버가 .serve.pid 를 덮어쓰면 멈춘 크론 서버 대신 손
+# 서버를 껐다(#129). --pidfile 을 받은 서버만 .serve.pid 를 쓰고, pid 파일이 크론 서버를 가리키지 않으면 /proc 에서 찾는다.
+PIDFILE="$REPO/reports/.serve.pid"
+SERVE_ARGS=("$REPO/scripts/serve_reports.py" --root "$REPO/reports" --host "$HOST" --port "$PORT" --pidfile "$PIDFILE")
+is_cron_server() {
+  case "$1" in ''|*[!0-9]*) return 1 ;; esac
+  [ "$(tr '\0' '\n' 2>/dev/null < "/proc/$1/cmdline" | tail -n +2)" = "$(printf '%s\n' "${SERVE_ARGS[@]}")" ]
+}
 if ! flock -n "$LOCK" true; then
   command -v curl >/dev/null 2>&1 || exit 0
   OUT="$(curl -sS -m 5 -w '\n%{http_code}' "http://$HOST:$PORT/healthz" 2>&1)"
@@ -58,8 +68,14 @@ if ! flock -n "$LOCK" true; then
   else
     WHY="5초 안에 대답하지 않는다($(printf '%s' "$OUT" | head -n 1 | head -c 200))"
   fi
-  PID="$(cat "$REPO/reports/.serve.pid" 2>/dev/null || true)"
-  if [ -z "$PID" ] || ! tr '\0' ' ' < "/proc/$PID/cmdline" 2>/dev/null | grep -q "serve_reports.py"; then
+  PID="$(cat "$PIDFILE" 2>/dev/null || true)"
+  if ! is_cron_server "$PID"; then
+    PID=""
+    for P in /proc/[0-9]*; do
+      if is_cron_server "${P#/proc/}"; then PID="${P#/proc/}"; break; fi
+    done
+  fi
+  if [ -z "$PID" ]; then
     exec python3 "$REPO/scripts/serve_reports.py" --root "$REPO/reports" \
       --soft-fail "서버가 떠 있는데 /healthz 가 대답하지 않고, 누구인지(.serve.pid) 몰라 못 끈다 — 손으로 확인하라"
   fi
@@ -87,5 +103,4 @@ fi
 # -E 0: 그 사이 다른 실행이 띄웠으면(잠금 충돌) 오류가 아니다. -w 10 은 방금 끈 서버의 flock 래퍼가 잠금을
 # 놓을 때까지 기다린다. 서버가 죽어서 끝나면 그 종료코드가 그대로 나가 cron_run.sh 가 알린다.
 # SIGTERM(재부팅·손으로 끔)은 서버가 0 으로 끝낸다.
-exec flock -w 10 -E 0 "$LOCK" python3 "$REPO/scripts/serve_reports.py" \
-  --root "$REPO/reports" --host "$HOST" --port "$PORT"
+exec flock -w 10 -E 0 "$LOCK" python3 "${SERVE_ARGS[@]}"

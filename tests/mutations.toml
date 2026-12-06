@@ -13568,6 +13568,30 @@ find = '''    "map.png": "image/png",                  # 수급 지도 공유 �
 replace = '''    "map.png": "text/plain",'''
 
 [[mutation]]
+id = "web-hand-server-clears-the-cron-misses"
+why = "손으로 띄운 서버가 묶자마자 .serve.misses 를 지우면 크론의 기동 실패 연속 횟수가 사라져 한 시간째 알림이 안 나간다(#129)"
+guards = ["tests/test_serve_reports.py::test_only_the_server_given_a_pidfile_writes_it_and_clears_the_misses"]
+file = "scripts/serve_reports.py"
+find = '''    if a.pidfile:
+        try:
+            os.remove(os.path.join(Handler.root, ".serve.misses"))
+        except OSError:
+            pass'''
+replace = '''    try:
+        os.remove(os.path.join(Handler.root, ".serve.misses"))
+    except OSError:
+        pass
+    if a.pidfile:'''
+
+[[mutation]]
+id = "web-hand-server-writes-the-cron-pid"
+why = "손으로 띄운 서버가 기본값으로 reports/.serve.pid 를 쓰면 serve.sh 가 멈춘 크론 서버 대신 손 서버를 노린다(#129)"
+guards = ["tests/test_serve_reports.py::test_only_the_server_given_a_pidfile_writes_it_and_clears_the_misses"]
+file = "scripts/serve_reports.py"
+find = '''    ap.add_argument("--pidfile", metavar="경로",'''
+replace = '''    ap.add_argument("--pidfile", metavar="경로", default=os.path.join(REPO, "reports", ".serve.pid"),'''
+
+[[mutation]]
 id = "batch-map-card-unpinned"
 why = "지도 카드의 playwright 판을 안 박거나 온라인으로 부른다 — 실행마다 색인을 보고, 받아 둔 브라우저와 드라이버 판이 어긋난다."
 guards = ["tests/test_daily_report_flow.py::test_map_card_runs_offline_with_the_pinned_playwright"]
@@ -15144,6 +15168,30 @@ guards = ["tests/test_ops_ledger.py::test_serve_sh_does_not_count_an_address_bli
 file = "scripts/serve.sh"
 find = '''  if command -v flock >/dev/null 2>&1 && ! flock -n "$LOCK" true; then'''
 replace = '''  if false; then'''
+
+[[mutation]]
+id = "web-kills-any-serve-reports-process"
+why = "명령줄에 serve_reports.py 가 있는지만 보면 .serve.pid 가 손으로 띄운 서버를 가리킬 때 그 서버를 끄고, 멈춘 크론 서버는 잠금을 쥔 채 남는다(#129)"
+guards = ["tests/test_serve_reports.py::test_serve_sh_kills_the_hung_cron_server_not_a_hand_started_one"]
+file = "scripts/serve.sh"
+find = '''  [ "$(tr '\0' '\n' 2>/dev/null < "/proc/$1/cmdline" | tail -n +2)" = "$(printf '%s\n' "${SERVE_ARGS[@]}")" ]'''
+replace = '''  tr '\0' ' ' 2>/dev/null < "/proc/$1/cmdline" | grep -q "serve_reports.py"'''
+
+[[mutation]]
+id = "web-trusts-only-the-pid-file"
+why = "pid 파일이 크론 서버를 가리키지 않을 때 /proc 에서 찾지 않으면 멈춘 크론 서버를 '누구인지 몰라' 영영 못 끈다(#129)"
+guards = ["tests/test_serve_reports.py::test_serve_sh_kills_the_hung_cron_server_not_a_hand_started_one"]
+file = "scripts/serve.sh"
+find = '''      if is_cron_server "${P#/proc/}"; then PID="${P#/proc/}"; break; fi'''
+replace = '''      :'''
+
+[[mutation]]
+id = "web-cron-server-not-given-a-pidfile"
+why = "serve.sh 가 크론 서버에 --pidfile 을 안 주면 서버가 pid 를 안 남겨 다음 멈춤 때 pid 파일이 옛 서버를 가리킨다(#129)"
+guards = ["tests/test_serve_reports.py::test_serve_sh_restarts_a_server_that_stops_answering"]
+file = "scripts/serve.sh"
+find = '''--port "$PORT" --pidfile "$PIDFILE")'''
+replace = '''--port "$PORT")'''
 
 [[mutation]]
 id = "rebuild-history-kept-aside-called-rebuilt"
