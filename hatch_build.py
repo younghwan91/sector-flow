@@ -115,8 +115,9 @@ class OfflineTemplates(BuildHookInterface):
         for name in off.TEMPLATES:
             src = (root / "scripts" / "templates" / name).read_text(encoding="utf-8")
             out = off.strip_remote(src)
-            if off.AUTO_FETCH.search(out):
-                raise RuntimeError(f"{name}: 원격 자원이 남았다 — offline_templates.strip_remote 를 고쳐라")
+            if left := off.remote_urls(out):
+                raise RuntimeError(f"{name}: 원격 자원이 남았다 {left[:3]} — 템플릿에서 빼거나 "
+                                   "offline_templates.strip_remote 를 고쳐라")
             (tmp / name).write_text(out, encoding="utf-8")
             build_data["force_include"][str(tmp / name)] = f"sectorflow/_scripts/templates/{name}"
 

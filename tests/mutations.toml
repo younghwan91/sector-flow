@@ -13222,6 +13222,81 @@ find = "TEMPLATES = (\"sector_flow.html\", \"sector_numbers.html\", \"sector_map
 replace = "TEMPLATES = (\"sector_flow.html\", \"sector_numbers.html\")"
 
 [[mutation]]
+id = "offline-detector-misses-protocol-relative"
+why = "프로토콜 상대 주소(//cdn…)를 주소로 안 세면 src=\"//…\"·url(//…)·srcset 이 빌드를 지나 설치본이 열 때마다 제3자 호스트로 나간다(#130)"
+guards = ["tests/test_packaging.py::test_remote_urls_finds_every_auto_fetch_form"]
+file = "src/sectorflow/offline_templates.py"
+find = '''    r"|//[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+", re.I)'''
+replace = '''    r"", re.I)'''
+
+[[mutation]]
+id = "offline-detector-misses-a-bare-host"
+why = "스킴이 붙은 주소를 점 든 호스트일 때만 세면 http://intranet/… 같은 주소가 빌드를 지난다(#130)"
+guards = ["tests/test_packaging.py::test_remote_urls_finds_every_auto_fetch_form"]
+file = "src/sectorflow/offline_templates.py"
+find = '''    r"(?:https?|wss?)://[^\s\"'<>()`]*"'''
+replace = '''    r"(?!)"'''
+
+[[mutation]]
+id = "offline-detector-needs-a-quote"
+why = "주소 앞에 따옴표·괄호를 요구하면(옛 AUTO_FETCH 의 꼴) 따옴표 없는 src=https://…·srcset·meta refresh 가 빌드를 지난다(#130)"
+guards = ["tests/test_packaging.py::test_remote_urls_finds_every_auto_fetch_form"]
+file = "src/sectorflow/offline_templates.py"
+find = '''    r"(?:https?|wss?)://[^\s\"'<>()`]*"
+    r"|//[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+", re.I)'''
+replace = '''    r"[\"'(](?:https?|wss?)://[^\s\"'<>()`]*"
+    r"|[\"'(]//[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+", re.I)'''
+
+[[mutation]]
+id = "offline-detector-allows-every-href"
+why = "<a> 가 아닌 태그의 href 까지 허용하면 SVG <image href>·<use href> 가 자동 요청인데도 빌드를 지난다(#130)"
+guards = ["tests/test_packaging.py::test_remote_urls_finds_every_auto_fetch_form"]
+file = "src/sectorflow/offline_templates.py"
+find = '''_ANCHOR_TAG = re.compile(r"<a\b[^>]*>", re.I)'''
+replace = '''_ANCHOR_TAG = re.compile(r"<[a-z]+\b[^>]*>", re.I)'''
+
+[[mutation]]
+id = "offline-detector-allows-whole-anchor-tag"
+why = "<a> 태그를 통째로 빼면 같은 태그의 style=url(https://…) 처럼 열 때 바로 나가는 요청이 빌드를 지난다(#130)"
+guards = ["tests/test_packaging.py::test_remote_urls_finds_every_auto_fetch_form"]
+file = "src/sectorflow/offline_templates.py"
+find = '''    masked = _ANCHOR_TAG.sub(lambda m: _ANCHOR_HREF.sub(r'\1""', m.group(0)), html)'''
+replace = '''    masked = _ANCHOR_TAG.sub("", html)'''
+
+[[mutation]]
+id = "offline-detector-flags-clickable-links"
+why = "눌러야 열리는 <a href> 문서 링크를 위반으로 세면 링크 하나 단 템플릿이 빌드를 못 지난다(#130)"
+guards = ["tests/test_packaging.py::test_remote_urls_allows_only_clickable_links_and_namespaces"]
+file = "src/sectorflow/offline_templates.py"
+find = '''    masked = _ANCHOR_TAG.sub(lambda m: _ANCHOR_HREF.sub(r'\1""', m.group(0)), html)'''
+replace = '''    masked = html'''
+
+[[mutation]]
+id = "offline-detector-namespace-takes-any-path"
+why = "네임스페이스 이름 뒤에 경로가 붙어도 빼면 http://www.w3.org/2000/svg/… 같은 진짜 요청이 빌드를 지난다(#130)"
+guards = ["tests/test_packaging.py::test_remote_urls_finds_every_auto_fetch_form"]
+file = "src/sectorflow/offline_templates.py"
+find = '''_NAMESPACE = re.compile(r"http:/{2}www\.w3\.org/(?:2000/svg|1999/xlink|1999/xhtml)(?=[\"'])")'''
+replace = '''_NAMESPACE = re.compile(r"http:/{2}www\.w3\.org/(?:2000/svg|1999/xlink|1999/xhtml)")'''
+
+[[mutation]]
+id = "offline-detector-flags-namespaces"
+why = "SVG 네임스페이스 이름(xmlns·createElementNS)을 주소로 세면 지금 싣는 템플릿 셋이 빌드를 못 지난다(#130)"
+guards = ["tests/test_packaging.py::test_remote_urls_allows_only_clickable_links_and_namespaces",
+          "tests/test_packaging.py::test_hook_ships_offline_templates"]
+file = "src/sectorflow/offline_templates.py"
+find = '''    masked = _NAMESPACE.sub("", masked)'''
+replace = '''    masked = masked'''
+
+[[mutation]]
+id = "offline-detector-counts-js-comments"
+why = "프로토콜 상대 갈래가 점 든 호스트를 요구하지 않으면 JS 주석 //todo 가 주소로 잡혀 깨끗한 템플릿이 빌드를 못 지난다(#130)"
+guards = ["tests/test_packaging.py::test_remote_urls_allows_only_clickable_links_and_namespaces"]
+file = "src/sectorflow/offline_templates.py"
+find = '''(?:\.[A-Za-z0-9-]+)+", re.I)'''
+replace = '''(?:\.[A-Za-z0-9-]+)*", re.I)'''
+
+[[mutation]]
 id = "wheel-map-script-not-shipped"
 why = "설치본에 sector_map.py 가 없어 sector-flow-byo map 이 지도를 못 짓는다"
 guards = ["tests/test_packaging.py::test_built_wheel_draws_a_byo_map_from_its_own_copy"]
@@ -13561,6 +13636,31 @@ find = '''    "map.png": "image/png",                  # 수급 지도 공유 �
 replace = '''    "map.png": "text/plain",'''
 
 [[mutation]]
+id = "web-hand-server-clears-the-cron-misses"
+why = "손으로 띄운 서버가 묶자마자 .serve.misses 를 지우면 크론의 기동 실패 연속 횟수가 사라져 한 시간째 알림이 안 나간다(#129)"
+guards = ["tests/test_serve_reports.py::test_only_the_server_given_a_pidfile_writes_it_and_clears_the_misses",
+          "tests/test_serve_reports.py::test_main_touches_the_pid_and_misses_files_only_with_a_pidfile"]
+file = "scripts/serve_reports.py"
+find = '''    if a.pidfile:
+        try:
+            os.remove(os.path.join(Handler.root, ".serve.misses"))
+        except OSError:
+            pass'''
+replace = '''    try:
+        os.remove(os.path.join(Handler.root, ".serve.misses"))
+    except OSError:
+        pass
+    if a.pidfile:'''
+
+[[mutation]]
+id = "web-hand-server-writes-the-cron-pid"
+why = "손으로 띄운 서버가 기본값으로 reports/.serve.pid 를 쓰면 serve.sh 가 멈춘 크론 서버 대신 손 서버를 노린다(#129)"
+guards = ["tests/test_serve_reports.py::test_only_the_server_given_a_pidfile_writes_it_and_clears_the_misses"]
+file = "scripts/serve_reports.py"
+find = '''    ap.add_argument("--pidfile", metavar="경로",'''
+replace = '''    ap.add_argument("--pidfile", metavar="경로", default=os.path.join(REPO, "reports", ".serve.pid"),'''
+
+[[mutation]]
 id = "batch-map-card-unpinned"
 why = "지도 카드의 playwright 판을 안 박거나 온라인으로 부른다 — 실행마다 색인을 보고, 받아 둔 브라우저와 드라이버 판이 어긋난다."
 guards = ["tests/test_daily_report_flow.py::test_map_card_runs_offline_with_the_pinned_playwright"]
@@ -13724,6 +13824,14 @@ guards = ["tests/test_release.py::test_pypi_readme_has_no_relative_links"]
 file = "hatch_build.py"
 find = "    return _REL.sub(sub, md)"
 replace = "    return md"
+
+[[mutation]]
+id = "hatch-hook-skips-the-offline-check"
+why = "빌드 훅이 떼고 남은 원격 주소를 보지 않으면 원격 자원을 부르는 템플릿이 그대로 wheel 에 실린다(#130)"
+guards = ["tests/test_packaging.py::test_hook_refuses_a_template_that_still_fetches"]
+file = "hatch_build.py"
+find = "            if left := off.remote_urls(out):"
+replace = "            if left := off.remote_urls(\"\"):"
 
 [[mutation]]
 id = "sector-flow-command-points-elsewhere"
@@ -15182,6 +15290,30 @@ find = '''  if command -v flock >/dev/null 2>&1 && ! flock -n "$LOCK" true; then
 replace = '''  if false; then'''
 
 [[mutation]]
+id = "web-kills-any-serve-reports-process"
+why = "명령줄에 serve_reports.py 가 있는지만 보면 .serve.pid 가 손으로 띄운 서버를 가리킬 때 그 서버를 끄고, 멈춘 크론 서버는 잠금을 쥔 채 남는다(#129)"
+guards = ["tests/test_serve_reports.py::test_serve_sh_kills_the_hung_cron_server_not_a_hand_started_one"]
+file = "scripts/serve.sh"
+find = '''  [ "$(tr '\0' '\n' 2>/dev/null < "/proc/$1/cmdline" | tail -n +2)" = "$(printf '%s\n' "${SERVE_ARGS[@]}")" ]'''
+replace = '''  tr '\0' ' ' 2>/dev/null < "/proc/$1/cmdline" | grep -q "serve_reports.py"'''
+
+[[mutation]]
+id = "web-trusts-only-the-pid-file"
+why = "pid 파일이 크론 서버를 가리키지 않을 때 /proc 에서 찾지 않으면 멈춘 크론 서버를 '누구인지 몰라' 영영 못 끈다(#129)"
+guards = ["tests/test_serve_reports.py::test_serve_sh_kills_the_hung_cron_server_not_a_hand_started_one"]
+file = "scripts/serve.sh"
+find = '''      if is_cron_server "${P#/proc/}"; then PID="${P#/proc/}"; break; fi'''
+replace = '''      :'''
+
+[[mutation]]
+id = "web-cron-server-not-given-a-pidfile"
+why = "serve.sh 가 크론 서버에 --pidfile 을 안 주면 서버가 pid 를 안 남겨 다음 멈춤 때 pid 파일이 옛 서버를 가리킨다(#129)"
+guards = ["tests/test_serve_reports.py::test_serve_sh_restarts_a_server_that_stops_answering"]
+file = "scripts/serve.sh"
+find = '''--port "$PORT" --pidfile "$PIDFILE")'''
+replace = '''--port "$PORT")'''
+
+[[mutation]]
 id = "rebuild-history-kept-aside-called-rebuilt"
 why = "새 판이 걸려 옛 판을 남긴 날을 요약이 '재구성' 과 옛 판의 검증으로 적는다"
 guards = ["tests/test_rebuild_history.py::test_a_rebuild_kept_aside_is_a_verify_failure_not_a_rebuild"]
@@ -15735,6 +15867,14 @@ guards = ["tests/test_edge_krx_calendar.py::test_date_objects_and_strings_agree_
 file = "scripts/krx_calendar.py"
 find = "    return day if isinstance(day, date) else date.fromisoformat(day)"
 replace = "    return date.fromisoformat(str(day))"
+
+[[mutation]]
+id = "edge-krx-datetime-passed-through-as-date"
+why = "datetime 을 date 로 줄이지 않으면 isoformat 에 시각이 붙어 휴장 표와 맞지 않는다 — 한글날이 거래일로 나오고 앞 거래일이 휴장일이 된다(AUDIT D-01, #132)"
+guards = ["tests/test_edge_krx_calendar.py::test_datetime_input_is_read_as_its_date"]
+file = "scripts/krx_calendar.py"
+find = "    if isinstance(day, datetime):\n        return day.date()\n"
+replace = ""
 
 [[mutation]]
 id = "audit-backfill-truncated-stock-saved-as-done"

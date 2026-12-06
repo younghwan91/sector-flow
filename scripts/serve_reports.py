@@ -630,6 +630,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--host", default="127.0.0.1", help="묶을 주소 (기본 127.0.0.1 — 밖에서 보려면 Tailscale 주소)")
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--soft-fail", metavar="이유", help="띄우지 않고 기동 실패만 센다(serve.sh 가 쓴다)")
+    ap.add_argument("--pidfile", metavar="경로",
+                    help="묶은 뒤 자기 pid 를 여기 적고 기동 실패 횟수(.serve.misses)를 지운다(serve.sh 의 크론 서버만 준다)")
     a = ap.parse_args(argv)
     # 서버 자신의 줄(기동·기동 실패)은 예전 print 와 같은 바이트로 stdout 에 — 크론 래퍼가 serve.log 로 받는다.
     logging.basicConfig(stream=sys.stdout, format="%(message)s", level=logging.INFO)
@@ -643,16 +645,19 @@ def main(argv: list[str] | None = None) -> int:
         if e.errno in (errno.EADDRINUSE, errno.EADDRNOTAVAIL):
             return soft_fail(Handler.root, f"{a.host}:{a.port} 에 못 묶었다({e.strerror})")
         raise
-    try:
-        os.remove(os.path.join(Handler.root, ".serve.misses"))
-    except OSError:
-        pass
-    # serve.sh 가 "떠 있는데 대답이 없다" 일 때 죽일 대상을 안다(잠금 주인은 flock 래퍼라 pid 를 모른다).
-    try:
-        with open(os.path.join(Handler.root, ".serve.pid"), "w", encoding="utf-8") as f:
-            f.write(str(os.getpid()))
-    except OSError:
-        pass
+    # 크론 서버(serve.sh 가 --pidfile 을 준다)만 기동 실패 횟수를 지우고 pid 를 남긴다 — serve.sh 가 "떠 있는데 대답이 없다"
+    # 일 때 죽일 대상을 안다(잠금 주인은 flock 래퍼라 pid 를 모른다). 손으로 띄운 서버가 이 둘을 바꾸면 serve.sh 가 멈춘
+    # 크론 서버 대신 손 서버를 끄고, 크론의 기동 실패 횟수가 지워졌다(#129).
+    if a.pidfile:
+        try:
+            os.remove(os.path.join(Handler.root, ".serve.misses"))
+        except OSError:
+            pass
+        try:
+            with open(a.pidfile, "w", encoding="utf-8") as f:
+                f.write(str(os.getpid()))
+        except OSError:
+            pass
     srv.daemon_threads = True
     # 재부팅·손으로 끈 것(SIGTERM)은 고장이 아니다 — 0 으로 끝나 알림을 안 보낸다.
     signal.signal(signal.SIGTERM, lambda *_: threading.Thread(target=srv.shutdown, daemon=True).start())
