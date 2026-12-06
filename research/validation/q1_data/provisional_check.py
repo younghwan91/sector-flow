@@ -18,7 +18,7 @@ def q(s, p=None):
     return pd.read_sql(s, c, params=p)
 
 
-p = json.load(open(reports_dir() / asof / "payload.json"))
+p = json.load(open(reports_dir() / asof / "payload.json", encoding="utf-8"))
 cap = pd.DataFrame([(k, v["cap"]) for k, v in p["names"].items() if v.get("cap")], columns=["code", "pcap"])
 x = q(
     """select b.code,b.close,b.high,b.low,(select shares_outstanding from shares_outstanding_history h where h.code=b.code and h.date<=b.date order by date desc limit 1) sh,

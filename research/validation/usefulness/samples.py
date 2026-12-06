@@ -14,7 +14,7 @@ from iclib import stock_frame  # noqa: E402
 WORK = out_dir(__file__)
 S = pd.read_csv(os.path.join(WORK, "sector.csv.gz"))
 K = pd.read_csv(os.path.join(WORK, "stock.csv.gz"), dtype={"code": str})
-c = json.load(open(os.path.join(WORK, "confirmation.json")))
+c = json.load(open(os.path.join(WORK, "confirmation.json"), encoding="utf-8"))
 for k, v in c["cells"].items():
     if v.get("discovery_pass"):
         print(k, "t_dir", round(v["t_dir"], 3), "p_norm", f"{v['p_one_sided_normal']:.3g}", "p_t", f"{v['p_one_sided_t']:.3g}")

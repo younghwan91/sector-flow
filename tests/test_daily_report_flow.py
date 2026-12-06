@@ -544,7 +544,7 @@ def write_attempt(f: Path, ended_kst: str, ok: bool = True) -> None:
     # 완료 줄은 실제 기록과 같은 모양 — finalize_done 이 fail= 을 읽는다(rebuild_adjusted 는 안 읽는다).
     f.write_text(f"[{stamp}.000+0000] {{local_task_job_runner.py:123}} INFO - ::group::Pre task\n"
                  f"[{stamp}.100+0000] {{logging_mixin.py:190}} INFO - ✅ 완료: done=2631 skip=0 fail=1 | 일봉 10,522행\n"
-                 f"... Task exited with return code {0 if ok else 1}\n")
+                 f"... Task exited with return code {0 if ok else 1}\n", encoding="utf-8")
     os.utime(f, (t, t))
 
 
@@ -651,7 +651,7 @@ def test_overlapping_run_is_refused_with_a_warning(repo):
     import fcntl
     _seed(repo.parent / "db.sqlite", today_kosdaq=50)
     (repo / "reports").mkdir()
-    with open(repo / "reports" / ".report.lock", "a") as held:
+    with open(repo / "reports" / ".report.lock", "a", encoding="utf-8") as held:
         fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
         p = _run(repo)
     assert p.returncode == 75, p.stdout + p.stderr
@@ -885,7 +885,7 @@ def test_cron_timeout_during_a_side_product_still_records_and_cleans(repo):
     assert not list((repo / "reports").glob("*.building.*")), "짓다 만 폴더가 남았다"
     time.sleep(0.3)
     pid = int(pidfile.read_text())
-    assert not Path(f"/proc/{pid}").exists() or "Z" in Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0], "부속 단계 프로세스가 살아 남았다"
+    assert not Path(f"/proc/{pid}").exists() or "Z" in Path(f"/proc/{pid}/stat").read_text(encoding="utf-8").rsplit(")", 1)[1].split()[0], "부속 단계 프로세스가 살아 남았다"
 
 
 # ── 검증에 걸린 새 판은 통과한 게시본을 밀어내지 못한다 ───────────────────────────────

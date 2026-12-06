@@ -40,8 +40,8 @@ for a in sys.argv[1:]:
 
 
 def load(d):
-    p = json.load(open(f"{REPORTS}/{d}/payload.json"))
-    h = open(f"{REPORTS}/{d}/numbers.html").read()
+    p = json.load(open(f"{REPORTS}/{d}/payload.json", encoding="utf-8"))
+    h = open(f"{REPORTS}/{d}/numbers.html", encoding="utf-8").read()
     D = json.loads(re.search(r"const D = (\{.*?\});\n", h, re.S).group(1))
     return p, D
 
@@ -307,7 +307,7 @@ def main():
     for row in kbt:
         if not row[5]:
             print("  MISS", row)
-    json.dump([list(map(str, m)) for m in mism], open(OUT + f"/mism_{V['S_mode']}_{V['rank_ties']}.json", "w"),
+    json.dump([list(map(str, m)) for m in mism], open(OUT + f"/mism_{V['S_mode']}_{V['rank_ties']}.json", "w", encoding="utf-8"),
               ensure_ascii=False, indent=0)
     print(f"\n== mismatches: {len(mism)} ==")
     by = defaultdict(int)

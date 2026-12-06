@@ -226,7 +226,7 @@ def test_app_exits_when_the_terminal_disappears():
         except subprocess.TimeoutExpired:
             ticks = "?"
             try:
-                st = open(f"/proc/{proc.pid}/stat").read().split()
+                st = open(f"/proc/{proc.pid}/stat", encoding="utf-8").read().split()
                 ticks = int(st[13]) + int(st[14])
             except OSError:
                 pass
@@ -804,7 +804,7 @@ def test_ledger_exits_when_the_terminal_disappears():
         except subprocess.TimeoutExpired:
             ticks = "?"
             try:
-                st = open(f"/proc/{proc.pid}/stat").read().split()
+                st = open(f"/proc/{proc.pid}/stat", encoding="utf-8").read().split()
                 ticks = int(st[13]) + int(st[14])
             except OSError:
                 pass
