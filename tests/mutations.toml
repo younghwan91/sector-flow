@@ -7224,8 +7224,8 @@ id = "byo-token-not-counted"
 why = "토큰 발급이 호출 상한에 안 잡힌다"
 guards = ["tests/test_collect_kiwoom.py::test_call_budget_counts_token_and_stops_before_sending"]
 file = "src/sectorflow/collect/kiwoom.py"
-find = "        self._throttle(TOKEN_PATH)\n        self._spend(TOKEN_PATH)\n"
-replace = "        self._throttle(TOKEN_PATH)\n"
+find = "            self._throttle(TOKEN_PATH)\n            self._spend(TOKEN_PATH)\n"
+replace = "            self._throttle(TOKEN_PATH)\n"
 
 [[mutation]]
 id = "byo-token-expiry-margin-dropped"
@@ -11388,6 +11388,56 @@ find = """            if cont_h != "Y" or not nxt_h:"""
 replace = """            if cont_h != "Y" and not nxt_h:"""
 
 [[mutation]]
+id = "kiwoom-net-error-not-retried"
+why = "통신 오류를 다시 보내지 않으면 1초 끊김 하나로 종목이 실패 목록에 오르고, 게이트웨이가 몇 분 흔들리면 실패율 상한을 넘어 실행이 ok=False 로 끝난다(#126)"
+guards = ["tests/test_collect_kiwoom.py::test_network_errors_back_off_then_succeed_and_count_as_retries"]
+file = "src/sectorflow/collect/kiwoom.py"
+find = "            except NET_ERRORS as e:\n                if attempt < self.max_retries:"
+replace = "            except NET_ERRORS as e:\n                if False:"
+
+[[mutation]]
+id = "kiwoom-gateway-not-retried"
+why = "502·503·504 를 곧바로 실패로 만들면 게이트웨이가 잠깐 흔들린 사이의 종목이 모두 실패한다(#126)"
+guards = ["tests/test_collect_kiwoom.py::test_gateway_errors_are_retried_but_a_plain_500_is_not"]
+file = "src/sectorflow/collect/kiwoom.py"
+find = "            if status in GATEWAY_STATUSES and attempt < self.max_retries:"
+replace = "            if False:"
+
+[[mutation]]
+id = "broker-gateway-retries-a-plain-500"
+why = "500 까지 다시 보내면 한국투자의 업무 오류(토큰 만료·초당 건수 초과를 500 본문으로 준다)를 재시도로 덮어 토큰 재발급·오류 보고가 늦어진다"
+guards = ["tests/test_collect_kiwoom.py::test_gateway_errors_are_retried_but_a_plain_500_is_not",
+          "tests/test_collect_brokers.py::test_session_retries_gateway_errors_but_not_a_plain_500"]
+file = "src/sectorflow/collect/kiwoom.py"
+find = "GATEWAY_STATUSES = frozenset({502, 503, 504})"
+replace = "GATEWAY_STATUSES = frozenset({500, 502, 503, 504})"
+
+[[mutation]]
+id = "kiwoom-net-error-leaks-url"
+why = "통신 오류 메시지를 그대로 실으면 URL(과 거기 붙은 키)이 실패 목록·원장에 남는다 — 예외 이름만 싣는다(#126)"
+guards = ["tests/test_collect_kiwoom.py::test_a_network_that_stays_down_ends_as_net_without_the_url_or_key"]
+file = "src/sectorflow/collect/kiwoom.py"
+find = "raise KiwoomError(api_id, \"net\", type(e).__name__) from None"
+replace = "raise KiwoomError(api_id, \"net\", str(e)) from None"
+
+[[mutation]]
+id = "kiwoom-token-resent-after-ambiguous-failure"
+why = "보낸 뒤 끊긴 토큰 발급까지 다시 보내면 서버가 이미 낸 토큰 위에 발급 요청이 는다 — 서버에 닿지 않은 실패만 다시 보낸다"
+guards = ["tests/test_collect_kiwoom.py::test_token_issue_is_resent_only_when_nothing_reached_the_server"]
+file = "src/sectorflow/collect/kiwoom.py"
+find = "                if sent_nothing(e) and attempt < self.max_retries:"
+replace = "                if attempt < self.max_retries:"
+
+[[mutation]]
+id = "kiwoom-dns-failure-not-recognised"
+why = "DNS 실패·연결 거절을 '보내지 않았다' 로 못 알아보면 첫 토큰 발급이 잠깐의 DNS 실패 하나로 끝난다(#126)"
+guards = ["tests/test_collect_kiwoom.py::test_token_issue_is_resent_only_when_nothing_reached_the_server",
+          "tests/test_collect_brokers.py::test_session_resends_a_token_request_only_when_nothing_reached_the_server"]
+file = "src/sectorflow/collect/kiwoom.py"
+find = "    return isinstance(reason, (gaierror, ConnectionRefusedError))"
+replace = "    return False"
+
+[[mutation]]
 id = "dart-apply-ignores-the-code-list"
 why = "한 종목만 다시 맞추라는데 전 종목을 고친다(또는 None 에서 죽는다)"
 guards = ["tests/test_collect_dart.py::test_apply_history_touches_only_the_named_codes_unless_none_is_given"]
@@ -13996,6 +14046,23 @@ find = "self.http.masked(data.get(\"error_description\") or data.get(\"msg1\") o
 replace = "str(data.get(\"error_description\") or data.get(\"msg1\") or \"토큰 발급 실패\")"
 
 [[mutation]]
+id = "kis-token-failure-not-auth"
+why = "토큰 발급 실패를 일반 BrokerError 로 올리면 수집 고리가 종목 실패로 넘겨 다음 종목이 다시 발급한다 — 한국투자 발급은 분당 1회 제한이다(#124)"
+guards = ["tests/test_collect_kis.py::test_a_refused_token_stops_backfill_at_the_first_stock",
+          "tests/test_collect_brokers.py::test_every_adapter_reports_a_refused_token_as_an_auth_error"]
+file = "src/sectorflow/collect/brokers/kis.py"
+find = "raise BrokerAuthError(NAME, \"token\","
+replace = "raise BrokerError(NAME, \"token\","
+
+[[mutation]]
+id = "kis-reissued-token-rejection-not-auth"
+why = "한 번 다시 받은 토큰도 거절된 응답을 일반 BrokerError 로 올리면 종목마다 같은 거절을 되풀이한다 — 키·권한 문제라 실행을 멈춰야 한다(#124)"
+guards = ["tests/test_collect_kis.py::test_a_token_rejected_twice_stops_instead_of_looping"]
+file = "src/sectorflow/collect/brokers/kis.py"
+find = "                raise BrokerAuthError(NAME, FLOW_TR, code or status,"
+replace = "                raise BrokerError(NAME, FLOW_TR, code or status,"
+
+[[mutation]]
 id = "broker-no-listing-calls-universe"
 why = "목록 API 가 없는 증권사도 universe 를 부른다 — 한국투자 백필·증분이 처음부터 죽는다."
 guards = ["tests/test_collect_kis.py::test_backfill_with_kis_uses_the_stored_listing", "tests/test_collect_kis.py::test_daily_with_kis_adds_the_next_day"]
@@ -14172,11 +14239,19 @@ find = "                    if r.get(\"securityType\") == \"STOCK\" and r.get(\"
 replace = "                    ]\n"
 
 [[mutation]]
+id = "toss-token-failure-not-auth"
+why = "토스 토큰 갱신 실패를 일반 BrokerError 로 올리면 종목 고리가 종목마다 발급을 다시 요청한다(#124)"
+guards = ["tests/test_collect_brokers.py::test_every_adapter_reports_a_refused_token_as_an_auth_error"]
+file = "src/sectorflow/collect/brokers/toss.py"
+find = "raise BrokerAuthError(NAME, \"token\","
+replace = "raise BrokerError(NAME, \"token\","
+
+[[mutation]]
 id = "broker-http-slot-matches-any-path"
 why = "허용 경로의 {symbol} 자리가 슬래시까지 받는다 — 허용 경로 아래의 다른 경로가 빠져나간다."
 guards = ["tests/test_collect_toss.py::test_symbol_slot_is_allowed_but_orders_are_not"]
 file = "src/sectorflow/collect/brokers/http.py"
-find = "        rx = \"^\" + \"[A-Za-z0-9.-]+\".join(re.escape(p) for p in parts) + \"$\"\n"
+find = "        rx = \"^\" + \"[A-Za-z0-9]+(?:[.-][A-Za-z0-9]+)*\".join(re.escape(p) for p in parts) + \"$\"\n"
 replace = "        rx = \"^\" + \".+\".join(re.escape(p) for p in parts) + \"$\"\n"
 
 [[mutation]]
@@ -14250,6 +14325,23 @@ guards = ["tests/test_collect_db_nh.py::test_nh_token_notice_and_rate"]
 file = "src/sectorflow/collect/brokers/nh.py"
 find = "    rate = DEFAULT_RATE if s.rate is None else min(s.rate, float(LIMITS[0][0]))\n"
 replace = "    rate = DEFAULT_RATE if s.rate is None else s.rate\n"
+
+[[mutation]]
+id = "nh-token-failure-not-auth"
+why = "NH 토큰 발급 실패를 일반 BrokerError 로 올리면 종목마다 발급을 다시 요청한다 — NH 는 발급마다 보안 알림을 보낼 수 있다(#124)"
+guards = ["tests/test_collect_db_nh.py::test_refused_auth_stops_the_nh_backfill_at_the_first_stock",
+          "tests/test_collect_brokers.py::test_every_adapter_reports_a_refused_token_as_an_auth_error"]
+file = "src/sectorflow/collect/brokers/nh.py"
+find = "raise BrokerAuthError(NAME, \"token\","
+replace = "raise BrokerError(NAME, \"token\","
+
+[[mutation]]
+id = "nh-reissued-token-rejection-not-auth"
+why = "다시 받은 NH 토큰도 401 인데 일반 BrokerError 로 올리면 종목마다 같은 401 을 되풀이한다(#124)"
+guards = ["tests/test_collect_db_nh.py::test_refused_auth_stops_the_nh_backfill_at_the_first_stock"]
+file = "src/sectorflow/collect/brokers/nh.py"
+find = "                raise BrokerAuthError(NAME, FLOW_TR,"
+replace = "                raise BrokerError(NAME, FLOW_TR,"
 
 [[mutation]]
 id = "broker-registry-missing-one"
@@ -15479,7 +15571,7 @@ id = "edge-http-slot-matches-any-path"
 why = "자리표시가 아무 글이나(/ 포함) 받으면 허용 경로 /s/{symbol}/daily 아래로 다른 경로를 이어 붙여 부를 수 있다"
 guards = ["tests/test_edge_http.py::test_path_allowed_fills_a_slot_with_exactly_one_segment"]
 file = "src/sectorflow/collect/brokers/http.py"
-find = "\"[A-Za-z0-9.-]+\".join(re.escape(p) for p in parts)"
+find = "\"[A-Za-z0-9]+(?:[.-][A-Za-z0-9]+)*\".join(re.escape(p) for p in parts)"
 replace = "\".+\".join(re.escape(p) for p in parts)"
 
 [[mutation]]
@@ -15487,8 +15579,8 @@ id = "edge-http-template-dot-unescaped"
 why = "허용 경로 틀을 정규식으로 그대로 쓰면 '.' 이 아무 글자나 받아 /v1X0/... 같은 목록 밖 경로가 통과한다"
 guards = ["tests/test_edge_http.py::test_path_allowed_fills_a_slot_with_exactly_one_segment"]
 file = "src/sectorflow/collect/brokers/http.py"
-find = "\"[A-Za-z0-9.-]+\".join(re.escape(p) for p in parts)"
-replace = "\"[A-Za-z0-9.-]+\".join(p for p in parts)"
+find = "\"[A-Za-z0-9]+(?:[.-][A-Za-z0-9]+)*\".join(re.escape(p) for p in parts)"
+replace = "\"[A-Za-z0-9]+(?:[.-][A-Za-z0-9]+)*\".join(p for p in parts)"
 
 [[mutation]]
 id = "edge-http-timeout-not-passed"
@@ -15521,6 +15613,56 @@ guards = ["tests/test_edge_http.py::test_urllib_transport_returns_http_errors_an
 file = "src/sectorflow/collect/brokers/http.py"
 find = "    except urllib.error.HTTPError as e:"
 replace = "    except ValueError as e:"
+
+[[mutation]]
+id = "broker-http-slot-accepts-dot-segments"
+why = "자리표시가 점·하이픈을 아무 데나 받으면 {symbol} 에 '..' 이 들어가 /stocks/../x 가 허용 목록을 지나고, 서버가 경로를 정규화하면 목록 밖 경로로 간다(AUDIT_MASTER L-11)"
+guards = ["tests/test_collect_toss.py::test_symbol_slot_is_allowed_but_orders_are_not",
+          "tests/test_edge_http.py::test_path_allowed_fills_a_slot_with_exactly_one_segment"]
+file = "src/sectorflow/collect/brokers/http.py"
+find = "[A-Za-z0-9]+(?:[.-][A-Za-z0-9]+)*"
+replace = "[A-Za-z0-9.-]+"
+
+[[mutation]]
+id = "broker-http-net-error-not-retried"
+why = "증권사 공용 세션이 통신 오류를 다시 보내지 않으면 짧은 끊김이 종목 실패로 쌓인다(#126, AUDIT M-1)"
+guards = ["tests/test_collect_brokers.py::test_session_retries_network_errors_then_returns_the_reply",
+          "tests/test_collect_brokers.py::test_session_resends_a_token_request_only_when_nothing_reached_the_server"]
+file = "src/sectorflow/collect/brokers/http.py"
+find = "                if (idempotent or sent_nothing(e)) and attempt < self.max_retries:"
+replace = "                if False:"
+
+[[mutation]]
+id = "broker-http-gateway-not-retried"
+why = "502·503·504 를 곧바로 돌려주면 어댑터가 실패로 만들어 게이트웨이가 흔들린 사이의 종목이 모두 실패한다(#126)"
+guards = ["tests/test_collect_brokers.py::test_session_retries_gateway_errors_but_not_a_plain_500"]
+file = "src/sectorflow/collect/brokers/http.py"
+find = "            if idempotent and status in GATEWAY_STATUSES and attempt < self.max_retries:"
+replace = "            if False:"
+
+[[mutation]]
+id = "broker-http-token-resent-after-ambiguous-failure"
+why = "보낸 뒤 끊긴 토큰 발급까지 다시 보내면 발급 요청이 는다 — 한국투자는 분당 1회 제한, NH 는 발급마다 보안 알림"
+guards = ["tests/test_collect_brokers.py::test_session_resends_a_token_request_only_when_nothing_reached_the_server"]
+file = "src/sectorflow/collect/brokers/http.py"
+find = "(idempotent or sent_nothing(e))"
+replace = "(True)"
+
+[[mutation]]
+id = "broker-http-token-resent-on-gateway-error"
+why = "토큰 발급의 503 을 다시 보내면 게이트웨이 뒤에서 이미 낸 토큰 위에 발급 요청이 는다"
+guards = ["tests/test_collect_brokers.py::test_session_resends_a_token_request_only_when_nothing_reached_the_server"]
+file = "src/sectorflow/collect/brokers/http.py"
+find = "            if idempotent and status in GATEWAY_STATUSES"
+replace = "            if status in GATEWAY_STATUSES"
+
+[[mutation]]
+id = "broker-http-net-error-leaks-url"
+why = "통신 오류 메시지를 그대로 실으면 URL·쿼리의 키가 실패 목록·원장에 남는다 — 예외 이름만 싣는다(#126)"
+guards = ["tests/test_collect_brokers.py::test_session_network_down_ends_as_net_without_the_url_or_key_and_within_budget"]
+file = "src/sectorflow/collect/brokers/http.py"
+find = "raise BrokerError(self.broker, what, \"net\", type(e).__name__) from None"
+replace = "raise BrokerError(self.broker, what, \"net\", str(e)) from None"
 
 [[mutation]]
 id = "edge-write-postgresql-slips-through"
@@ -15609,6 +15751,24 @@ guards = ["tests/test_collect_daily.py::test_daily_truncated_stock_is_rolled_bac
 file = "src/sectorflow/collect/run.py"
 find = '''raise FlowTruncated(f"잘림: {info.get('pages')}쪽에서 멈춰 {first} 앞을 못 받았다(마지막 저장일 {since})")'''
 replace = "pass"
+
+[[mutation]]
+id = "collect-auth-failure-isolated-per-stock"
+why = "토큰 실패(BrokerAuthError)를 종목 실패로 적고 넘어가면 목록 API 가 없는 한국투자·NH 가 종목마다 토큰을 다시 요청한다 — 키가 틀리면 --max-calls 에 닿을 때까지 발급 요청이 나간다(#124)"
+guards = ["tests/test_collect_kis.py::test_a_refused_token_stops_backfill_at_the_first_stock",
+          "tests/test_collect_kis.py::test_a_refused_token_stops_daily_at_the_first_stock",
+          "tests/test_collect_db_nh.py::test_refused_auth_stops_the_nh_backfill_at_the_first_stock"]
+file = "src/sectorflow/collect/run.py"
+find = "STOP_RUN: tuple[type[Exception], ...] = (CallBudgetExceeded, TokenConflict, BusyWindow, BrokerAuthError)"
+replace = "STOP_RUN: tuple[type[Exception], ...] = (CallBudgetExceeded, TokenConflict, BusyWindow)"
+
+[[mutation]]
+id = "collect-auth-failure-traceback"
+why = "토큰 실패가 main 에서 잡히지 않으면 트레이스백으로 끝나 키·이용 신청을 확인하라는 말이 없다(#124)"
+guards = ["tests/test_collect_kis.py::test_a_refused_token_stops_backfill_at_the_first_stock"]
+file = "src/sectorflow/collect/run.py"
+find = "    except BrokerAuthError as e:\n"
+replace = "    except ImportError as e:\n"
 
 [[mutation]]
 id = "audit-broker-key-files-not-ignored"

@@ -40,6 +40,7 @@ from . import busy
 from .brokers import BROKERS, DEFAULT as DEFAULT_BROKER, Broker, Settings, venue_of
 from .brokers import kiwoom as kiwoom_broker
 from .brokers.base import sd_tuple
+from .brokers.http import BrokerAuthError
 from .kiwoom import BusyWindow, CallBudgetExceeded, KiwoomRest, TokenConflict
 from .shares import reseed
 from sectorflow.report_cli import script_path
@@ -55,6 +56,9 @@ KST = timezone(timedelta(hours=9))
 EXIT_BUSY = 75
 #: 실패율이 이걸 넘으면 실행 실패(quant-airflow ``combined.py:210`` 과 같다).
 MAX_FAIL_RATE = 0.20
+#: 종목 하나가 아니라 실행 전체의 문제라 종목 고리가 롤백 뒤 다시 던지는 예외. 키·토큰 실패(``BrokerAuthError``)를 종목 실패로
+#: 적고 넘어가면 다음 종목이 토큰을 다시 요청한다 — 키가 틀리면 종목 수만큼 발급 요청이 나간다(이슈 #124).
+STOP_RUN: tuple[type[Exception], ...] = (CallBudgetExceeded, TokenConflict, BusyWindow, BrokerAuthError)
 
 
 class FlowTruncated(RuntimeError):
@@ -513,6 +517,7 @@ def cmd_backfill(args: argparse.Namespace) -> int:
         SystemExit: 증권사·거래소 기준이 맞지 않거나, 001 일봉이 ``days`` 를 덮지 못하거나, 고른 종목이 없을 때.
         CallBudgetExceeded: 호출 상한에 닿았을 때(끝낸 종목은 커밋돼 있다).
         TokenConflict: 토큰이 계속 무효일 때.
+        BrokerAuthError: 증권사 토큰을 받지 못했거나 다시 받은 토큰도 거절됐을 때(끝낸 종목은 커밋돼 있다).
     """
     map_only = args.map_only
     _require_map_only(args, map_only)
@@ -603,7 +608,7 @@ def cmd_backfill(args: argparse.Namespace) -> int:
                                     failed=failed)
                 write.mark_done(con, code, asof, run_id)
                 con.commit()
-            except (CallBudgetExceeded, TokenConflict, BusyWindow):
+            except STOP_RUN:
                 con.rollback()
                 raise
             except FlowTruncated as e:
@@ -651,6 +656,7 @@ def cmd_daily(args: argparse.Namespace) -> int:
             끝날을 KRX 달력으로 가르지 못할 때.
         CallBudgetExceeded: 호출 상한에 닿았을 때(끝낸 종목은 커밋돼 있다).
         TokenConflict: 토큰이 계속 무효일 때.
+        BrokerAuthError: 증권사 토큰을 받지 못했거나 다시 받은 토큰도 거절됐을 때(끝낸 종목은 커밋돼 있다).
     """
     _require_map_only(args, args.map_only)
     end = target_day(_now_kst())
@@ -717,7 +723,7 @@ def cmd_daily(args: argparse.Namespace) -> int:
                                     no_raw=args.no_raw, add=add, failed=failed)
                 write.mark_done(con, code, end, run_id)
                 con.commit()
-            except (CallBudgetExceeded, TokenConflict, BusyWindow):
+            except STOP_RUN:
                 con.rollback()
                 raise
             except FlowTruncated as e:
@@ -986,7 +992,7 @@ def main(argv: "list[str] | None" = None) -> int:
         argv: 명령행 인자. ``None`` 이면 ``sys.argv``.
 
     Returns:
-        서브커맨드의 종료코드. 호출 상한에 닿으면 1.
+        서브커맨드의 종료코드. 호출 상한에 닿거나 증권사 토큰이 실패하면(``BrokerAuthError``) 1.
 
     Raises:
         SystemExit: 인자가 틀리거나, 키가 없거나(갈 길 한 줄), 서브커맨드가 멈출 때.
@@ -1056,6 +1062,11 @@ def main(argv: "list[str] | None" = None) -> int:
     except CallBudgetExceeded as e:
         # 끝낸 종목은 이미 커밋됐다 — 같은 명령을 다시 치면 이어 받는다.
         print(f"⏹ {mask(str(e))} — --max-calls 를 올리고 같은 명령을 다시 친다(backfill 은 --resume)", file=sys.stderr)
+        return 1
+    except BrokerAuthError as e:
+        # 키·권한 문제라 다음 종목도 같다 — 종목마다 토큰을 다시 요청하지 않고 여기서 멈춘다(이슈 #124).
+        print(f"⏹ {mask(str(e))} — 증권사 키(--env-file)와 이용 신청 상태를 확인하고 같은 명령을 다시 친다"
+              "(backfill 은 --resume)", file=sys.stderr)
         return 1
 
 

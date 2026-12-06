@@ -31,7 +31,7 @@ from typing import Any, Callable
 from .. import fetch
 from ..auth import load_pair
 from .base import VENUE_KRX_NXT, Capability, Settings, opt_int, sd_row
-from .http import BrokerError, HttpSession
+from .http import BrokerAuthError, BrokerError, HttpSession
 
 NAME = "toss"
 PROD_URL = "https://openapi.tossinvest.com"
@@ -195,16 +195,16 @@ class TossBroker:
         """토큰을 폼 본문으로 받아 두고 메시지에서 가리며 만료 시각(``expires_in``)을 적는다.
 
         Raises:
-            BrokerError: 발급 응답이 200 이 아니거나 토큰이 없을 때.
+            BrokerAuthError: 발급 응답이 200 이 아니거나 토큰이 없을 때.
         """
         status, _, data = self.http.send(
             "POST", TOKEN_PATH, {"content-type": "application/x-www-form-urlencoded"},
-            {"grant_type": "client_credentials", "client_id": self._id, "client_secret": self._secret}, what="token")
+            {"grant_type": "client_credentials", "client_id": self._id, "client_secret": self._secret}, what="token", idempotent=False)
         token = data.get("access_token")
         if status != 200 or not token:
             err = data.get("error") if isinstance(data.get("error"), dict) else {}
-            raise BrokerError(NAME, "token", err.get("code") or data.get("error") or status,
-                              self.http.masked(err.get("message") or data.get("error_description") or "토큰 발급 실패"))
+            raise BrokerAuthError(NAME, "token", err.get("code") or data.get("error") or status,
+                                  self.http.masked(err.get("message") or data.get("error_description") or "토큰 발급 실패"))
         self._token = token
         self.http.hide(token)
         try:
@@ -224,7 +224,8 @@ class TossBroker:
             응답의 ``result``(경로에 따라 dict 또는 list).
 
         Raises:
-            BrokerError: 토큰 발급 실패, 또는 응답이 200 이 아니거나 ``result`` 가 없을 때.
+            BrokerAuthError: 토큰 발급이 실패하거나, 한 번 다시 받은 토큰도 401 일 때.
+            BrokerError: 응답이 200 이 아니거나 ``result`` 가 없을 때.
         """
         refreshed = False
         while True:
@@ -237,6 +238,9 @@ class TossBroker:
                 self.http.reissues += 1
                 self._token = None
                 continue
+            if status == 401:   # 다시 받은 토큰도 거절 — 다음 종목도 같다
+                err = data.get("error") if isinstance(data.get("error"), dict) else {}
+                raise BrokerAuthError(NAME, what, err.get("code") or status, self.http.masked(err.get("message", "")))
             if status != 200 or "result" not in data:
                 err = data.get("error") if isinstance(data.get("error"), dict) else {}
                 raise BrokerError(NAME, what, err.get("code") or status, self.http.masked(err.get("message", "")))
