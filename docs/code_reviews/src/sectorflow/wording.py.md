@@ -54,7 +54,7 @@ text
 
 ## 불변식·단위·경계
 
-- 표는 하나다. 다른 `BANNED = ` 정의가 `scripts/*.py`·`src/sectorflow/**/*.py` 에 있으면 `tests/test_wording.py` 가 빨개진다.
+- 표는 하나다. 다른 `BANNED = ` 정의가 `scripts/*.py`·`src/sectorflow/` 아래 모든 `.py` 에 있으면 `tests/test_wording.py` 가 빨개진다.
 - `MAP_AVOID` 와 `BANNED` 는 서로소다(테스트가 본다). 기존 화면의 같은 낱말(예: 로그 회전)은 뜻이 달라 `page_hits` 에서 막지 않는다.
 - 정규화: NFKC 뒤 글자·숫자(범주 L·N)만 남기므로 공백·폭 0 문자·문장부호·기호를 끼워 넣은 변형(`X.Y`, `X-Y`, `X  Y`)도 잡는다.
 - 경계: 항목 경계(` · `, ` | `, 줄바꿈, `: `)와 `page_hits` 의 문장 경계(문장부호 + 공백)를 넘어서는 붙여 읽지 않는다. 그 **안**에서는 공백을 지우고 붙여 읽는다(리뷰 1의 원인).
