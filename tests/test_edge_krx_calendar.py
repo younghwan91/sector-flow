@@ -40,9 +40,6 @@ def test_date_objects_and_strings_agree_and_bad_input_raises():
         kc.is_trading_day(20261106)
 
 
-# mutation-exempt: xfail(strict) 감사 기록이다 — 고치면 XPASS 로 빨개져 표시를 지우게 한다
-@pytest.mark.xfail(strict=True, reason="AUDIT D-01: datetime 은 date 의 하위형이라 _d 가 그대로 넘기고 "
-                                       "isoformat 에 시각이 붙어 휴장을 못 찾는다 — 한글날이 거래일로 나온다")
 def test_datetime_input_is_read_as_its_date():
     assert kc.is_trading_day(datetime(2026, 10, 9, 15, 0)) is False
     assert kc.prev_trading_day(datetime(2026, 10, 12, 9, 0)) == "2026-10-08"

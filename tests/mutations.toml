@@ -15568,6 +15568,14 @@ find = "    return day if isinstance(day, date) else date.fromisoformat(day)"
 replace = "    return date.fromisoformat(str(day))"
 
 [[mutation]]
+id = "edge-krx-datetime-passed-through-as-date"
+why = "datetime 을 date 로 줄이지 않으면 isoformat 에 시각이 붙어 휴장 표와 맞지 않는다 — 한글날이 거래일로 나오고 앞 거래일이 휴장일이 된다(AUDIT D-01, #132)"
+guards = ["tests/test_edge_krx_calendar.py::test_datetime_input_is_read_as_its_date"]
+file = "scripts/krx_calendar.py"
+find = "    if isinstance(day, datetime):\n        return day.date()\n"
+replace = ""
+
+[[mutation]]
 id = "audit-backfill-truncated-stock-saved-as-done"
 why = "쪽 상한에서 잘린 종목을 받은 쪽만 저장하고 완료로 표시하면 --resume 이 건너뛰어 앞 구간이 영영 빈다(AUDIT_MASTER H-1)"
 guards = ["tests/test_collect_backfill.py::test_truncated_stock_is_neither_saved_nor_marked_done"]
