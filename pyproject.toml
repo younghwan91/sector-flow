@@ -75,6 +75,46 @@ ignore_missing_imports = true
 # 구문 오류로 검사 전체가 멈췄다(follow_imports=skip 은 .pyi 에 안 듣는다). 덕분에 .venv 없이도 돈다.
 no_site_packages = true
 
+# 기준선(래칫) — 도입 때(2026-12-07, mypy 1.18.2) 오류가 난 모듈 33개(오류 320건)만 묶는다. 이 목록은 **줄기만 한다**:
+# 모듈을 고치면 빼고, 새 모듈·새 오류를 여기에 넣어 덮지 않는다. scripts/ 는 맨 모듈 이름이다.
+[[tool.mypy.overrides]]
+module = [
+    "sectorflow.collect.brokers",
+    "sectorflow.collect.brokers.toss",
+    "sectorflow.collect.dart",
+    "sectorflow.collect.equiv",
+    "sectorflow.collect.run",
+    "sectorflow.collect.shares",
+    "sectorflow.collect.write",
+    "sectorflow.demo",
+    "sectorflow.flowmap",
+    "sectorflow.storage",
+    "sectorflow.summary",
+    "sectorflow.tui.flow_view",
+    "ci_plan",
+    "completeness_gate",
+    "day_cards",
+    "demo_shots",
+    "diff_coverage",
+    "digest",
+    "docs_refs",
+    "finalize_done",
+    "freshness_check",
+    "krx_truth",
+    "map_video",
+    "mutation_sample",
+    "ops_ledger",
+    "sector_flow",
+    "sector_numbers",
+    "seed_revisions",
+    "social_preview",
+    "trust_page",
+    "verify_merge",
+    "verify_report",
+    "web_smoke",
+]
+ignore_errors = true
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
