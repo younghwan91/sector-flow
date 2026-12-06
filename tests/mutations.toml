@@ -9490,16 +9490,16 @@ id = "digest-can-rewrite-published-folder"
 why = """다이제스트가 게시된 폴더에 고쳐 쓴다"""
 guards = ["tests/test_digest.py::test_digest_refuses_to_rewrite_a_published_folder"]
 file = "scripts/digest.py"
-find = '''if not a.out and re.fullmatch(r"\d{4}-\d{2}-\d{2}", d.resolve().name):'''
-replace = '''if False:'''
+find = '''    pub = published_folder(out)'''
+replace = '''    pub = None'''
 
 [[mutation]]
 id = "digest-guard-misses-latest-link"
 why = """latest 링크로 부르면 다이제스트 검사가 못 본다"""
 guards = ["tests/test_digest.py::test_digest_refuses_to_rewrite_a_published_folder"]
 file = "scripts/digest.py"
-find = '''re.fullmatch(r"\d{4}-\d{2}-\d{2}", d.resolve().name)'''
-replace = '''re.fullmatch(r"\d{4}-\d{2}-\d{2}", d.name)'''
+find = '''    p = out.resolve()'''
+replace = '''    p = out.absolute()'''
 
 [[mutation]]
 id = "trust-build-day-reads-the-old-folder"
