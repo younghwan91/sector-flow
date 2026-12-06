@@ -39,6 +39,7 @@ MESSAGES: list[tuple[str, str, str]] = [
     ("scripts/_env.sh", "uv 를 찾지 못했다", "uv 를 찾지 못했다"),
     ("scripts/_env.sh", "exit 127", "rc=127"),
     ("scripts/_env.sh", "DB 접속정보가 없다", "DB 접속정보가 없다"),
+    ("scripts/_env.sh", "명령 앞에 붙인 값을 쓴다", "명령 앞에 붙인 값을 쓴다"),
     # daily_report.sh
     ("scripts/daily_report.sh", "다른 리포트 실행이 돌고 있다", "다른 리포트 실행이 돌고 있다"),
     ("scripts/daily_report.sh", "임시 파일을 못 만들었다", "임시 파일을 못 만들었다"),

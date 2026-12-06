@@ -9765,6 +9765,15 @@ find = "합성 데이터는 uv run sw-flow --demo, 받은 폴더는 --dir <폴�
 replace = "받은 폴더를 쓴다."
 
 [[mutation]]
+id = "env-file-overrides-the-caller"
+why = """.env 가 명령 앞에 붙인 같은 이름을 다시 덮는다 — KR_QUANT_DB=<시험 DB> 로 돌린 실행이 운영 DB 를 읽고,
+.env 에 KR_QUANT_FINAL 이 들어가면 크론 줄의 확정 모드가 꺼진다(#127)."""
+guards = ["tests/test_daily_report_flow.py::test_caller_values_win_over_the_env_file"]
+file = "scripts/_env.sh"
+find = '''      export "$_sf_kv"'''
+replace = '''      :'''
+
+[[mutation]]
 id = "alert-points-at-the-old-runbook-place"
 why = "운영 알림 문구가 런북의 옛 자리(README §3.1)를 가리킨다 — 장애 중에 없는 절을 찾는다"
 guards = ["tests/test_runbook.py::test_runbook_stays_out_of_the_readme_and_pointers_follow_it"]
