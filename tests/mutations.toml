@@ -15659,6 +15659,15 @@ file = "scripts/verify_report.py"
 find = "if any(v for v in va) and va == vb:"
 replace = "if va == vb:"
 
+[[mutation]]
+id = "partial-verify-deletes-claims"
+why = """부분 실행(--layers M·X)도 끝에서 write_claims 를 부르면, CLAIM 을 안 내는 두 층이 전 층 실행이 쓴 CLAIMS.txt 를
+게시 전에 지운다 — 지도·다이제스트가 지어지는 날마다 '글을 고쳐라' 표시가 사라진다(#131)."""
+guards = ["tests/test_verify_report.py::test_partial_runs_keep_the_full_runs_claims_file"]
+file = "scripts/verify_report.py"
+find = "    if not want:\n        write_claims(d)"
+replace = "    if True:\n        write_claims(d)"
+
 # ── 타입 있는 설정·페이로드 스키마(src/sectorflow/settings.py · schema.py · basis 공유 상수) ─────────────────
 
 [[mutation]]
