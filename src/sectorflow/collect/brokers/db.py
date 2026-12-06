@@ -24,7 +24,7 @@ from typing import Any, Callable
 from .. import fetch
 from ..auth import load_pair
 from .base import VENUE_KRX, Capability, Settings, iso8, opt_int, sd_row, walk_back
-from .http import BrokerError, HttpSession
+from .http import BrokerAuthError, BrokerError, HttpSession
 
 NAME = "db"
 PROD_URL = "https://openapi.dbsec.co.kr:8443"
@@ -176,7 +176,7 @@ class DbBroker:
         """토큰을 폼 본문으로 받아 두고 메시지에서 가리며 만료 시각(``expires_in``)을 적는다.
 
         Raises:
-            BrokerError: 발급 응답이 200 이 아니거나 토큰이 없을 때.
+            BrokerAuthError: 발급 응답이 200 이 아니거나 토큰이 없을 때.
         """
         status, _, data = self.http.send(
             "POST", TOKEN_PATH, {"content-type": "application/x-www-form-urlencoded"},
@@ -184,8 +184,8 @@ class DbBroker:
             what="token")
         token = data.get("access_token")
         if status != 200 or not token:
-            raise BrokerError(NAME, "token", data.get("rsp_cd") or status,
-                              self.http.masked(data.get("rsp_msg") or data.get("error_description") or "토큰 발급 실패"))
+            raise BrokerAuthError(NAME, "token", data.get("rsp_cd") or status,
+                                  self.http.masked(data.get("rsp_msg") or data.get("error_description") or "토큰 발급 실패"))
         self._token = token
         self.http.hide(token)
         try:
@@ -207,7 +207,8 @@ class DbBroker:
             (응답 본문, 응답 머리).
 
         Raises:
-            BrokerError: 토큰 발급 실패, 또는 응답이 200 이 아닐 때.
+            BrokerAuthError: 토큰 발급이 실패하거나, 한 번 다시 받은 토큰도 401 일 때.
+            BrokerError: 응답이 200 이 아닐 때.
         """
         refreshed = False
         while True:
@@ -222,6 +223,8 @@ class DbBroker:
                 self.http.reissues += 1
                 self._token = None
                 continue
+            if status == 401:   # 다시 받은 토큰도 거절 — 다음 종목도 같다
+                raise BrokerAuthError(NAME, tr, data.get("rsp_cd") or status, self.http.masked(data.get("rsp_msg", "")))
             if status != 200:
                 raise BrokerError(NAME, tr, data.get("rsp_cd") or status, self.http.masked(data.get("rsp_msg", "")))
             return data, rh

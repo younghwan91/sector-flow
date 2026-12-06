@@ -128,6 +128,27 @@ def test_broker_registry_names(monkeypatch):
         assert b.total_calls == 0, "만들기만 해서는 부르지 않는다"
 
 
+@pytest.mark.parametrize("name", [n for n in PLANNED if n != "kiwoom"])
+def test_every_adapter_reports_a_refused_token_as_an_auth_error(monkeypatch, name):
+    """토큰 발급 실패는 종목 하나가 아니라 키·권한 문제다 — 수집 고리가 실행을 멈추도록 ``BrokerAuthError`` 로 올린다(#124).
+    한국투자·NH 만이 아니다: 토스·LS·DB 도 만료 전 갱신이 종목 고리 안에서 실패하면 종목마다 다시 요청한다."""
+    import importlib
+    from sectorflow.collect.brokers import BROKERS, Settings
+    from sectorflow.collect.brokers.http import BrokerAuthError
+    mod = importlib.import_module(f"sectorflow.collect.brokers.{name}")
+    monkeypatch.setenv(mod.KEY_ENV, "k")
+    monkeypatch.setenv(mod.SECRET_ENV, "s")
+    sent: list[str] = []
+
+    def refuse(method, url, headers, body, timeout):
+        sent.append(url)
+        return 401, {}, {}
+    b = BROKERS[name](Settings(transport=refuse, accepted_terms=frozenset(BROKERS)))
+    with pytest.raises(BrokerAuthError):
+        b.investor_daily("000120", "2026-11-20", "2026-11-20", days=1)
+    assert len(sent) == 1, "발급이 거절되면 다시 보내지 않는다"
+
+
 def test_kiwoom_is_the_full_verified_krx_reference():
     from sectorflow.collect.brokers import CAPABILITIES
     from sectorflow.storage import INVESTOR_COLUMNS

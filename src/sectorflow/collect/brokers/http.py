@@ -58,6 +58,14 @@ class ForbiddenPath(BrokerError):
     """허용 목록 밖의 경로 — 요청을 보내지 않았다."""
 
 
+class BrokerAuthError(BrokerError):
+    """토큰을 받지 못했거나, 다시 받은 토큰도 거절됐다 — 키·권한 문제라 다음 종목에서도 같다.
+
+    종목 하나의 실패가 아니다. 수집 고리(``run.py``)는 이것을 종목 실패로 적고 넘어가지 않고 실행을 멈춘다 — 넘어가면
+    종목마다 토큰 발급을 다시 요청한다(한국투자는 분당 1회 제한, NH 는 발급마다 보안 알림).
+    """
+
+
 def is_form(headers: dict[str, str]) -> bool:
     """본문을 폼(``application/x-www-form-urlencoded``)으로 보내나 — LS 토큰 발급이 그렇다.
 

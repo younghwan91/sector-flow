@@ -13978,6 +13978,23 @@ find = "self.http.masked(data.get(\"error_description\") or data.get(\"msg1\") o
 replace = "str(data.get(\"error_description\") or data.get(\"msg1\") or \"토큰 발급 실패\")"
 
 [[mutation]]
+id = "kis-token-failure-not-auth"
+why = "토큰 발급 실패를 일반 BrokerError 로 올리면 수집 고리가 종목 실패로 넘겨 다음 종목이 다시 발급한다 — 한국투자 발급은 분당 1회 제한이다(#124)"
+guards = ["tests/test_collect_kis.py::test_a_refused_token_stops_backfill_at_the_first_stock",
+          "tests/test_collect_brokers.py::test_every_adapter_reports_a_refused_token_as_an_auth_error"]
+file = "src/sectorflow/collect/brokers/kis.py"
+find = "raise BrokerAuthError(NAME, \"token\","
+replace = "raise BrokerError(NAME, \"token\","
+
+[[mutation]]
+id = "kis-reissued-token-rejection-not-auth"
+why = "한 번 다시 받은 토큰도 거절된 응답을 일반 BrokerError 로 올리면 종목마다 같은 거절을 되풀이한다 — 키·권한 문제라 실행을 멈춰야 한다(#124)"
+guards = ["tests/test_collect_kis.py::test_a_token_rejected_twice_stops_instead_of_looping"]
+file = "src/sectorflow/collect/brokers/kis.py"
+find = "                raise BrokerAuthError(NAME, FLOW_TR, code or status,"
+replace = "                raise BrokerError(NAME, FLOW_TR, code or status,"
+
+[[mutation]]
 id = "broker-no-listing-calls-universe"
 why = "목록 API 가 없는 증권사도 universe 를 부른다 — 한국투자 백필·증분이 처음부터 죽는다."
 guards = ["tests/test_collect_kis.py::test_backfill_with_kis_uses_the_stored_listing", "tests/test_collect_kis.py::test_daily_with_kis_adds_the_next_day"]
@@ -14154,6 +14171,14 @@ find = "                    if r.get(\"securityType\") == \"STOCK\" and r.get(\"
 replace = "                    ]\n"
 
 [[mutation]]
+id = "toss-token-failure-not-auth"
+why = "토스 토큰 갱신 실패를 일반 BrokerError 로 올리면 종목 고리가 종목마다 발급을 다시 요청한다(#124)"
+guards = ["tests/test_collect_brokers.py::test_every_adapter_reports_a_refused_token_as_an_auth_error"]
+file = "src/sectorflow/collect/brokers/toss.py"
+find = "raise BrokerAuthError(NAME, \"token\","
+replace = "raise BrokerError(NAME, \"token\","
+
+[[mutation]]
 id = "broker-http-slot-matches-any-path"
 why = "허용 경로의 {symbol} 자리가 슬래시까지 받는다 — 허용 경로 아래의 다른 경로가 빠져나간다."
 guards = ["tests/test_collect_toss.py::test_symbol_slot_is_allowed_but_orders_are_not"]
@@ -14232,6 +14257,23 @@ guards = ["tests/test_collect_db_nh.py::test_nh_token_notice_and_rate"]
 file = "src/sectorflow/collect/brokers/nh.py"
 find = "    rate = DEFAULT_RATE if s.rate is None else min(s.rate, float(LIMITS[0][0]))\n"
 replace = "    rate = DEFAULT_RATE if s.rate is None else s.rate\n"
+
+[[mutation]]
+id = "nh-token-failure-not-auth"
+why = "NH 토큰 발급 실패를 일반 BrokerError 로 올리면 종목마다 발급을 다시 요청한다 — NH 는 발급마다 보안 알림을 보낼 수 있다(#124)"
+guards = ["tests/test_collect_db_nh.py::test_refused_auth_stops_the_nh_backfill_at_the_first_stock",
+          "tests/test_collect_brokers.py::test_every_adapter_reports_a_refused_token_as_an_auth_error"]
+file = "src/sectorflow/collect/brokers/nh.py"
+find = "raise BrokerAuthError(NAME, \"token\","
+replace = "raise BrokerError(NAME, \"token\","
+
+[[mutation]]
+id = "nh-reissued-token-rejection-not-auth"
+why = "다시 받은 NH 토큰도 401 인데 일반 BrokerError 로 올리면 종목마다 같은 401 을 되풀이한다(#124)"
+guards = ["tests/test_collect_db_nh.py::test_refused_auth_stops_the_nh_backfill_at_the_first_stock"]
+file = "src/sectorflow/collect/brokers/nh.py"
+find = "                raise BrokerAuthError(NAME, FLOW_TR,"
+replace = "                raise BrokerError(NAME, FLOW_TR,"
 
 [[mutation]]
 id = "broker-registry-missing-one"
@@ -15591,6 +15633,24 @@ guards = ["tests/test_collect_daily.py::test_daily_truncated_stock_is_rolled_bac
 file = "src/sectorflow/collect/run.py"
 find = '''raise FlowTruncated(f"잘림: {info.get('pages')}쪽에서 멈춰 {first} 앞을 못 받았다(마지막 저장일 {since})")'''
 replace = "pass"
+
+[[mutation]]
+id = "collect-auth-failure-isolated-per-stock"
+why = "토큰 실패(BrokerAuthError)를 종목 실패로 적고 넘어가면 목록 API 가 없는 한국투자·NH 가 종목마다 토큰을 다시 요청한다 — 키가 틀리면 --max-calls 에 닿을 때까지 발급 요청이 나간다(#124)"
+guards = ["tests/test_collect_kis.py::test_a_refused_token_stops_backfill_at_the_first_stock",
+          "tests/test_collect_kis.py::test_a_refused_token_stops_daily_at_the_first_stock",
+          "tests/test_collect_db_nh.py::test_refused_auth_stops_the_nh_backfill_at_the_first_stock"]
+file = "src/sectorflow/collect/run.py"
+find = "STOP_RUN: tuple[type[Exception], ...] = (CallBudgetExceeded, TokenConflict, BusyWindow, BrokerAuthError)"
+replace = "STOP_RUN: tuple[type[Exception], ...] = (CallBudgetExceeded, TokenConflict, BusyWindow)"
+
+[[mutation]]
+id = "collect-auth-failure-traceback"
+why = "토큰 실패가 main 에서 잡히지 않으면 트레이스백으로 끝나 키·이용 신청을 확인하라는 말이 없다(#124)"
+guards = ["tests/test_collect_kis.py::test_a_refused_token_stops_backfill_at_the_first_stock"]
+file = "src/sectorflow/collect/run.py"
+find = "    except BrokerAuthError as e:\n"
+replace = "    except ImportError as e:\n"
 
 [[mutation]]
 id = "audit-broker-key-files-not-ignored"
