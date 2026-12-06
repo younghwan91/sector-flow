@@ -6016,6 +6016,15 @@ find = '''sf_event_append "$REPO/reports" "{\"ts\":\"$(date -u +%FT%TZ)\",\"even
 replace = ''':'''
 
 [[mutation]]
+id = "cron-tail-secrets-unmasked"
+why = """크론 래퍼가 출력을 가리지 않으면 libpq 가 되읊은 접속 문자열(비밀번호 자리)이 꼬리 30줄에 실려 레포 밖 웹훅으로
+나간다 — 알림 채널은 나중에 지울 수 없다(#125). daily_report.sh 는 첫 DB 조회만 가렸다."""
+guards = ["tests/test_runbook.py::test_cron_run_masks_secrets_in_the_log_and_the_alert"]
+file = "scripts/cron_run.sh"
+find = "_mask() {"
+replace = "_mask() {\n    cat; return"
+
+[[mutation]]
 id = "probe-event-missing"
 why = "5분 프로브가 원장에 안 남으면 SLO 의 '웹 가용' 은 정의만 있고 측정이 없다"
 guards = ["tests/test_ops_ledger.py::test_serve_probe_appends_one_event_while_the_server_is_up"]
@@ -9481,16 +9490,16 @@ id = "digest-can-rewrite-published-folder"
 why = """다이제스트가 게시된 폴더에 고쳐 쓴다"""
 guards = ["tests/test_digest.py::test_digest_refuses_to_rewrite_a_published_folder"]
 file = "scripts/digest.py"
-find = '''if not a.out and re.fullmatch(r"\d{4}-\d{2}-\d{2}", d.resolve().name):'''
-replace = '''if False:'''
+find = '''    pub = published_folder(out)'''
+replace = '''    pub = None'''
 
 [[mutation]]
 id = "digest-guard-misses-latest-link"
 why = """latest 링크로 부르면 다이제스트 검사가 못 본다"""
 guards = ["tests/test_digest.py::test_digest_refuses_to_rewrite_a_published_folder"]
 file = "scripts/digest.py"
-find = '''re.fullmatch(r"\d{4}-\d{2}-\d{2}", d.resolve().name)'''
-replace = '''re.fullmatch(r"\d{4}-\d{2}-\d{2}", d.name)'''
+find = '''    p = out.resolve()'''
+replace = '''    p = out.absolute()'''
 
 [[mutation]]
 id = "trust-build-day-reads-the-old-folder"
@@ -9754,6 +9763,15 @@ guards = ["tests/test_demo.py::test_batch_without_db_points_back_to_the_demo"]
 file = "scripts/_env.sh"
 find = "합성 데이터는 uv run sw-flow --demo, 받은 폴더는 --dir <폴더>(docs/guide.md §4.3)."
 replace = "받은 폴더를 쓴다."
+
+[[mutation]]
+id = "env-file-overrides-the-caller"
+why = """.env 가 명령 앞에 붙인 같은 이름을 다시 덮는다 — KR_QUANT_DB=<시험 DB> 로 돌린 실행이 운영 DB 를 읽고,
+.env 에 KR_QUANT_FINAL 이 들어가면 크론 줄의 확정 모드가 꺼진다(#127)."""
+guards = ["tests/test_daily_report_flow.py::test_caller_values_win_over_the_env_file"]
+file = "scripts/_env.sh"
+find = '''      export "$_sf_kv"'''
+replace = '''      :'''
 
 [[mutation]]
 id = "alert-points-at-the-old-runbook-place"
@@ -14897,6 +14915,15 @@ find = '''    dom = dominant(net)'''
 replace = '''    dom = max((a for a, _ko in NET_ACTORS if (net.get(a) or {}).get("v") is not None), key=lambda a: abs(net[a]["v"]), default=None)'''
 
 [[mutation]]
+id = "digest-out-into-published-folder"
+why = """게시본 보호가 --out 이 없을 때만 걸리면 --out reports/latest 가 게시본 다이제스트를 고쳐 쓰고, 그 폴더가 검증에
+걸렸으면 실패 경로의 clear() 가 지운다 — X 층이 대조한 판이 아니게 된다(#128)."""
+guards = ["tests/test_digest.py::test_digest_out_cannot_point_into_a_published_folder"]
+file = "scripts/digest.py"
+find = "    if pub:\n"
+replace = "    if not a.out and pub:\n"
+
+[[mutation]]
 id = "x-layer-digest-extremes-not-recounted"
 why = "X 층이 다이제스트 사실의 극단 목록을 다시 세지 않으면 글이 화면에 없는 섹터를 실어도 통과한다"
 guards = ["tests/test_digest.py::test_x_layer_catches_a_digest_that_says_something_else"]
@@ -15791,6 +15818,15 @@ guards = ["tests/test_verify_window_blocks.py::test_short_history_and_empty_colu
 file = "scripts/verify_report.py"
 find = "if any(v for v in va) and va == vb:"
 replace = "if va == vb:"
+
+[[mutation]]
+id = "partial-verify-deletes-claims"
+why = """부분 실행(--layers M·X)도 끝에서 write_claims 를 부르면, CLAIM 을 안 내는 두 층이 전 층 실행이 쓴 CLAIMS.txt 를
+게시 전에 지운다 — 지도·다이제스트가 지어지는 날마다 '글을 고쳐라' 표시가 사라진다(#131)."""
+guards = ["tests/test_verify_report.py::test_partial_runs_keep_the_full_runs_claims_file"]
+file = "scripts/verify_report.py"
+find = "    if not want:\n        write_claims(d)"
+replace = "    if True:\n        write_claims(d)"
 
 # ── 타입 있는 설정·페이로드 스키마(src/sectorflow/settings.py · schema.py · basis 공유 상수) ─────────────────
 

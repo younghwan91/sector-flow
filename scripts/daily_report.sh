@@ -112,7 +112,7 @@ while IFS= read -r STALE; do
 done < <(find "$OUT_ROOT" -mindepth 1 -maxdepth 1 -type d \( -name '*.building.*' -o -name '*.replaced.*' \) -mtime +0 2>/dev/null)
 
 # 실패 사유는 보여 준다 — 버리면 `set -e` 때문에 아래 안내까지 못 가고 빈 알림으로 끝난다.
-# libpq 가 접속 문자열을 되읊을 수 있어 비밀번호 자리는 가린다.
+# libpq 가 접속 문자열을 되읊을 수 있어 비밀번호 자리는 가린다(뒤 단계의 DB 오류는 크론 래퍼 cron_run.sh 의 _mask 가 가린다).
 REBUILD="${KR_QUANT_ASOF:-}"
 if [ -n "$REBUILD" ] && ! [[ "$REBUILD" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
   echo "[$(date '+%F %T')] KR_QUANT_ASOF 가 날짜 꼴(YYYY-MM-DD)이 아니다: $REBUILD — 중단." >&2

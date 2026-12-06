@@ -506,6 +506,32 @@ def test_no_connection_info_says_what_to_do(repo, tmp_path):
     assert "cp .env.example .env" in p.stderr
 
 
+def _sourced(repo: Path, **env) -> subprocess.CompletedProcess:
+    """``_env.sh`` 를 부르는 쪽처럼 source 한 뒤의 ``KR_QUANT_DB|KR_QUANT_FINAL|KR_QUANT_DIGEST``."""
+    script = ('set -euo pipefail; REPO="$1"; . "$REPO/scripts/_env.sh"; '
+              'printf "%s|%s|%s" "${KR_QUANT_DB:-}" "${KR_QUANT_FINAL:-}" "${KR_QUANT_DIGEST:-}"')
+    e = {k: v for k, v in _env(repo).items() if k not in ("KR_QUANT_FINAL", "KR_QUANT_DIGEST")}
+    return subprocess.run(["bash", "-c", script, "_", str(repo)], capture_output=True, text=True,
+                          env={**e, **env}, timeout=30)
+
+
+def test_caller_values_win_over_the_env_file(repo, tmp_path):
+    """`.env` 를 불러오면 명령 앞에 붙인 같은 이름이 경고 없이 덮였다 — 시험 DB 를 준 실행이 운영 DB 를 읽었다(#127).
+    부르는 쪽 값이 남고(이름만 한 줄 알린다, 값은 안 찍는다), 부르는 쪽에 없는 것은 `.env` 값이 들어온다."""
+    a, b = tmp_path / "a.sqlite", tmp_path / "b.sqlite"
+    (repo / ".env").write_text(f"KR_QUANT_DB={a}\nexport KR_QUANT_FINAL=\nKR_QUANT_DIGEST=0\n")
+    p = _sourced(repo, KR_QUANT_DB=str(b), KR_QUANT_FINAL="1")
+    assert p.returncode == 0, p.stderr
+    assert p.stdout == f"{b}|1|0", p.stdout
+    assert "명령 앞에 붙인 값을 쓴다" in p.stderr and "KR_QUANT_DB" in p.stderr and "KR_QUANT_FINAL" in p.stderr
+    assert str(a) not in p.stderr and str(b) not in p.stderr, p.stderr
+    p = _sourced(repo)
+    assert p.returncode == 0 and p.stdout == f"{a}||0", p.stdout + p.stderr
+    assert "명령 앞에 붙인 값" not in p.stderr
+    p = _sourced(repo, KR_QUANT_DB=str(a))                       # 같은 값이면 알리지 않는다
+    assert p.stdout == f"{a}||0" and "명령 앞에 붙인 값" not in p.stderr, p.stdout + p.stderr
+
+
 def test_missing_uv_says_what_to_do(repo):
     e = _env(repo)
     e["KR_QUANT_UV"] = "/nonexistent/uv"
