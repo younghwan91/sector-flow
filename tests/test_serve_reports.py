@@ -569,6 +569,21 @@ def test_only_the_server_given_a_pidfile_writes_it_and_clears_the_misses(tmp_pat
     assert pidfile.read_text() == str(pid) and not misses.exists()
 
 
+def test_main_touches_the_pid_and_misses_files_only_with_a_pidfile(tmp_path, monkeypatch):
+    """위 검사의 같은 규칙을 이 프로세스 안에서 — 서버를 돌리지 않고 묶은 뒤 바로 돌아오게 한다(변경 줄 커버리지가
+    임시 사본으로 띄운 서버는 못 센다)."""
+    monkeypatch.setattr(srv.ThreadingHTTPServer, "serve_forever", lambda self, *a, **k: None)
+    monkeypatch.setattr(srv.signal, "signal", lambda *a: None)
+    monkeypatch.setattr(srv.Handler, "root", getattr(srv.Handler, "root", ""))   # main 이 바꾼다 — 끝나면 되돌린다
+    misses, pidfile = tmp_path / ".serve.misses", tmp_path / "cron.pid"
+    misses.write_text("5")
+    args = ["--root", str(tmp_path), "--host", "127.0.0.1", "--port", "0"]
+    assert srv.main(args) == 0
+    assert not pidfile.exists() and not (tmp_path / ".serve.pid").exists() and misses.read_text() == "5"
+    assert srv.main([*args, "--pidfile", str(pidfile)]) == 0
+    assert pidfile.read_text() == str(os.getpid()) and not misses.exists()
+
+
 UNHEALTHY = """
 import http.server, os, sys
 class H(http.server.BaseHTTPRequestHandler):

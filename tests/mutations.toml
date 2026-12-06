@@ -13570,7 +13570,8 @@ replace = '''    "map.png": "text/plain",'''
 [[mutation]]
 id = "web-hand-server-clears-the-cron-misses"
 why = "손으로 띄운 서버가 묶자마자 .serve.misses 를 지우면 크론의 기동 실패 연속 횟수가 사라져 한 시간째 알림이 안 나간다(#129)"
-guards = ["tests/test_serve_reports.py::test_only_the_server_given_a_pidfile_writes_it_and_clears_the_misses"]
+guards = ["tests/test_serve_reports.py::test_only_the_server_given_a_pidfile_writes_it_and_clears_the_misses",
+          "tests/test_serve_reports.py::test_main_touches_the_pid_and_misses_files_only_with_a_pidfile"]
 file = "scripts/serve_reports.py"
 find = '''    if a.pidfile:
         try:
