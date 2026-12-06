@@ -49,6 +49,16 @@ BUSY_ENV = "SECTORFLOW_BUSY_FILE"
 EXIT_BUSY = 75
 #: 실패율이 이걸 넘으면 실행 실패(quant-airflow ``combined.py:210`` 과 같다).
 MAX_FAIL_RATE = 0.20
+
+
+class FlowTruncated(RuntimeError):
+    """수급이 쪽 상한에서 잘렸다 — 그 종목은 저장·완료 표시 없이 실패로 센다(다음 실행이 다시 받는다).
+
+    받은 쪽만 저장하고 완료로 표시하면 ``backfill --resume`` 이 건너뛰고, ``daily`` 는 마지막 저장일이 끝날이라
+    더는 받지 않아 빠진 구간이 영구히 빈다. 종목 목록이 잘리면 아무것도 쓰지 않는 것과 같은 원칙이다.
+    """
+
+
 #: 지도 전용 수집이 부르는 TR — 종목·업종 목록과 수급뿐(설계 §5). ``daily --map-only`` 와 ``backfill --map-only`` 가
 #: 같이 쓴다. 클라이언트가 이 밖의 TR 을 요청 전에 막는다(``_client(args, only=map_only_trs)``).
 map_only_trs = ("ka10099", "ka10059")
@@ -381,9 +391,8 @@ def cmd_backfill(args) -> int:
                                                   days=args.days)
                 if first > fetch.iso(oldest):
                     if info.get("more"):
-                        # 서버는 더 있다는데 쪽 상한에서 멈췄다 — 신규 상장과 구분해 실패로 센다.
-                        failed.append([code, broker.flow_label,
-                                       f"잘림: {info.get('pages')}쪽에서 멈춰 {first} 앞을 못 받았다"])
+                        # 서버는 더 있다는데 쪽 상한에서 멈췄다 — 신규 상장과 구분해 실패로 센다. 받은 쪽도 저장하지 않는다.
+                        raise FlowTruncated(f"잘림: {info.get('pages')}쪽에서 멈춰 {first} 앞을 못 받았다")
                     else:
                         notes.append([code, broker.flow_label, f"이력 시작 {first}(상장·이전상장 이후분)"])
                 add("supply_demand", n_sd)
@@ -395,6 +404,9 @@ def cmd_backfill(args) -> int:
             except (CallBudgetExceeded, TokenConflict, BusyWindow):
                 con.rollback()
                 raise
+            except FlowTruncated as e:
+                con.rollback()
+                failed.append([code, broker.flow_label, str(e)])
             except Exception as e:  # noqa: BLE001 — 종목 단위로 격리(quant-airflow combined.py 와 같다)
                 con.rollback()
                 failed.append([code, "-", mask(f"{type(e).__name__}: {e}")[:200]])
@@ -475,9 +487,9 @@ def cmd_daily(args) -> int:
             since = last_by_code.get(code, newest)
             try:
                 n_sd, first, info = collect_flows(broker, con, code, since, end, days=_gap_days(since, end) + 1)
-                add("supply_demand", n_sd)
                 if first > since and info.get("more"):
-                    failed.append([code, broker.flow_label, f"잘림: {info.get('pages')}쪽에서 멈춰 {first} 앞을 못 받았다"])
+                    raise FlowTruncated(f"잘림: {info.get('pages')}쪽에서 멈춰 {first} 앞을 못 받았다(마지막 저장일 {since})")
+                add("supply_demand", n_sd)
                 if not args.map_only:
                     lo = con.execute("SELECT min(date) FROM daily_bars WHERE code = ?", (code,)).fetchone()[0]
                     # 저장된 구간 전체를 한 응답으로 다시 쓴다 — 새 기업행동이 옛 수정주가를 바꿔도 이음매가 없다.
@@ -488,6 +500,9 @@ def cmd_daily(args) -> int:
             except (CallBudgetExceeded, TokenConflict, BusyWindow):
                 con.rollback()
                 raise
+            except FlowTruncated as e:
+                con.rollback()
+                failed.append([code, broker.flow_label, str(e)])
             except Exception as e:  # noqa: BLE001 — 종목 단위로 격리
                 con.rollback()
                 failed.append([code, "-", mask(f"{type(e).__name__}: {e}")[:200]])

@@ -182,6 +182,19 @@ def test_truncated_history_fails_but_new_listing_is_only_a_note(tmp_path, monkey
     assert [f[0] for f in failed if f[1] == "ka10059"] == ["044490"] and "잘림" in failed[0][2]
 
 
+def test_truncated_stock_is_neither_saved_nor_marked_done(tmp_path, monkeypatch):
+    """잘린 종목을 완료로 적으면 ``--resume`` 이 건너뛰어 빠진 구간이 영구히 빈다(AUDIT_MASTER H-1) — 롤백하고 다시 받게 둔다."""
+    import sqlite3
+    _patch(monkeypatch, FakeKiwoom(sd_days={"044490": 12}, sd_more=True))
+    db = tmp_path / "t.db"
+    R.main(["backfill", "--db", str(db), "--sectors", "운송/창고", "--days", "30"])
+    con = sqlite3.connect(db)
+    done = {r[0] for r in con.execute("SELECT code FROM collect_done")}
+    assert "044490" not in done and "000120" in done
+    assert con.execute("SELECT count(*) FROM supply_demand WHERE code = '044490'").fetchone()[0] == 0
+    assert con.execute("SELECT count(*) FROM supply_demand WHERE code = '000120'").fetchone()[0] > 0
+
+
 def test_replace_events_keeps_events_outside_the_response_range(tmp_path):
     from sectorflow.collect import write
     con = write.open_db(tmp_path / "e.db")

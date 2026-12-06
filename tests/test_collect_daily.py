@@ -237,6 +237,28 @@ def test_daily_full_mode_also_updates_prices_shares_and_indexes(tmp_path, monkey
     assert (kind, ok) == ("daily", 1) and json.loads(calls)["ka10059"] == 2
 
 
+def test_daily_truncated_stock_is_rolled_back_and_left_stale(tmp_path, monkeypatch):
+    """잘린 종목을 저장·완료로 적으면 마지막 저장일이 끝날이 되어 빠진 구간을 다시는 안 받는다(AUDIT_MASTER H-1)."""
+    db = tmp_path / "d.db"
+    _seed(db)
+    _patch(monkeypatch, FakeServer(), "2026-11-20 21:00")
+    real = R.collect_flows
+
+    def truncated(broker, con, code, start, end, *, days):
+        n, first, info = real(broker, con, code, start, end, days=days)
+        if code == "044490":                     # 쪽 상한에서 멈춰 11-19 앞을 못 받은 척
+            return n, "2026-11-19", {"pages": 9, "more": True}
+        return n, first, info
+    monkeypatch.setattr(R, "collect_flows", truncated)
+    R.main(["daily", "--db", str(db), "--map-only"])
+    con = sqlite3.connect(db)
+    assert _dates(con, "044490")[-1] == "2026-11-13" and _dates(con, "000120")[-1] == "2026-11-20"
+    done = {r[0] for r in con.execute("SELECT code FROM collect_done WHERE asof='2026-11-20'")}
+    assert done == {"000120"}
+    failed = json.loads(con.execute("SELECT failed FROM collect_runs").fetchone()[0])
+    assert [f[:2] for f in failed] == [["044490", "ka10059"]] and "잘림" in failed[0][2]
+
+
 def test_daily_without_any_saved_flow_refuses(tmp_path, monkeypatch):
     db = tmp_path / "d.db"
     write.open_db(db).close()
