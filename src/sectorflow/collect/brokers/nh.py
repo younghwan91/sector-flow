@@ -159,7 +159,7 @@ class NhBroker:
         status, _, data = self.http.send(
             "POST", TOKEN_PATH, {"content-type": "application/x-www-form-urlencoded"},
             {"grant_type": "client_credentials", "appkey": self._key, "appsecretkey": self._secret, "scope": "oob"},
-            what="token")
+            what="token", idempotent=False)
         token = data.get("access_token")
         if status != 200 or not token:
             raise BrokerAuthError(NAME, "token", data.get("rsp_cd") or status,

@@ -199,7 +199,7 @@ class TossBroker:
         """
         status, _, data = self.http.send(
             "POST", TOKEN_PATH, {"content-type": "application/x-www-form-urlencoded"},
-            {"grant_type": "client_credentials", "client_id": self._id, "client_secret": self._secret}, what="token")
+            {"grant_type": "client_credentials", "client_id": self._id, "client_secret": self._secret}, what="token", idempotent=False)
         token = data.get("access_token")
         if status != 200 or not token:
             err = data.get("error") if isinstance(data.get("error"), dict) else {}

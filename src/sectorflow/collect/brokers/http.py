@@ -8,7 +8,8 @@
   전송이 창을 벗어날 때까지 기다린다.
 - **호출 상한**(``max_calls``) — 넘으면 :class:`..kiwoom.CallBudgetExceeded`. 토큰 발급도 센다.
 - **운영 창**(``guard``) — 요청 직전마다 부른다(:mod:`..busy`).
-- **재시도**: 어댑터가 준 ``rate_limited(status, body)`` 가 참이면 선형 백오프로 ``max_retries`` 번.
+- **재시도**: 어댑터가 준 ``rate_limited(status, body)`` 가 참이거나, 통신 오류·502·503·504 면 선형 백오프로 합쳐서 ``max_retries`` 번
+  (키움 클라이언트와 같은 규칙 — :data:`..kiwoom.NET_ERRORS`). 토큰 발급(``idempotent=False``)은 서버에 닿지 않은 실패만 다시 보낸다.
 
 토큰 발급·갱신과 응답 해석은 증권사마다 달라 어댑터가 한다. 키·토큰은 :func:`..auth.mask` 로 가린 뒤에만 메시지에 싣는다.
 """
@@ -25,7 +26,7 @@ from collections import Counter, deque
 from typing import Any, Callable
 
 from ..auth import mask
-from ..kiwoom import CallBudgetExceeded
+from ..kiwoom import GATEWAY_STATUSES, NET_ERRORS, CallBudgetExceeded, sent_nothing
 
 #: ``transport(method, url, headers, body, timeout) -> (status, response_headers, json_body)``.
 #: GET 이면 ``body`` 를 쿼리 문자열로, POST 면 JSON 본문(폼 머리면 폼)으로 보낸다.
@@ -157,7 +158,7 @@ class HttpSession:
         guard: 요청 직전마다 부르는 운영 창 검사.
         notice: 30초 이상 기다릴 때 알릴 한 줄을 받는 함수.
         transport: 전송 함수. None 이면 :func:`urllib_transport`.
-        max_retries: 속도 제한 응답의 재시도 횟수.
+        max_retries: 속도 제한·통신 오류·502·503·504 재시도 횟수(합쳐서).
         backoff: 선형 백오프 단위(초) — n 번째 재시도 전에 ``backoff × n`` 초 쉰다.
         timeout: 요청 하나의 제한 시간(초).
         clock: 단조 시계(테스트가 바꿔 끼운다).
@@ -254,10 +255,24 @@ class HttpSession:
         self.calls[what] += 1
         self._sent.append(self._clock())
 
+    def _wait_to_retry(self, what: str, attempt: int) -> None:
+        """재시도 하나 — ``retries`` 에 적고 선형 백오프로 쉰다. 다시 보낼 때도 간격·창·호출 상한·운영 창을 지난다.
+
+        Args:
+            what: 원장의 요청 칸 이름.
+            attempt: 몇 번째 재시도인가(1부터).
+        """
+        self.retries[what] += 1
+        self._sleep(self.backoff * attempt)
+
     def send(self, method: str, path: str, headers: dict[str, str], body: dict[str, Any], *, what: str,
-             rate_limited: "Callable[[int, dict[str, Any]], bool] | None" = None
+             rate_limited: "Callable[[int, dict[str, Any]], bool] | None" = None, idempotent: bool = True
              ) -> "tuple[int, dict[str, str], dict[str, Any]]":
-        """요청 하나 — 허용 경로 확인 → (속도 제한에 걸리면 재시도하며) 보낸다. ``what`` 은 원장의 호출 칸 이름.
+        """요청 하나 — 허용 경로 확인 → (속도 제한·통신 오류·게이트웨이 오류면 재시도하며) 보낸다. ``what`` 은 원장의 호출 칸 이름.
+
+        재시도는 합쳐서 ``max_retries`` 번이고, 한 번 한 번이 호출 상한에 센다. 통신 오류(:data:`..kiwoom.NET_ERRORS`)와
+        502·503·504(:data:`..kiwoom.GATEWAY_STATUSES`)는 ``idempotent`` 요청만 다시 보낸다. 토큰 발급(``idempotent=False``)은
+        서버에 닿지 않은 실패(:func:`..kiwoom.sent_nothing`)만 다시 보낸다 — 닿았을 수 있는 발급을 되풀이하면 토큰 요청이 는다.
 
         Args:
             method: HTTP 메서드.
@@ -265,7 +280,8 @@ class HttpSession:
             headers: 요청 머리.
             body: GET 이면 쿼리, 아니면 본문.
             what: 원장의 호출 칸 이름.
-            rate_limited: ``(status, body)`` 가 속도 제한 응답인지 가르는 함수. None 이면 재시도하지 않는다.
+            rate_limited: ``(status, body)`` 가 속도 제한 응답인지 가르는 함수. None 이면 속도 제한으로는 재시도하지 않는다.
+            idempotent: 같은 요청을 다시 보내도 되나 — 조회는 참, 토큰 발급은 거짓.
 
         Returns:
             (HTTP 상태, 응답 머리, JSON 본문).
@@ -273,6 +289,7 @@ class HttpSession:
         Raises:
             ForbiddenPath: 허용 목록 밖의 경로일 때(요청을 보내지 않는다).
             CallBudgetExceeded: 호출 상한에 닿았을 때.
+            BrokerError: 재시도를 다 써도 통신 오류일 때 — 코드 ``net``, 메시지는 예외 이름뿐(주소·키를 싣지 않는다).
         """
         if not path_allowed(self.allowed, method, path):
             raise ForbiddenPath(self.broker, what, "-", f"허용 목록 밖의 경로 {method} {path} — 시세·수급 조회만 부른다")
@@ -280,10 +297,20 @@ class HttpSession:
         while True:
             self._throttle()
             self._spend(what)
-            status, rh, data = self._transport(method, self.base_url + path, headers, body, self.timeout)
+            try:
+                status, rh, data = self._transport(method, self.base_url + path, headers, body, self.timeout)
+            except NET_ERRORS as e:
+                if (idempotent or sent_nothing(e)) and attempt < self.max_retries:
+                    attempt += 1
+                    self._wait_to_retry(what, attempt)
+                    continue
+                raise BrokerError(self.broker, what, "net", type(e).__name__) from None
+            if idempotent and status in GATEWAY_STATUSES and attempt < self.max_retries:
+                attempt += 1
+                self._wait_to_retry(what, attempt)
+                continue
             if rate_limited is not None and rate_limited(status, data) and attempt < self.max_retries:
                 attempt += 1
-                self.retries[what] += 1
-                self._sleep(self.backoff * attempt)
+                self._wait_to_retry(what, attempt)
                 continue
             return status, rh, data

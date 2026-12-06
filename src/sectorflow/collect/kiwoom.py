@@ -9,7 +9,9 @@ quant-airflow 는 ``kiwoom-client`` 라이브러리를 쓰지만 BYO 도구는 �
   키움은 무효 토큰에 401 이 아니라 ``HTTP 200 {"return_code": 3}`` 을 준다(kiwoom-client ``base.py`` 실측 주석).
   그때 한 번 다시 발급하고, 같은 요청에서 또 나면 :class:`TokenConflict` — 같은 키를 쓰는 다른 프로그램이 있다.
 - **TR별 속도 제한.** 키움 제한은 TR(api-id)마다 따로다(지속 약 1 req/s, 버스트 2). 기본 0.9 req/s.
-- **429 / return_code 5** 는 선형 백오프로 재시도한다(quant-airflow 와 같은 ``max_retries=5``).
+- **429 / return_code 5** 는 선형 백오프로 재시도한다(quant-airflow 와 같은 ``max_retries=5``). 통신 오류(연결·DNS·타임아웃·끊김)와
+  게이트웨이 502·503·504 도 같은 횟수 안에서 다시 보낸다(:data:`NET_ERRORS`·:data:`GATEWAY_STATUSES`). 토큰 발급은 되풀이하면
+  토큰이 늘어 서버에 닿지 않은 실패(:func:`sent_nothing`)만 다시 보낸다. 다 써도 실패하면 코드 ``net`` 에 예외 이름만 싣는다.
 - **연속조회**는 응답 헤더 ``cont-yn``·``next-key`` 로 한다.
 - **호출 상한**(``max_calls``) — 넘으면 :class:`CallBudgetExceeded`. 토큰 발급도 센다.
 - **분·시간 창**(:data:`KIWOOM_LIMITS`, 앱키 하나에서 모든 TR 합: 초 5 · 분 100 · 시간 1,000). 창이 차면 가장 오래된
@@ -19,7 +21,9 @@ quant-airflow 는 ``kiwoom-client`` 라이브러리를 쓰지만 BYO 도구는 �
 
 from __future__ import annotations
 
+import http.client
 import json
+import socket
 import time
 import urllib.error
 import urllib.request
@@ -58,6 +62,29 @@ KST = timezone(timedelta(hours=9))
 KIWOOM_LIMITS: tuple[tuple[int, float], ...] = ((5, 1.0), (100, 60.0), (1000, 3600.0))
 #: 이보다 오래 기다리면 ``notice`` 로 알린다[초] — 시간 창에 걸린 실행이 멈춘 것처럼 보이지 않게.
 NOTICE_WAIT_S = 30.0
+#: 같은 요청을 다시 보내도 되는 통신 실패 — 연결 거절·DNS·타임아웃·연결 재설정(``URLError``·``TimeoutError``·
+#: ``ConnectionResetError`` 는 모두 ``OSError``)과 응답을 다 못 읽은 ``http.client`` 오류. 4xx/5xx 는 전송이 값으로 돌려준다.
+#: 증권사 공용 세션(:mod:`.brokers.http`)도 이 둘을 쓴다 — 두 클라이언트의 재시도 규칙이 갈라지지 않게.
+NET_ERRORS: tuple[type[Exception], ...] = (OSError, http.client.HTTPException)
+#: 게이트웨이가 잠깐 못 받은 응답 — 다시 보낸다. 500 은 넣지 않는다: 한국투자는 업무 오류(토큰 만료·초당 건수 초과)를
+#: HTTP 500 본문으로 준다.
+GATEWAY_STATUSES = frozenset({502, 503, 504})
+
+
+def sent_nothing(e: BaseException) -> bool:
+    """요청이 서버에 닿기 전에 실패했나 — 이름 풀이 실패·연결 거절.
+
+    토큰 발급은 이때만 다시 보낸다. 타임아웃·끊김은 서버가 이미 토큰을 냈을 수 있어, 다시 보내면 발급 요청이 는다
+    (한국투자는 분당 1회 제한, NH 는 발급마다 보안 알림).
+
+    Args:
+        e: 전송이 던진 예외.
+
+    Returns:
+        보내지 못한 것이 확실하면 True.
+    """
+    reason = e.reason if isinstance(e, urllib.error.URLError) else e
+    return isinstance(reason, (socket.gaierror, ConnectionRefusedError))
 
 #: ``transport(url, headers, body, timeout) -> (status, response_headers, json_body)``.
 Transport = Callable[[str, dict, dict, float], "tuple[int, dict[str, str], dict]"]
@@ -131,7 +158,7 @@ class KiwoomRest:
     Args:
         app_key, app_secret: 앱키. 객체 안에만 두고 ``repr``·로그에 찍지 않는다.
         rate: TR 하나의 지속 속도[req/s]. 기본 0.9(quant-airflow ``--rate`` 와 같다).
-        max_retries: 429·return_code 5 재시도 횟수.
+        max_retries: 429·return_code 5·통신 오류·502·503·504 재시도 횟수(합쳐서).
         backoff: 재시도 대기 기본값[초] — ``backoff × 시도 번호``.
         max_calls: 이 세션의 총 호출 상한(토큰 발급 포함). ``None`` 이면 무제한.
         max_reissues: 이 세션의 토큰 재발급 상한(만료 전 정기 갱신은 세지 않는다).
@@ -144,7 +171,7 @@ class KiwoomRest:
     Attributes:
         base_url: 끝 ``/`` 를 뗀 API 주소.
         min_interval: TR 하나의 최소 전송 간격[초](``1 / rate``, ``rate`` 가 0 이면 0).
-        max_retries: 429·return_code 5 재시도 횟수.
+        max_retries: 429·return_code 5·통신 오류·502·503·504 재시도 횟수(합쳐서).
         backoff: 재시도 대기 기본값[초].
         max_calls: 총 호출 상한. ``None`` 이면 무제한.
         timeout: 요청 하나의 제한 시간[초].
@@ -153,7 +180,7 @@ class KiwoomRest:
         limits: 모든 요청 합의 (횟수, 창[초]) 상한.
         only: 부를 수 있는 TR 을 좁힌 목록. ``None`` 이면 허용 목록 전부.
         calls: TR(또는 토큰 경로)별 전송 수.
-        retries: TR별 재시도 수(백오프·토큰 재발급).
+        retries: TR별 재시도 수(백오프·통신 오류·토큰 재발급).
     """
 
     def __init__(self, app_key: str, app_secret: str, *, base_url: str = PROD_URL,
@@ -175,7 +202,7 @@ class KiwoomRest:
             app_secret: 키움 앱 시크릿.
             base_url: API 주소. 기본 :data:`PROD_URL`.
             rate: TR 하나의 지속 속도[req/s].
-            max_retries: 429·return_code 5 재시도 횟수.
+            max_retries: 429·return_code 5·통신 오류·502·503·504 재시도 횟수(합쳐서).
             backoff: 재시도 대기 기본값[초].
             max_calls: 총 호출 상한.
             timeout: 요청 하나의 제한 시간[초].
@@ -270,21 +297,43 @@ class KiwoomRest:
             self._sleep(wait)
         self._last[key] = self._clock()
 
+    def _wait_to_retry(self, key: str, attempt: int) -> None:
+        """재시도 하나 — ``retries`` 에 적고 ``backoff × attempt`` 초 쉰다(선형 백오프). 다시 보낼 때도 간격·창·상한을 지킨다.
+
+        Args:
+            key: 셀 이름(TR 또는 토큰 경로).
+            attempt: 몇 번째 재시도인가(1부터).
+        """
+        self.retries[key] += 1
+        self._sleep(self.backoff * attempt)
+
     # ── 토큰 ──────────────────────────────────────────────────────────────
     def issue_token(self) -> None:
         """토큰을 새로 발급해 만료 시각과 함께 둔다(발급도 호출 하나로 센다).
 
+        통신 오류는 서버에 닿지 않은 것(:func:`sent_nothing`)만 다시 보낸다 — 닿았을 수 있는 발급을 되풀이하면 토큰이 는다.
+
         Raises:
-            KiwoomError: HTTP 200 이 아니거나 응답에 토큰이 없을 때(메시지의 키는 가린다).
+            KiwoomError: HTTP 200 이 아니거나 응답에 토큰이 없을 때(메시지의 키는 가린다). 통신 오류면 코드 ``net``.
             CallBudgetExceeded: 호출 상한에 닿았을 때.
             BusyWindow: 운영 창 안일 때.
         """
-        self._throttle(TOKEN_PATH)
-        self._spend(TOKEN_PATH)
-        status, _, data = self._transport(
-            self.base_url + TOKEN_PATH, {"Content-Type": "application/json;charset=UTF-8"},
-            {"grant_type": "client_credentials", "appkey": self._key, "secretkey": self._secret},
-            self.timeout)
+        attempt = 0
+        while True:
+            self._throttle(TOKEN_PATH)
+            self._spend(TOKEN_PATH)
+            try:
+                status, _, data = self._transport(
+                    self.base_url + TOKEN_PATH, {"Content-Type": "application/json;charset=UTF-8"},
+                    {"grant_type": "client_credentials", "appkey": self._key, "secretkey": self._secret},
+                    self.timeout)
+            except NET_ERRORS as e:
+                if sent_nothing(e) and attempt < self.max_retries:
+                    attempt += 1
+                    self._wait_to_retry(TOKEN_PATH, attempt)
+                    continue
+                raise KiwoomError("oauth2/token", "net", type(e).__name__) from None   # 주소·키는 싣지 않는다
+            break
         token = data.get("token") or data.get("access_token")
         if status != 200 or not token:
             raise KiwoomError("oauth2/token", data.get("return_code", status),
@@ -321,7 +370,8 @@ class KiwoomRest:
         Raises:
             ForbiddenTR: 허용 목록 밖이거나 ``only`` 밖의 TR(요청 전).
             TokenConflict: 재발급한 토큰으로도 무효이거나 재발급 상한에 닿았을 때.
-            KiwoomError: HTTP 200 이 아니거나 ``return_code`` 가 0 이 아닐 때(재시도를 다 쓴 429 포함).
+            KiwoomError: HTTP 200 이 아니거나 ``return_code`` 가 0 이 아닐 때(재시도를 다 쓴 429·502·503·504 포함).
+                재시도를 다 쓴 통신 오류는 코드 ``net`` 에 예외 이름만 싣는다.
             CallBudgetExceeded: 호출 상한에 닿았을 때.
             BusyWindow: 운영 창 안일 때.
         """
@@ -338,12 +388,22 @@ class KiwoomRest:
                        "authorization": f"Bearer {self._valid_token()}"}
             self._throttle(api_id)
             self._spend(api_id)
-            status, rh, data = self._transport(self.base_url + path, headers, body, self.timeout)
+            try:
+                status, rh, data = self._transport(self.base_url + path, headers, body, self.timeout)
+            except NET_ERRORS as e:
+                if attempt < self.max_retries:
+                    attempt += 1
+                    self._wait_to_retry(api_id, attempt)
+                    continue
+                raise KiwoomError(api_id, "net", type(e).__name__) from None   # 주소·키는 싣지 않는다
             rc = data.get("return_code", 0) if isinstance(data, dict) else 0
             if (status == 429 or rc in RATE_ERROR_CODES) and attempt < self.max_retries:
                 attempt += 1
-                self.retries[api_id] += 1
-                self._sleep(self.backoff * attempt)
+                self._wait_to_retry(api_id, attempt)
+                continue
+            if status in GATEWAY_STATUSES and attempt < self.max_retries:
+                attempt += 1
+                self._wait_to_retry(api_id, attempt)
                 continue
             if status == 401 or rc in TOKEN_ERROR_CODES:
                 if not refreshed and self.reissues < self.max_reissues:

@@ -212,7 +212,7 @@ class KisBroker:
         """
         status, _, data = self.http.send("POST", TOKEN_PATH, {"content-type": "application/json; charset=utf-8"},
                                          {"grant_type": "client_credentials", "appkey": self._key,
-                                          "appsecret": self._secret}, what="token")
+                                          "appsecret": self._secret}, what="token", idempotent=False)
         token = data.get("access_token")
         if status != 200 or not token:
             raise BrokerAuthError(NAME, "token", data.get("error_code") or data.get("msg_cd") or status,
