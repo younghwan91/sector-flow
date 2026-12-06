@@ -54,13 +54,22 @@ done
 tmp="$(mktemp -p "$REPO/reports" ".cron_run.$$.XXXXXX" 2>/dev/null || mktemp 2>/dev/null || true)"
 trap '[ -n "$tmp" ] && rm -f "$tmp"' EXIT
 
+# **비밀 자리를 가린다 — 크론 로그와 알림 꼬리 둘 다.** libpq 는 접속 오류에 접속 문자열을 되읊을 수 있고, 꼬리 30줄은
+# alert.sh 를 거쳐 레포 밖 웹훅으로 나가 나중에 못 지운다. daily_report.sh 는 첫 DB 조회만 가렸고 관문·빌드·재구성 판별의
+# 오류는 그대로 흘렀다(#125). 모든 크론 잡이 이 래퍼를 지나므로 여기서 한 번 거른다: URL 의 `://사용자:비밀번호@` 와
+# libpq 키워드 꼴 `password=…`. -u 로 줄마다 흘린다 — 며칠 도는 웹 서버의 로그·꼬리가 버퍼에 갇히지 않게.
+# 종료코드는 여전히 명령의 것이다(PIPESTATUS[0]).
+_mask() {
+    sed -u -E -e 's#://[^@[:space:]]*@#://***@#g' -e "s#(password[[:space:]]*=[[:space:]]*)('[^']*'?|[^[:space:]]+)#\\1***#Ig"
+}
+
 t0=$(date +%s)
 if [ -n "$tmp" ]; then
-    "$@" 2>&1 | tee "$tmp"
+    "$@" 2>&1 | _mask | tee "$tmp"
     rc=${PIPESTATUS[0]}
 else
-    "$@" 2>&1
-    rc=$?
+    "$@" 2>&1 | _mask
+    rc=${PIPESTATUS[0]}
 fi
 # 잡 사건 — 이름은 크론 정본(deploy/crontab.simnode)이 주는 식별자라 따옴표가 없지만, 혹시 몰라 떼고 싣는다.
 sf_event_append "$REPO/reports" "{\"ts\":\"$(date -u +%FT%TZ)\",\"event\":\"job\",\"job\":\"${name//[\"\\]/}\",\"rc\":$rc,\"duration_s\":$(( $(date +%s) - t0 ))}"

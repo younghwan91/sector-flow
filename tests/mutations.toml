@@ -6016,6 +6016,15 @@ find = '''sf_event_append "$REPO/reports" "{\"ts\":\"$(date -u +%FT%TZ)\",\"even
 replace = ''':'''
 
 [[mutation]]
+id = "cron-tail-secrets-unmasked"
+why = """크론 래퍼가 출력을 가리지 않으면 libpq 가 되읊은 접속 문자열(비밀번호 자리)이 꼬리 30줄에 실려 레포 밖 웹훅으로
+나간다 — 알림 채널은 나중에 지울 수 없다(#125). daily_report.sh 는 첫 DB 조회만 가렸다."""
+guards = ["tests/test_runbook.py::test_cron_run_masks_secrets_in_the_log_and_the_alert"]
+file = "scripts/cron_run.sh"
+find = "_mask() {"
+replace = "_mask() {\n    cat; return"
+
+[[mutation]]
 id = "probe-event-missing"
 why = "5분 프로브가 원장에 안 남으면 SLO 의 '웹 가용' 은 정의만 있고 측정이 없다"
 guards = ["tests/test_ops_ledger.py::test_serve_probe_appends_one_event_while_the_server_is_up"]

@@ -357,6 +357,22 @@ def test_kill_streak_only_quiets_kills(sandbox):
     assert p.returncode == 1 and log.read_text().startswith("error|web 실패 (rc=1)")
 
 
+def test_cron_run_masks_secrets_in_the_log_and_the_alert(sandbox):
+    """libpq 는 접속 오류에 접속 문자열을 되읊는다 — 꼬리 30줄은 레포 밖 웹훅으로 나가 못 지운다(#125).
+    daily_report.sh 는 첫 DB 조회만 가렸다. 래퍼가 크론 로그(stdout)와 알림 본문 둘 다 가리고, 종료코드는 그대로 낸다."""
+    r, log, env = sandbox
+    p = _cron_run(r, env, "sh", "-c",
+                  "echo 'connect to postgresql://u:secret@h/db failed'; "
+                  "echo 'dsn: host=h password=secret dbname=x' >&2; "
+                  "echo \"PASSWORD = 'se cret'\"; exit 1")
+    assert p.returncode == 1, p.stdout + p.stderr
+    alert = log.read_text()
+    assert alert.startswith("error|rpt 실패 (rc=1)"), alert
+    for body in (alert, p.stdout):
+        assert "secret" not in body and "se cret" not in body, body
+        assert "postgresql://***@h/db" in body and "password=*** dbname=x" in body, body
+
+
 def test_kill_streak_matches_serve_sh_and_the_web_cron_line():
     """박자·파일이 serve.sh 와 어긋나면 KILL 알림이 재시작 알림과 따로 논다(영영 안 오거나 매번 온다)."""
     cron_run, serve = _src("scripts/cron_run.sh"), _src("scripts/serve.sh")
