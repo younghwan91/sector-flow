@@ -72,6 +72,11 @@ files = ["src/sectorflow", "scripts"]
 mypy_path = "src:scripts"
 ignore_missing_imports = true
 
+# numpy 의 .pyi 는 3.12 의 `type` 문을 써서 3.11 목표로는 읽지도 못한다(구문 오류로 검사 전체가 멈춘다) — 따라 들어가지 않고 Any 로 둔다.
+[[tool.mypy.overrides]]
+module = ["numpy", "numpy.*"]
+follow_imports = "skip"
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
