@@ -21,14 +21,14 @@ quant-airflow 는 ``kiwoom-client`` 라이브러리를 쓰지만 BYO 도구는 �
 
 from __future__ import annotations
 
-import http.client
 import json
-import socket
 import time
 import urllib.error
 import urllib.request
 from collections import Counter, deque
 from datetime import datetime, timedelta, timezone
+from http.client import HTTPException     # 예외 클래스만 — 연결은 urllib 로만 연다(tests/test_packaging.py)
+from socket import gaierror
 from typing import Any, Callable
 
 from .auth import mask
@@ -65,7 +65,7 @@ NOTICE_WAIT_S = 30.0
 #: 같은 요청을 다시 보내도 되는 통신 실패 — 연결 거절·DNS·타임아웃·연결 재설정(``URLError``·``TimeoutError``·
 #: ``ConnectionResetError`` 는 모두 ``OSError``)과 응답을 다 못 읽은 ``http.client`` 오류. 4xx/5xx 는 전송이 값으로 돌려준다.
 #: 증권사 공용 세션(:mod:`.brokers.http`)도 이 둘을 쓴다 — 두 클라이언트의 재시도 규칙이 갈라지지 않게.
-NET_ERRORS: tuple[type[Exception], ...] = (OSError, http.client.HTTPException)
+NET_ERRORS: tuple[type[Exception], ...] = (OSError, HTTPException)
 #: 게이트웨이가 잠깐 못 받은 응답 — 다시 보낸다. 500 은 넣지 않는다: 한국투자는 업무 오류(토큰 만료·초당 건수 초과)를
 #: HTTP 500 본문으로 준다.
 GATEWAY_STATUSES = frozenset({502, 503, 504})
@@ -84,7 +84,7 @@ def sent_nothing(e: BaseException) -> bool:
         보내지 못한 것이 확실하면 True.
     """
     reason = e.reason if isinstance(e, urllib.error.URLError) else e
-    return isinstance(reason, (socket.gaierror, ConnectionRefusedError))
+    return isinstance(reason, (gaierror, ConnectionRefusedError))
 
 #: ``transport(url, headers, body, timeout) -> (status, response_headers, json_body)``.
 Transport = Callable[[str, dict, dict, float], "tuple[int, dict[str, str], dict]"]

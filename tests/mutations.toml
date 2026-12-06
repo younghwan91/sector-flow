@@ -11416,7 +11416,7 @@ why = "DNS 실패·연결 거절을 '보내지 않았다' 로 못 알아보면 �
 guards = ["tests/test_collect_kiwoom.py::test_token_issue_is_resent_only_when_nothing_reached_the_server",
           "tests/test_collect_brokers.py::test_session_resends_a_token_request_only_when_nothing_reached_the_server"]
 file = "src/sectorflow/collect/kiwoom.py"
-find = "    return isinstance(reason, (socket.gaierror, ConnectionRefusedError))"
+find = "    return isinstance(reason, (gaierror, ConnectionRefusedError))"
 replace = "    return False"
 
 [[mutation]]
