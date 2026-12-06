@@ -71,11 +71,9 @@ python_version = "3.11"
 files = ["src/sectorflow", "scripts"]
 mypy_path = "src:scripts"
 ignore_missing_imports = true
-
-# numpy 의 .pyi 는 3.12 의 `type` 문을 써서 3.11 목표로는 읽지도 못한다(구문 오류로 검사 전체가 멈춘다) — 따라 들어가지 않고 Any 로 둔다.
-[[tool.mypy.overrides]]
-module = ["numpy", "numpy.*"]
-follow_imports = "skip"
+# 설치된 패키지(pandas·numpy·hatchling)는 보지 않는다 — Any 로 둔다. numpy 의 .pyi 가 3.12 의 `type` 문을 써서 3.11 목표로는
+# 구문 오류로 검사 전체가 멈췄다(follow_imports=skip 은 .pyi 에 안 듣는다). 덕분에 .venv 없이도 돈다.
+no_site_packages = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -31,7 +31,7 @@ Python 3.11+ 와 [uv](https://docs.astral.sh/uv/) 가 필요합니다. 테스트
 uv run --extra dev pytest -q
 uv run --extra dev ruff check src/ tests/ scripts/ research/ site/ hatch_build.py
 uv run python -m compileall -q research
-uvx --from mypy==1.18.2 mypy --python-executable .venv/bin/python   # 타입 검사(uv sync --extra dev 뒤)
+uvx --from mypy==1.18.2 mypy                        # 타입 검사
 uvx --from pre-commit==4.3.0 pre-commit run --all-files             # 위생 훅 — 검사만 하고 파일은 고치지 않습니다
 ```
 

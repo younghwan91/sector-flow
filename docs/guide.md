@@ -506,7 +506,7 @@ push 는 전부 돌린다(문서만 바뀌면 건너뛴다). 배포는 main 머�
 ```bash
 uv run --extra dev pytest -q                  # 네트워크·DB 불요
 uv run --extra dev ruff check src/ tests/ scripts/ research/ site/ hatch_build.py
-uvx --from mypy==1.18.2 mypy --python-executable .venv/bin/python   # 타입 검사 — 범위·기준선은 pyproject.toml [tool.mypy]
+uvx --from mypy==1.18.2 mypy                        # 타입 검사 — 범위·기준선은 pyproject.toml [tool.mypy]
 uvx --from pre-commit==4.3.0 pre-commit run --all-files             # 위생 훅(.pre-commit-config.yaml, 검사만 한다)
 uv run python -m compileall -q research    # 연구 스크립트는 DB 가 있어야 돌아 문법만 본다
 uv run python scripts/verify_merge.py <워크트리> --only render,pty   # TUI 를 고친 뒤 — 실데이터 렌더·pty 구동 (수 분)
