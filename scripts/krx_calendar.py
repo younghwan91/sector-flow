@@ -18,7 +18,7 @@ freshness_check.py 는 전에 장중 틱(``ticks``)으로 휴장을 추정했다
 """
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 #: 평일 휴장만 적는다 — 주말과 겹친 공휴일은 어차피 장이 안 열린다.
 HOLIDAYS: dict[int, dict[str, str]] = {
@@ -67,8 +67,11 @@ PROVISIONAL = frozenset({2027})
 def _d(day: "str | date") -> date:
     """날짜 인자를 ``date`` 로 맞춘다. ``date`` 는 그대로 넘기고 문자열은 ISO 로 읽는다.
 
+    ``datetime`` 은 ``date`` 의 하위형이라 그대로 넘기면 ``isoformat()`` 에 시각이 붙어
+    휴장 표의 열쇠와 맞지 않는다(한글날이 거래일로 나온다). 그래서 먼저 날짜만 남긴다.
+
     Args:
-        day: ``date`` 또는 ISO 날짜 문자열(YYYY-MM-DD).
+        day: ``date``·``datetime`` 또는 ISO 날짜 문자열(YYYY-MM-DD).
 
     Returns:
         그 날의 ``date``.
@@ -77,6 +80,8 @@ def _d(day: "str | date") -> date:
         ValueError: 문자열이 ISO 날짜가 아닐 때(``date.fromisoformat``).
         TypeError: 문자열도 ``date`` 도 아닐 때(``date.fromisoformat``).
     """
+    if isinstance(day, datetime):
+        return day.date()
     return day if isinstance(day, date) else date.fromisoformat(day)
 
 
