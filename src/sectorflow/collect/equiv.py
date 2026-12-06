@@ -27,6 +27,7 @@ from typing import Any
 
 import pandas as pd
 
+from sectorflow.settings import ReportSettings
 from sectorflow.storage import INVESTOR_COLUMNS, connect
 
 from .write import open_db
@@ -38,6 +39,8 @@ DETAIL_KEYS = ("fnnc_invt", "insrnc", "invtrt", "bank", "penfnd_etc", "samo_fund
 WINDOWS = (1, 5, 20, 60, 120, 260)
 #: 상대오차를 낼 분모의 하한[억]. 그보다 작은 합은 상대오차가 아니라 절대차로만 본다.
 REL_FLOOR_EOK = 1.0
+#: 원 → 억원(``scripts/sector_flow.py`` 의 ``EOK`` 와 같은 정의).
+EOK = 1e8
 
 
 def _val(v: Any) -> Any:
@@ -630,8 +633,8 @@ def broker_equiv(db: str, against: str, broker: str, *, sectors: "list[str] | No
     out["cells"] = {"compared": compared, "equal": equal, "differ": compared - equal}
     worst, n_sec = None, 0
     for c in actors:
-        g = m.assign(_a=m[f"{c}_a"].astype(float) * m["close_a"].abs() / 1e8,
-                     _b=m[f"{c}_b"].astype(float) * m["close_b"].abs() / 1e8)
+        g = m.assign(_a=m[f"{c}_a"].astype(float) * m["close_a"].abs() / EOK,
+                     _b=m[f"{c}_b"].astype(float) * m["close_b"].abs() / EOK)
         g = g[g["_a"].notna() & g["_b"].notna()]
         day = g.groupby(["market", "sector", "date"])[["_a", "_b"]].sum().reset_index()
         dates = sorted(day["date"].unique())
@@ -668,7 +671,7 @@ def main(argv: "list[str] | None" = None) -> int:
     ap = argparse.ArgumentParser(prog="sectorflow.collect.equiv")
     sub = ap.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("slice")
-    s.add_argument("--dsn", default=os.environ.get("KR_QUANT_DB", ""))
+    s.add_argument("--dsn", default=ReportSettings.from_env().db or "")
     s.add_argument("--sectors", required=True)
     s.add_argument("--like", help="이 sqlite 의 supply_demand 날짜 범위를 쓴다")
     s.add_argument("--start")

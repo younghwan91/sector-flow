@@ -43,6 +43,8 @@ import urllib.request
 from collections.abc import Callable, Mapping
 from typing import Any
 
+from sectorflow.settings import ReportSettings
+
 EOK = 1e8                        # 원 → 억원 (sector_flow.EOK 와 같은 정의 — 독립 사본)
 
 KRX_URL = "https://data.krx.co.kr/comm/bldAttendant/getJsonData.cmd"
@@ -478,11 +480,11 @@ def _attach(payload: dict[str, Any], build_dir: "str | None", root: "str | None"
     Returns:
         ``today.krx_truth`` 에 넣은 블록. 꺼져 있고 캐시도 없으면 ``None``.
     """
-    env = os.environ if env is None else env
+    cfg = ReportSettings.from_env(env)          # env 가 None 이면 지금의 os.environ
     today = payload.get("today") or {}
     date = today.get("date")
     cache = os.path.join(root, date, "krx_truth.json") if root and date else None
-    want_fetch = env.get("KR_QUANT_KRX_TRUTH") == "1"    # =0 이 켜면 안 된다(승인 전 호출)
+    want_fetch = cfg.krx_truth                   # =0 이 켜면 안 된다(승인 전 호출) — 정확히 "1" 만
     if not want_fetch and not (cache and os.path.isfile(cache)):
         return None                              # 켜지 않았으면 흔적도 없다
     official = None
@@ -501,7 +503,7 @@ def _attach(payload: dict[str, Any], build_dir: "str | None", root: "str | None"
     if (official is None or refresh) and date and want_fetch:
         try:
             official = fetch_official(date, list(payload.get("markets") or MKT_IDS), fetch=fetch, pause=pause,
-                                      source=env.get("KR_QUANT_KRX_TRUTH_SOURCE") or "naver")
+                                      source=cfg.krx_truth_source)
             reason = None
         except (KrxFetchError, OSError) as e:
             reason = str(e)                      # 다시 받기 실패면 official 은 캐시 그대로다

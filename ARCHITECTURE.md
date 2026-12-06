@@ -160,11 +160,13 @@ wheel 은 `src/sectorflow` 만 싣는다. 그래서 생성기 여섯(`sector_flo
 
 ```text
 sectorflow
-├── basis              자료 범위·데모 표지·%ile 문턱·라벨 상수           (내부 의존 없음)
+├── basis              자료 범위·데모 표지·%ile 문턱·라벨 상수·공유 길이   (내부 의존 없음)
+├── settings           환경변수 설정(ReportSettings·CollectSettings)       (내부 의존 없음)
+├── schema             payload.json TypedDict(주석 전용, 실행 검사 없음)  (내부 의존 없음)
 ├── wording            금칙어 표 — 모든 산출물이 같이 쓴다                 (내부 의존 없음)
 ├── josa               조사 고르기                                        (내부 의존 없음)
 ├── sector_override    마스터가 비운 섹터 보정                            (내부 의존 없음)
-├── storage            kr_quant·sqlite 읽기 정문, SCHEMA                  psycopg2(선택) · pandas · numpy (지연)
+├── storage            kr_quant·sqlite 읽기 정문, SCHEMA                  → settings · psycopg2(선택) · pandas · numpy (지연)
 ├── summary            '오늘 한 장' 사실 문장                             → basis
 ├── flowmap            지도 데이터(주체 ↔ 섹터 이분 그래프)               → summary, basis, josa
 ├── caption            지도 글 초안                                       → flowmap, summary, basis, josa, wording, demo(지연)
@@ -185,8 +187,8 @@ sectorflow
     ├── write          sqlite 기록 + BYO 원장 표                          → storage
     ├── shares         상장주식수 시드                                    → storage, write(지연)
     ├── dart           OpenDART 발행주식총수 이력                         → auth, kiwoom, shares·write(지연)
-    ├── equiv          동등성 대조                                        → storage, write, pandas, brokers(지연)
-    ├── run            CLI                                                → auth, busy, dart, fetch, kiwoom, shares, write, brokers,
+    ├── equiv          동등성 대조                                        → settings, storage, write, pandas, brokers(지연)
+    ├── run            CLI                                                → auth, busy, dart, fetch, kiwoom, settings, shares, write, brokers,
     │                                                                       report_cli(krx_calendar.py), equiv(지연)
     └── brokers        등록부 BROKERS · CAPABILITIES · venue_of
         ├── base       Capability · Settings · Broker · 수급 행           → storage
@@ -313,25 +315,28 @@ site/build.py ───── demo, caption, basis, sector_map.py
 
 ### 4.4 환경변수
 
-비밀 값은 적지 않는다. "읽는 곳" 은 이름을 직접 읽는 파일이다.
+비밀 값은 적지 않는다. "읽는 곳" 은 이름을 직접 읽는 파일이다. 파이썬이 읽는 `KR_QUANT_DB`·`KR_QUANT_REPORTS`·`KR_QUANT_AIRFLOW_LOGS`·
+`KR_QUANT_CODE_REV`·`KR_QUANT_KRX_TRUTH(_SOURCE)`·`SECTORFLOW_ENV_FILE`·`SECTORFLOW_BUSY_FILE` 의 해석·기본은 `src/sectorflow/settings.py`
+(`ReportSettings`·`CollectSettings`, 머리말에 변수 → 필드 → 기본 → 같이 읽는 셸 표)가 정본이다 — 호출부는 전과 같은 자리에서
+`from_env()` 를 부른다(import 때 읽지 않는다). 옮기지 않은 읽기와 그 이유는 `docs/superpowers/specs/2026-12-07-typed-configs-and-schemas.md`.
 
 | 이름 | 기본 | 읽는 곳 | 뜻 |
 |---|---|---|---|
-| `KR_QUANT_DB` | 없음(→ 빈 로컬 sqlite `data/sector_flow.db`) | `src/sectorflow/storage.py`, `scripts/daily_report.sh`, `scripts/sector_flow.py`, `scripts/sector_numbers.py`, `scripts/verify_report.py`, `scripts/freshness_check.py`, `src/sectorflow/collect/equiv.py` | kr_quant 접속 문자열(`postgresql://…`) 또는 sqlite 경로 |
-| `KR_QUANT_REPORTS` | `<저장소>/reports` | `scripts/daily_report.sh`, `scripts/freshness_check.py`, `scripts/ops_ledger.py` (`scripts/rebuild_history.py` 가 넣는다) | 리포트 루트 |
+| `KR_QUANT_DB` | 없음(→ 빈 로컬 sqlite `data/sector_flow.db`) | `src/sectorflow/settings.py`(← `storage.db_default`·`scripts/sector_flow.py`·`scripts/sector_numbers.py`·`scripts/freshness_check.py`·`collect/equiv.py`), `scripts/daily_report.sh`, `scripts/verify_report.py` | kr_quant 접속 문자열(`postgresql://…`) 또는 sqlite 경로 |
+| `KR_QUANT_REPORTS` | `<저장소>/reports` | `scripts/daily_report.sh`, `scripts/freshness_check.py`, `src/sectorflow/settings.py`(← `scripts/ops_ledger.py`) (`scripts/rebuild_history.py` 가 넣는다) | 리포트 루트 |
 | `KR_QUANT_REPORT_DAYS` | `260` | `scripts/daily_report.sh` | 페이로드 거래일 수(`--days`) |
 | `KR_QUANT_FORCE` | 빈 값 | `scripts/daily_report.sh` | `1` 이면 같은 기준일도 다시 짓는다. 완전성 관문은 못 끈다 |
 | `KR_QUANT_FINAL` | 빈 값 | `scripts/daily_report.sh` | 확정 모드(화~토 08:20·10:20 크론이 `1`) |
 | `KR_QUANT_ASOF` | 빈 값 | `scripts/daily_report.sh` | 지난 기준일 재구성(YYYY-MM-DD) |
 | `KR_QUANT_REBUILD_ORIGIN` | 빈 값 | `scripts/daily_report.sh` (`scripts/rebuild_history.py` 가 넣는다) | `REBUILT.txt` 의 원본 위치 |
-| `KR_QUANT_CODE_REV` | `git rev-parse HEAD` | `scripts/daily_report.sh`, `scripts/rebuild_history.py` | `REBUILT.txt`·원장에 적는 커밋 |
+| `KR_QUANT_CODE_REV` | `git rev-parse HEAD` | `scripts/daily_report.sh`, `src/sectorflow/settings.py`(← `scripts/rebuild_history.py`) | `REBUILT.txt`·원장에 적는 커밋 |
 | `KR_QUANT_TRUST_ROOT` | 리포트 루트 | `scripts/daily_report.sh` | `trust_page.py` 가 읽는 운영 루트(재구성을 옆 루트에 지을 때) |
 | `KR_QUANT_DIGEST` | `1` | `scripts/daily_report.sh` | `0` 이면 다이제스트를 짓지 않는다 |
 | `KR_QUANT_MAP_TIMEOUT` · `KR_QUANT_MAP_VERIFY_TIMEOUT` · `KR_QUANT_MAP_CARD_TIMEOUT` | `2m` · `2m` · `3m` | `scripts/daily_report.sh` | 지도·지도 검증·카드 단계 상한 |
 | `KR_QUANT_DIGEST_TIMEOUT` · `KR_QUANT_DIGEST_VERIFY_TIMEOUT` · `KR_QUANT_TRUST_TIMEOUT` | `5m` · `5m` · `5m` | `scripts/daily_report.sh` | 다이제스트·다이제스트 검증·검증 페이지 단계 상한 |
-| `KR_QUANT_KRX_TRUTH` | 꺼짐 | `scripts/sector_flow.py`, `scripts/krx_truth.py` | `1` 이면 네이버 시장값 대조(소유자 승인 뒤에만, `docs/runbook.md`) |
-| `KR_QUANT_KRX_TRUTH_SOURCE` | `naver` | `scripts/krx_truth.py` | 대조 출처 |
-| `KR_QUANT_AIRFLOW_LOGS` | 옆 quant-airflow 체크아웃의 `logs` | `scripts/finalize_done.py` | Airflow 작업 기록 폴더 |
+| `KR_QUANT_KRX_TRUTH` | 꺼짐 | `src/sectorflow/settings.py`(← `scripts/sector_flow.py`·`scripts/krx_truth.py`) — 정확히 `1` 만 켜짐 | `1` 이면 네이버 시장값 대조(소유자 승인 뒤에만, `docs/runbook.md`) |
+| `KR_QUANT_KRX_TRUTH_SOURCE` | `naver` | `src/sectorflow/settings.py`(← `scripts/krx_truth.py`) — 빈 값도 `naver` | 대조 출처 |
+| `KR_QUANT_AIRFLOW_LOGS` | 옆 quant-airflow 체크아웃의 `logs` | `src/sectorflow/settings.py`(← `scripts/finalize_done.py`) — 빈 값은 빈 값 그대로 | Airflow 작업 기록 폴더 |
 | `KR_QUANT_UV` | PATH 의 `uv`, 없으면 `~/.local/bin/uv` | `scripts/_env.sh` | 크론에서 쓸 uv 경로 |
 | `ALERT_WEBHOOK_URL` | 없음 | quant-airflow `alert.sh`, `scripts/freshness_check.py` | 알림 웹훅(비었거나 죽었으면 20:30 점검이 75) |
 | `HEARTBEAT_URL` | 없음 | `scripts/freshness_check.py` | 외부 감시 하트비트 |
@@ -352,8 +357,8 @@ site/build.py ───── demo, caption, basis, sector_map.py
 | `DB_APP_KEY` · `DB_APP_SECRET` | 없음 | `src/sectorflow/collect/brokers/db.py` | DB증권 키 |
 | `NH_APP_KEY` · `NH_APP_SECRET` | 없음 | `src/sectorflow/collect/brokers/nh.py` | NH투자증권 키 |
 | `DART_API_KEY` | 없음(선택) | `src/sectorflow/collect/auth.py` | OpenDART 키(`dart-shares`) |
-| `SECTORFLOW_ENV_FILE` | 없음 | `src/sectorflow/collect/run.py` | `--env-file` 기본값(키를 담은 파일) |
-| `SECTORFLOW_BUSY_FILE` | 없음 | `src/sectorflow/collect/run.py` | `--busy-file` 기본값(같은 앱키 프로그램의 운영 창 toml, 예 `deploy/kiwoom_busy.*.toml`) |
+| `SECTORFLOW_ENV_FILE` | 없음 | `src/sectorflow/settings.py`(← `src/sectorflow/collect/run.py`) | `--env-file` 기본값(키를 담은 파일) |
+| `SECTORFLOW_BUSY_FILE` | 없음 | `src/sectorflow/settings.py`(← `src/sectorflow/collect/run.py`) | `--busy-file` 기본값(같은 앱키 프로그램의 운영 창 toml, 예 `deploy/kiwoom_busy.*.toml`) |
 | `NO_COLOR` · `ESCDELAY` · `TERM` | — | `src/sectorflow/tui/flow_app.py`(`NO_COLOR` 는 `ledger_app.py` 도) | 색 끄기 · Esc 지연(앱이 짧게 둔다, 사용자가 정하면 따른다) · 터미널 종류 |
 | `KQ_AMBIGUOUS_WIDE` | 빈 값 | `src/sectorflow/tui/flow_view.py` | `1` 이면 폭이 모호한 글자를 2칸으로 센다 |
 | `XDG_CACHE_HOME` | `~/.cache` | `src/sectorflow/demo.py` | 데모 캐시 위치 |
@@ -457,7 +462,9 @@ sector-flow/
 │   ├── josa.py              조사 고르기
 │   ├── offline_templates.py 설치본 템플릿에서 원격 글꼴 떼기(빌드 훅용)
 │   ├── report_cli.py        생성기 콘솔 진입점(payload·numbers·gate·verify) — _scripts/ 또는 scripts/ 를 runpy
+│   ├── schema.py            payload.json 모양(TypedDict, 주석 전용)
 │   ├── sector_override.py   벤더 마스터가 비운 섹터 보정
+│   ├── settings.py          환경변수 설정(frozen dataclass, 부르는 순간에 읽는다)
 │   ├── storage.py           kr_quant·sqlite 읽기 정문, SCHEMA, 시총 as-of
 │   ├── summary.py           '오늘 한 장' 사실 요약 문장(TUI·웹·다이제스트 공용)
 │   ├── wording.py           금칙어 표(하나뿐인 정본)

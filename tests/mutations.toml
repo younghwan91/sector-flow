@@ -8075,8 +8075,8 @@ why = "krx_truth.py 가 없는 설치본에서 모듈을 그대로 읽어 --json
 guards = ["tests/test_packaging.py::test_built_wheel_makes_a_report_from_its_own_copy",
           "tests/test_packaging.py::test_krx_truth_load_failure_never_breaks_the_report"]
 file = "scripts/sector_flow.py"
-find = "    if not os.path.isfile(p):\n        if os.environ.get(\"KR_QUANT_KRX_TRUTH\") == \"1\":"
-replace = "    if False:\n        if os.environ.get(\"KR_QUANT_KRX_TRUTH\") == \"1\":"
+find = "    if not os.path.isfile(p):\n        if ReportSettings.from_env().krx_truth:"
+replace = "    if False:\n        if ReportSettings.from_env().krx_truth:"
 
 [[mutation]]
 id = "krx-truth-broken-module-kills-the-report"
@@ -8363,7 +8363,7 @@ id = "pct1y-short-lookback"
 why = "1년 백분위의 되돌아보기가 줄어도 픽스처(130일)에서는 안 드러나 실 DB 에서 처음 빨개진다"
 guards = ["tests/test_validation_fixes.py::test_one_year_percentile_really_looks_back_260_days"]
 file = "scripts/sector_numbers.py"
-find = "PCT_LOOKBACK = 260"
+find = "PCT_LOOKBACK = LOOKBACK_DAYS"
 replace = "PCT_LOOKBACK = 200"
 
 [[mutation]]
@@ -8557,10 +8557,11 @@ replace = "USER_AGENT = \"sector-flow-internal-verification me@example.com\""
 [[mutation]]
 id = "truth-default-source-krx"
 why = "기본 소스가 막힌 KRX 면 크론이 날마다 SKIP 이다"
-guards = ["tests/test_krx_truth.py::test_default_source_is_naver_without_the_etc_actor"]
-file = "scripts/krx_truth.py"
-find = "source=env.get(\"KR_QUANT_KRX_TRUTH_SOURCE\") or \"naver\")"
-replace = "source=env.get(\"KR_QUANT_KRX_TRUTH_SOURCE\") or \"krx\")"
+guards = ["tests/test_krx_truth.py::test_default_source_is_naver_without_the_etc_actor",
+          "tests/test_settings.py::test_report_settings_defaults_when_nothing_is_set"]
+file = "src/sectorflow/settings.py"
+find = "krx_truth_source=env.get(\"KR_QUANT_KRX_TRUTH_SOURCE\") or DEFAULT_KRX_TRUTH_SOURCE,"
+replace = "krx_truth_source=env.get(\"KR_QUANT_KRX_TRUTH_SOURCE\") or \"krx\","
 
 [[mutation]]
 id = "truth-published-leaks-to-payload"
@@ -8717,10 +8718,11 @@ replace = "10 18,19 * * 1-5 mkdir -p /home/young/git/sector-flow/reports && KR_Q
 [[mutation]]
 id = "truth-env-zero-turns-on"
 why = "KR_QUANT_KRX_TRUTH=0 이 켜는 값이면 끈다고 적은 환경이 네이버를 부른다"
-guards = ["tests/test_krx_truth.py::test_attach_stays_off_unless_the_switch_is_exactly_one"]
-file = "scripts/krx_truth.py"
-find = "want_fetch = env.get(\"KR_QUANT_KRX_TRUTH\") == \"1\""
-replace = "want_fetch = bool(env.get(\"KR_QUANT_KRX_TRUTH\"))"
+guards = ["tests/test_krx_truth.py::test_attach_stays_off_unless_the_switch_is_exactly_one",
+          "tests/test_settings.py::test_krx_truth_switch_is_on_only_for_exactly_one"]
+file = "src/sectorflow/settings.py"
+find = "krx_truth=env.get(\"KR_QUANT_KRX_TRUTH\") == \"1\","
+replace = "krx_truth=bool(env.get(\"KR_QUANT_KRX_TRUTH\")),"
 
 [[mutation]]
 id = "overclaim-glossary-definition-split"
@@ -15613,3 +15615,109 @@ guards = ["tests/test_verify_window_blocks.py::test_short_history_and_empty_colu
 file = "scripts/verify_report.py"
 find = "if any(v for v in va) and va == vb:"
 replace = "if va == vb:"
+
+# ── 타입 있는 설정·페이로드 스키마(src/sectorflow/settings.py · schema.py · basis 공유 상수) ─────────────────
+
+[[mutation]]
+id = "settings-reports-reads-wrong-variable"
+why = "리포트 루트가 이름이 비슷한 다른 변수(셸 전용 KR_QUANT_REPORT_DAYS)를 읽으면 원장·신선도 점검이 엉뚱한 폴더를 본다"
+guards = ["tests/test_settings.py::test_report_values_pass_through_verbatim"]
+file = "src/sectorflow/settings.py"
+find = "reports=env.get(\"KR_QUANT_REPORTS\"),"
+replace = "reports=env.get(\"KR_QUANT_REPORT_DAYS\"),"
+
+[[mutation]]
+id = "settings-airflow-logs-empty-becomes-default"
+why = "빈 KR_QUANT_AIRFLOW_LOGS 를 '정의 안 됨' 으로 읽으면 옛 get(k, 기본)과 달리 기본 폴더로 확정을 확인한다"
+guards = ["tests/test_settings.py::test_empty_values_are_kept_not_treated_as_unset"]
+file = "src/sectorflow/settings.py"
+find = "airflow_logs=env.get(\"KR_QUANT_AIRFLOW_LOGS\"),"
+replace = "airflow_logs=env.get(\"KR_QUANT_AIRFLOW_LOGS\") or None,"
+
+[[mutation]]
+id = "settings-truth-source-empty-stays-empty"
+why = "빈 KR_QUANT_KRX_TRUTH_SOURCE 가 naver 로 돌아가지 않으면 대조가 모르는 출처를 불러 SKIP 한다"
+guards = ["tests/test_settings.py::test_krx_truth_source_falls_back_to_naver_when_empty"]
+file = "src/sectorflow/settings.py"
+find = "krx_truth_source=env.get(\"KR_QUANT_KRX_TRUTH_SOURCE\") or DEFAULT_KRX_TRUTH_SOURCE,"
+replace = "krx_truth_source=env.get(\"KR_QUANT_KRX_TRUTH_SOURCE\", DEFAULT_KRX_TRUTH_SOURCE),"
+
+[[mutation]]
+id = "settings-ignores-process-env"
+why = "from_env() 가 부르는 순간의 os.environ 을 안 읽으면 KR_QUANT_DB 가 있어도 빈 로컬 sqlite 로 리포트를 짓는다"
+guards = ["tests/test_settings.py::test_from_env_reads_the_process_environment_at_call_time"]
+file = "src/sectorflow/settings.py"
+find = "    return os.environ if environ is None else environ"
+replace = "    return environ or {}"
+
+[[mutation]]
+id = "settings-db-in-repr"
+why = "설정을 찍으면 KR_QUANT_DB 의 암호가 로그·알림으로 나간다"
+guards = ["tests/test_settings.py::test_db_is_kept_out_of_repr"]
+file = "src/sectorflow/settings.py"
+find = "    db: str | None = field(default=None, repr=False)"
+replace = "    db: str | None = None"
+
+[[mutation]]
+id = "settings-not-frozen"
+why = "설정을 고칠 수 있으면 한 호출부가 바꾼 값이 다른 호출부로 샌다 — 읽은 그 순간의 값이어야 한다"
+guards = ["tests/test_settings.py::test_settings_are_frozen"]
+file = "src/sectorflow/settings.py"
+find = "@dataclass(frozen=True)\nclass ReportSettings:"
+replace = "@dataclass\nclass ReportSettings:"
+
+[[mutation]]
+id = "settings-busy-file-reads-env-file"
+why = "운영 창 파일 기본값이 키 파일 변수를 읽으면 수집기가 키 파일을 운영 창 toml 로 읽다 멈춘다"
+guards = ["tests/test_settings.py::test_collect_settings_read_their_own_variables"]
+file = "src/sectorflow/settings.py"
+find = "busy_file=env.get(\"SECTORFLOW_BUSY_FILE\"),"
+replace = "busy_file=env.get(\"SECTORFLOW_ENV_FILE\"),"
+
+[[mutation]]
+id = "basis-report-days-drifts-from-shell"
+why = "파이썬 기본 거래일 수가 셸 기본(KR_QUANT_REPORT_DAYS:-260)과 갈리면 손으로 돌린 리포트와 배치 리포트가 다른 길이로 선다"
+guards = ["tests/test_settings.py::test_shared_lengths_and_thresholds_have_one_value_everywhere"]
+file = "src/sectorflow/basis.py"
+find = "REPORT_DAYS = 260"
+replace = "REPORT_DAYS = 250"
+
+[[mutation]]
+id = "basis-lookback-drifts-from-verifier"
+why = "1년 %ile 되돌아보기가 독립 검증기 사본(VT_LOOKBACK·A3_PCT_LOOKBACK)과 갈리면 매일 T·A3 층이 빨개진다"
+guards = ["tests/test_settings.py::test_shared_lengths_and_thresholds_have_one_value_everywhere"]
+file = "src/sectorflow/basis.py"
+find = "LOOKBACK_DAYS = 260"
+replace = "LOOKBACK_DAYS = 250"
+
+[[mutation]]
+id = "basis-thin-threshold-drifts-from-screen"
+why = "얇은 섹터 문턱이 화면(flow_view.THIN_MIN)·검증기 사본과 갈리면 수치표와 화면이 다른 섹터를 흐리게 그린다"
+guards = ["tests/test_settings.py::test_shared_lengths_and_thresholds_have_one_value_everywhere"]
+file = "src/sectorflow/basis.py"
+find = "THIN_MIN_MEMBERS = 10"
+replace = "THIN_MIN_MEMBERS = 9"
+
+[[mutation]]
+id = "schema-drops-today"
+why = "스키마에서 today 가 빠져도 TypedDict 는 실행 중에 아무 말이 없다 — 화면·검증기가 읽는 블록이 문서에서 사라진다"
+guards = ["tests/test_schema.py::test_build_payload_keys_are_exactly_the_required_keys"]
+file = "src/sectorflow/schema.py"
+find = "    finalized: bool\n    today: TodayBlock"
+replace = "    finalized: bool"
+
+[[mutation]]
+id = "schema-flows-only-drops-venue"
+why = "수급만 페이로드 스키마가 FLOWS_ONLY_KEYS 와 갈리면 BYO 지도가 읽는 거래소 기준(venue)이 주석에서 사라진다"
+guards = ["tests/test_schema.py::test_flows_only_payload_keys_match_the_schema"]
+file = "src/sectorflow/schema.py"
+find = "    venue: str | None\n    capability: dict[str, Any] | None"
+replace = "    capability: dict[str, Any] | None"
+
+[[mutation]]
+id = "schema-drops-optional-revision-stats"
+why = "main 이 뒤에 붙이는 키가 스키마에 없으면 주석이 실제 payload.json 보다 좁다"
+guards = ["tests/test_schema.py::test_keys_attached_after_build_are_declared_in_the_schema"]
+file = "src/sectorflow/schema.py"
+find = "    revision_stats: dict[str, Any]\n    rebuilt: bool"
+replace = "    rebuilt: bool"

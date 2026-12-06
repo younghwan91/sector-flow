@@ -906,8 +906,9 @@ def main(argv: list[str] | None = None) -> int:
     Raises:
         SystemExit: 인자가 잘못되었을 때(argparse).
     """
+    from sectorflow.settings import ReportSettings  # noqa: PLC0415 — 모듈 머리는 표준 라이브러리만 둔다
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--root", default=os.environ.get("KR_QUANT_REPORTS") or str(REPO / "reports"),
+    ap.add_argument("--root", default=ReportSettings.from_env().reports or str(REPO / "reports"),
                     help="원장이 있는 리포트 폴더")
     ap.add_argument("--days", type=int, default=30, help="통계 창(일) — 30·90 을 주로 쓴다")
     ap.add_argument("--json", action="store_true", help="통계를 JSON 으로")

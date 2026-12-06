@@ -1,9 +1,7 @@
 #!/usr/bin/env python
 """섹터 수치 페이지 — 수급 사실 숫자만. 해석·추천 없음.
 
-`sector_flow.py` 가 만든 시계열 페이로드를 여러 구간(5·20·60·120거래일) × 시장
-(전체·거래소·코스닥)으로 집계해 **정적 표**로 낸다. 탐색용 인터랙션은 뷰어 쪽에 있고
-이 페이지는 숫자를 한눈에 훑고 옮겨적기 위한 것이다.
+`sector_flow.py` 가 만든 시계열 페이로드를 여러 구간(5·20·60·120거래일) × 시장(전체·거래소·코스닥)으로 집계해 **정적 표**로 낸다. 탐색용 인터랙션은 뷰어 쪽에 있고 이 페이지는 숫자를 한눈에 훑고 옮겨적기 위한 것이다.
 
 Run:  python scripts/sector_numbers.py --html numbers.html
 """
@@ -18,7 +16,9 @@ import sys
 import tempfile
 from typing import Any
 
-from sectorflow.basis import BASIS_SHORT_SLOT, BASIS_SLOT, DATA_BASIS, DATA_BASIS_SHORT, FLOWS_ONLY_NOTICE
+from sectorflow.basis import BASIS_SHORT_SLOT, BASIS_SLOT, DATA_BASIS, DATA_BASIS_SHORT, FLOWS_ONLY_NOTICE, LOOKBACK_DAYS, REPORT_DAYS, THIN_MIN_MEMBERS
+from sectorflow.schema import FlowsOnlyPayload, Payload
+from sectorflow.settings import ReportSettings
 
 WINDOWS = ((5, "5일"), (20, "20일"), (60, "60일"), (120, "120일"))
 # 종목 목록은 **절대 순매수 금액** 순이다.
@@ -33,7 +33,7 @@ WINDOWS = ((5, "5일"), (20, "20일"), (60, "60일"), (120, "120일"))
 # 없어서가 아니었다. 시총 대비는 참고 열로 남긴다.
 
 
-def load_payload(db: str, days: int, cached: str | None = None) -> dict[str, Any]:
+def load_payload(db: str, days: int, cached: str | None = None) -> Payload | FlowsOnlyPayload:
     """sector_flow 의 JSON 페이로드를 재사용한다 — 집계 로직을 두 벌 두지 않는다.
 
     ``cached`` 를 주면 그 파일을 읽는다. 안 주면 sector_flow 를 새로 돌리는데,
@@ -70,7 +70,7 @@ def load_payload(db: str, days: int, cached: str | None = None) -> dict[str, Any
 SPARK_SEGS = 8
 
 #: 백분위를 재는 되돌아보기 길이(거래일). 페이로드가 싣는 만큼(260일 ≈ 1년).
-PCT_LOOKBACK = 260
+PCT_LOOKBACK = LOOKBACK_DAYS
 
 
 def _daily(P: dict[str, Any], markets: list[str], sec: str, key: str) -> list[float]:
@@ -363,7 +363,7 @@ def release(P: dict[str, Any], markets: list[str], sec: str, i0: int, i1: int) -
 #: 이 미만이면 "섹터" 로 읽지 않는다. 벤더 분류(stocks.sector)가 좁아 부동산 3 ·
 #: 출판/매체복제 2 · 제조 8 처럼 사실상 단일종목인 라벨이 있고, 그런 곳의
 #: x·ẍ·G 는 섹터 이야기가 아니라 개별 종목 이야기다.
-MIN_NAMES = 10
+MIN_NAMES = THIN_MIN_MEMBERS
 
 
 def names_count(P: dict[str, Any], markets: list[str], sec: str, win: int) -> int:
@@ -650,8 +650,8 @@ def main() -> None:
         SystemExit: 인자가 잘못됐을 때(``argparse``), 또는 수급만 페이로드(``flows_only``)라 표를 지을 수 없을 때.
     """
     ap = argparse.ArgumentParser()
-    ap.add_argument("--db", default=os.environ.get("KR_QUANT_DB", ""))
-    ap.add_argument("--days", type=int, default=260)
+    ap.add_argument("--db", default=ReportSettings.from_env().db or "")
+    ap.add_argument("--days", type=int, default=REPORT_DAYS)
     ap.add_argument("--html", required=True)
     ap.add_argument("--payload", help="이미 만든 sector_flow JSON 을 재사용")
     a = ap.parse_args()

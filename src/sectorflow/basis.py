@@ -66,6 +66,20 @@ def rhu(v: float, nd: int = 0) -> float:
 #: :func:`pct_side` 를 쓴다(웹 JS 는 ``PCT_HI``·``PCT_LO``·``extSide`` 사본 — 검증기 W·T·X 층이 맞춘다).
 PCT_HI, PCT_LO = 95, 5
 
+# ── 생산자·수치표·요약이 같이 쓰는 길이·문턱 — 한 값을 여러 모듈이 따로 적던 것을 여기 하나로 모은다.
+# 검증기(``scripts/verify_report.py`` 의 ``VT_LOOKBACK``·``A3_*``)는 일부러 import 하지 않는 독립 사본이고, 화면
+# (``flow_view.THIN_MIN``)·웹 템플릿(``const THIN_MIN``)은 스크린샷 감시 경로라 사본으로 둔다 — ``tests/test_settings.py`` 가 대조한다.
+
+#: 페이로드가 싣는 거래일 수 기본(≈1년) — ``sector_flow.py``·``sector_numbers.py`` ``--days``, BYO 지도. 셸 기본
+#: ``KR_QUANT_REPORT_DAYS:-260``(``scripts/daily_report.sh``)과 같다.
+REPORT_DAYS = 260
+#: 1년 %ile 의 되돌아보기(거래일, 오늘 포함) — 페이로드 ``today``(``sector_flow.TODAY_LOOKBACK``)와 수치표
+#: ``1년[%ile]``(``sector_numbers.PCT_LOOKBACK``)가 같은 길이를 쓴다.
+LOOKBACK_DAYS = 260
+#: 얇은 섹터 문턱 — 종목 수가 이보다 적으면 한두 종목이 섹터 값을 정한다. 수치표 ``MIN_NAMES``·연속
+#: ``STREAK_MIN_MEMBERS``·요약 ``MIN_MEMBERS`` 가 이 값이다.
+THIN_MIN_MEMBERS = 10
+
 
 def pct_int(p: float) -> int:
     """1년 %ile 의 **보이는 정수** — :func:`rhu`(0.5 는 위로). 화면·웹·글이 적는 바로 그 숫자다.

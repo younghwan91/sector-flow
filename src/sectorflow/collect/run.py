@@ -43,6 +43,7 @@ from .brokers.base import sd_tuple
 from .kiwoom import BusyWindow, CallBudgetExceeded, KiwoomRest, TokenConflict
 from .shares import reseed
 from sectorflow.report_cli import script_path
+from sectorflow.settings import CollectSettings
 
 if TYPE_CHECKING:
     import sqlite3
@@ -50,7 +51,6 @@ if TYPE_CHECKING:
     from types import ModuleType
 
 KST = timezone(timedelta(hours=9))
-BUSY_ENV = "SECTORFLOW_BUSY_FILE"
 #: 운영 창에 걸려 멈췄다 — 다시 돌리면 된다(daily_report.sh 의 "수집 미완" 과 같은 값).
 EXIT_BUSY = 75
 #: 실패율이 이걸 넘으면 실행 실패(quant-airflow ``combined.py:210`` 과 같다).
@@ -992,12 +992,13 @@ def main(argv: "list[str] | None" = None) -> int:
         SystemExit: 인자가 틀리거나, 키가 없거나(갈 길 한 줄), 서브커맨드가 멈출 때.
     """
     ap = argparse.ArgumentParser(prog="sector-flow-collect", description=__doc__.splitlines()[0])
-    ap.add_argument("--env-file", default=os.environ.get("SECTORFLOW_ENV_FILE"),
+    cs = CollectSettings.from_env()
+    ap.add_argument("--env-file", default=cs.env_file,
                     help="KIWOOM_APP_KEY/SECRET 가 든 .env(환경변수가 먼저)")
     ap.add_argument("--rate", type=float, default=None,
                     help="요청 속도[req/s] — 기본은 증권사마다(키움 TR 하나 0.9, 한국투자 5). 증권사 공지 상한은 넘지 않는다")
     ap.add_argument("--max-calls", type=int, default=3000, help="이 실행의 총 호출 상한")
-    ap.add_argument("--busy-file", default=os.environ.get(BUSY_ENV),
+    ap.add_argument("--busy-file", default=cs.busy_file,
                     help="같은 앱키를 쓰는 다른 프로그램의 운영 창(TOML). 없으면 창 없음 + 경고")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sm = sub.add_parser("smoke", help="TR 6개를 한 번씩 불러 응답 모양만 찍는다")
