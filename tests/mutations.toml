@@ -4514,11 +4514,11 @@ replace = "`CLAUDE.md` §3·schema 문서"
 
 [[mutation]]
 id = "doc-lint-line-drifts-from-ci"
-why = "문서의 린트 줄이 CI 범위(research/)를 빠뜨려 로컬 초록이 CI 빨강이 된다"
+why = "문서의 린트 줄이 CI 범위(site/·hatch_build.py)를 빠뜨려 로컬 초록이 CI 빨강이 된다"
 guards = ["tests/test_runbook.py::test_documented_lint_commands_match_ci"]
 file = "CLAUDE.md"
-find = "ruff check src/ tests/ scripts/ research/` 와"
-replace = "ruff check src/ tests/ scripts/` 와"
+find = "ruff check src/ tests/ scripts/ research/ site/ hatch_build.py` 와"
+replace = "ruff check src/ tests/ scripts/ research/` 와"
 
 # ── 재구성(KR_QUANT_ASOF·--asof·rebuild_history) ─────────────────────────────
 
@@ -12385,7 +12385,7 @@ id = "ci-merge-minutes-over-ceiling"
 why = "머지당 분이 상한을 넘었다 — 포함량을 16~24건에 다 쓰던 그 소모로 돌아간다"
 guards = ["tests/test_ci_workflow.py::test_code_merge_stays_under_the_minutes_ceiling"]
 file = "scripts/ci_plan.py"
-find = "\"gate\": 47, \"pages\": 2}"
+find = "\"gate\": 48, \"pages\": 2}"
 replace = "\"gate\": 65, \"pages\": 2}"
 
 [[mutation]]
@@ -12393,7 +12393,7 @@ id = "ci-header-disagrees-with-the-table"
 why = "머리말의 머지당 분이 표와 다르다 — 낡은 37.3분처럼 남는다"
 guards = ["tests/test_ci_workflow.py::test_code_merge_stays_under_the_minutes_ceiling"]
 file = ".github/workflows/ci.yml"
-find = "코드 머지당 **70분 이하**"
+find = "코드 머지당 **73분 이하**"
 replace = "코드 머지당 **48분 이하**"
 
 [[mutation]]

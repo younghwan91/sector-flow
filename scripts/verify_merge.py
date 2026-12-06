@@ -395,7 +395,7 @@ def sec_identity(wt: Path, commits: list[str]) -> Section:
 
 #: CI 와 **같은 범위**를 본다. `src/ tests/` 만 보고 "통과" 라고 적었다가 CI 가
 #: 빨간 채로 남은 적이 있다 — 범위가 다르면 통과 보고가 거짓말이 된다.
-RUFF_PATHS = ("src/", "tests/", "scripts/", "research/")
+RUFF_PATHS = ("src/", "tests/", "scripts/", "research/", "site/", "hatch_build.py")
 
 
 def _ruff(py: str, cwd: Path, env: dict[str, str]) -> set[str]:

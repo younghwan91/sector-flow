@@ -29,9 +29,13 @@ Python 3.11+ 와 [uv](https://docs.astral.sh/uv/) 가 필요합니다. 테스트
 
 ```bash
 uv run --extra dev pytest -q
-uv run --extra dev ruff check src/ tests/ scripts/ research/
+uv run --extra dev ruff check src/ tests/ scripts/ research/ site/ hatch_build.py
 uv run python -m compileall -q research
+uvx --from mypy==1.18.2 mypy                        # 타입 검사
+uvx --from pre-commit==4.3.0 pre-commit run --all-files             # 위생 훅 — 검사만 하고 파일은 고치지 않습니다
 ```
+
+`pre-commit install` 로 커밋마다 돌게 해도 됩니다. 전역 `core.hooksPath` 를 쓰는 환경에서는 install 이 거절되니 위처럼 손으로 돌립니다.
 
 화면(TUI·웹)을 고쳤다면 실제 렌더와 pty 구동도 봅니다(수 분, 실 리포트가 없으면 합성 데모로 돕니다).
 

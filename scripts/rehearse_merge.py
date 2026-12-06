@@ -32,7 +32,7 @@ from typing import Any
 #: 기본 관문 — (이름, 명령). ``{base}`` 는 기준 커밋. CI 의 Lint·Research compiles·Test·Diff coverage·Mutation gate 와 같고,
 #: TZ=UTC 를 더한다(CI 러너는 UTC, 이 머신은 KST). 합친 결과는 샤드 전체를 한 번에 돈다.
 GATES = (
-    ("lint", "uv run --extra dev ruff check src/ tests/ scripts/ research/"),
+    ("lint", "uv run --extra dev ruff check src/ tests/ scripts/ research/ site/ hatch_build.py"),
     ("research-compiles", "uv run --extra dev python -m compileall -q research"),
     ("pytest", "uv run --extra dev pytest -q --cov --cov-report=json:coverage.json"),
     ("pytest-utc", "TZ=UTC uv run --extra dev pytest -q"),
