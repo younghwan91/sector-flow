@@ -31,8 +31,9 @@
     python scripts/digest.py --dir reports/2026-11-06.building.123   # 짓는 폴더에 md·json·카드 html, 되면 png(배치가 쓴다)
     python scripts/digest.py --dir reports/latest --out /tmp/digest-out   # 게시된 리포트는 밖으로
 
-게시된 기준일 폴더(``<날짜>`` 이름)에는 쓰지 않는다 — ``--out`` 없이 부르면 2 로 끝난다. 그 폴더는 배치가 통째로
-바꿔 끼우는 단위라, 파일 하나를 고쳐 쓰면 VERIFY·원장 기록과 어긋난다.
+게시된 기준일 폴더(``<날짜>`` 이름, ``latest`` 링크 포함)에는 쓰지 않는다 — 쓸 곳(``--out``, 없으면 ``--dir``)이 그 폴더나
+그 안이면 2 로 끝난다(:func:`published_folder`). 그 폴더는 배치가 통째로 바꿔 끼우는 단위라, 파일 하나를 고쳐 쓰면
+VERIFY·원장 기록과 어긋난다.
 """
 
 from __future__ import annotations
@@ -999,6 +1000,26 @@ def build(P: dict) -> tuple[dict, str, list[str]]:
     return F, text, pages
 
 
+def published_folder(out: Path) -> "str | None":
+    """``out`` 이 게시된 기준일 폴더(``<YYYY-MM-DD>`` 이름)이거나 그 안이면 그 폴더 이름. ``latest`` 링크도 푼다.
+
+    ``trust_page.in_published_folder`` 와 같은 규칙이다 — 그 폴더는 배치가 통째로 바꿔 끼우는 단위라 파일 하나를 고쳐
+    쓰면 ``VERIFY_DIGEST.txt``·원장과 어긋난다. 예전엔 ``--out`` 이 없을 때 ``--dir`` 이름만 봐서 ``--out reports/latest`` 가
+    게시본의 다이제스트를 고쳐 쓰고, 실패하면 지웠다(#128). 배치의 짓는 폴더(``<기준일>.building.<pid>``)는 이 꼴이 아니다.
+
+    Args:
+        out: 산출물을 쓸 폴더.
+
+    Returns:
+        걸린 기준일 폴더 이름, 아니면 None.
+    """
+    p = out.resolve()
+    for part in (p, *p.parents):
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", part.name):
+            return part.name
+    return None
+
+
 def main(argv: "list[str] | None" = None) -> int:
     """CLI — 리포트 폴더에서 다이제스트(md·json·카드 html·png)를 만든다.
 
@@ -1021,8 +1042,9 @@ def main(argv: "list[str] | None" = None) -> int:
     a = ap.parse_args(argv)
     d = Path(a.dir)
     out = Path(a.out) if a.out else d
-    if not a.out and re.fullmatch(r"\d{4}-\d{2}-\d{2}", d.resolve().name):
-        print(f"[digest] 게시된 폴더({d.resolve().name})에는 쓰지 않는다 — --out 으로 밖에 쓰거나, "
+    pub = published_folder(out)
+    if pub:
+        print(f"[digest] 게시된 폴더({pub})에는 쓰지 않는다 — --out 으로 밖에 쓰거나, "
               "그 기준일을 다시 만들어라(배치는 짓는 폴더 안에서 만든다)", file=sys.stderr)
         return 2
 

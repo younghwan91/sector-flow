@@ -14823,6 +14823,15 @@ find = '''    dom = dominant(net)'''
 replace = '''    dom = max((a for a, _ko in NET_ACTORS if (net.get(a) or {}).get("v") is not None), key=lambda a: abs(net[a]["v"]), default=None)'''
 
 [[mutation]]
+id = "digest-out-into-published-folder"
+why = """게시본 보호가 --out 이 없을 때만 걸리면 --out reports/latest 가 게시본 다이제스트를 고쳐 쓰고, 그 폴더가 검증에
+걸렸으면 실패 경로의 clear() 가 지운다 — X 층이 대조한 판이 아니게 된다(#128)."""
+guards = ["tests/test_digest.py::test_digest_out_cannot_point_into_a_published_folder"]
+file = "scripts/digest.py"
+find = "    if pub:\n"
+replace = "    if not a.out and pub:\n"
+
+[[mutation]]
 id = "x-layer-digest-extremes-not-recounted"
 why = "X 층이 다이제스트 사실의 극단 목록을 다시 세지 않으면 글이 화면에 없는 섹터를 실어도 통과한다"
 guards = ["tests/test_digest.py::test_x_layer_catches_a_digest_that_says_something_else"]
