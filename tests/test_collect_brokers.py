@@ -9,15 +9,20 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
+import socket
 import sqlite3
+import urllib.error
 from pathlib import Path
 
 import pytest
 
 from sectorflow.collect import kiwoom as K
 from sectorflow.collect import run as R
+from sectorflow.collect.brokers.http import BrokerError
+from sectorflow.collect.kiwoom import CallBudgetExceeded
 from tests import test_collect_backfill as TB
 from tests import test_collect_daily as TD
 from tests import test_collect_universe as TU
@@ -126,6 +131,95 @@ def test_broker_registry_names(monkeypatch):
         b = make(Settings(transport=lambda *a: (500, {}, {}), accepted_terms=frozenset(BROKERS)))
         assert isinstance(b, Broker) and b.name == name and b.capability is CAPABILITIES[name], name
         assert b.total_calls == 0, "만들기만 해서는 부르지 않는다"
+
+
+@pytest.mark.parametrize("name", [n for n in PLANNED if n != "kiwoom"])
+def test_every_adapter_reports_a_refused_token_as_an_auth_error(monkeypatch, name):
+    """토큰 발급 실패는 종목 하나가 아니라 키·권한 문제다 — 수집 고리가 실행을 멈추도록 ``BrokerAuthError`` 로 올린다(#124).
+    한국투자·NH 만이 아니다: 토스·LS·DB 도 만료 전 갱신이 종목 고리 안에서 실패하면 종목마다 다시 요청한다."""
+    import importlib
+    from sectorflow.collect.brokers import BROKERS, Settings
+    from sectorflow.collect.brokers.http import BrokerAuthError
+    mod = importlib.import_module(f"sectorflow.collect.brokers.{name}")
+    monkeypatch.setenv(mod.KEY_ENV, "k")
+    monkeypatch.setenv(mod.SECRET_ENV, "s")
+    sent: list[str] = []
+
+    def refuse(method, url, headers, body, timeout):
+        sent.append(url)
+        return 401, {}, {}
+    b = BROKERS[name](Settings(transport=refuse, accepted_terms=frozenset(BROKERS)))
+    with pytest.raises(BrokerAuthError):
+        b.investor_daily("000120", "2026-11-20", "2026-11-20", days=1)
+    assert len(sent) == 1, "발급이 거절되면 다시 보내지 않는다"
+
+
+# ── 공용 세션의 통신 오류·게이트웨이 재시도(#126) ─────────────────────────────
+class Flaky:
+    """정해 둔 답을 차례로(마지막 답은 되풀이) 돌려주는 증권사 전송. 답이 예외면 던진다(통신 오류)."""
+
+    def __init__(self, *replies):
+        self.replies, self.sent = list(replies), []
+
+    def __call__(self, method, url, headers, body, timeout):
+        self.sent.append(url)
+        r = self.replies.pop(0) if len(self.replies) > 1 else self.replies[0]
+        if isinstance(r, BaseException):
+            raise r
+        return r
+
+
+def _session(fake, slept, **kw):
+    from sectorflow.collect.brokers.http import HttpSession
+    return HttpSession("kis", "https://broker.invalid:9443", allowed=frozenset({("GET", "/q"), ("POST", "/token")}),
+                       limits=((100, 1.0),), transport=fake, clock=lambda: 0.0, sleep=slept.append,
+                       secrets=("APPKEY-1",), **kw)
+
+
+def test_session_retries_network_errors_then_returns_the_reply():
+    reset = urllib.error.URLError(ConnectionResetError(104, "Connection reset by peer"))
+    fake, slept = Flaky(reset, http.client.RemoteDisconnected("closed"), (200, {}, {"ok": 1})), []
+    s = _session(fake, slept, backoff=1.0)
+    assert s.send("GET", "/q", {}, {}, what="q")[2] == {"ok": 1}
+    assert slept == [1.0, 2.0] and s.retries["q"] == 2 and s.calls["q"] == 3
+
+
+def test_session_retries_gateway_errors_but_not_a_plain_500():
+    fake, slept = Flaky((503, {}, {}), (503, {}, {}), (200, {}, {"ok": 1})), []
+    s = _session(fake, slept, backoff=1.0)
+    assert s.send("GET", "/q", {}, {}, what="q")[2] == {"ok": 1} and s.retries["q"] == 2
+    fake500 = Flaky((500, {}, {"rt_cd": "1", "msg_cd": "EGW00123"}), (200, {}, {}))   # 한국투자 업무 오류는 500 본문
+    s500 = _session(fake500, [])
+    assert s500.send("GET", "/q", {}, {}, what="q")[0] == 500 and len(fake500.sent) == 1
+
+
+def test_session_network_down_ends_as_net_without_the_url_or_key_and_within_budget():
+    down = urllib.error.URLError("https://broker.invalid:9443/q?appkey=APPKEY-1")
+    fake, slept = Flaky(down), []
+    s = _session(fake, slept, max_retries=2, backoff=0.0)
+    with pytest.raises(BrokerError) as e:
+        s.send("GET", "/q", {}, {}, what="q")
+    assert e.value.code == "net" and "URLError" in str(e.value) and len(fake.sent) == 3
+    assert "broker.invalid" not in str(e.value) and "APPKEY-1" not in str(e.value)
+    capped = Flaky(down)
+    with pytest.raises(CallBudgetExceeded):
+        _session(capped, [], max_calls=2, backoff=0.0).send("GET", "/q", {}, {}, what="q")
+    assert len(capped.sent) == 2, "재시도도 호출 상한 안에서만"
+
+
+def test_session_resends_a_token_request_only_when_nothing_reached_the_server():
+    """토큰 발급(``idempotent=False``)은 되풀이하면 발급 요청이 는다(한국투자 분당 1회, NH 보안 알림)."""
+    dns = urllib.error.URLError(socket.gaierror(-2, "Name or service not known"))
+    fake = Flaky(dns, (200, {}, {"access_token": "T"}))
+    s = _session(fake, [], backoff=0.0)
+    assert s.send("POST", "/token", {}, {}, what="token", idempotent=False)[0] == 200 and s.retries["token"] == 1
+    late = Flaky(TimeoutError("timed out"), (200, {}, {"access_token": "T"}))
+    with pytest.raises(BrokerError, match="net"):
+        _session(late, [], backoff=0.0).send("POST", "/token", {}, {}, what="token", idempotent=False)
+    assert len(late.sent) == 1
+    busy = Flaky((503, {}, {}), (200, {}, {"access_token": "T"}))
+    assert _session(busy, [], backoff=0.0).send("POST", "/token", {}, {}, what="token", idempotent=False)[0] == 503
+    assert len(busy.sent) == 1
 
 
 def test_kiwoom_is_the_full_verified_krx_reference():

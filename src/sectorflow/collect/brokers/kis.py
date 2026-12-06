@@ -29,7 +29,7 @@ from typing import Any, Callable
 
 from ..auth import load_pair
 from .base import VENUE_KRX, Capability, NoListing, Settings, iso8, opt_int, sd_row, walk_back
-from .http import BrokerError, HttpSession
+from .http import BrokerAuthError, BrokerError, HttpSession
 
 NAME = "kis"
 PROD_URL = "https://openapi.koreainvestment.com:9443"
@@ -208,15 +208,15 @@ class KisBroker:
         """토큰을 받아 두고 메시지에서 가리며 만료 시각을 적는다.
 
         Raises:
-            BrokerError: 발급 응답이 200 이 아니거나 토큰이 없을 때.
+            BrokerAuthError: 발급 응답이 200 이 아니거나 토큰이 없을 때.
         """
         status, _, data = self.http.send("POST", TOKEN_PATH, {"content-type": "application/json; charset=utf-8"},
                                          {"grant_type": "client_credentials", "appkey": self._key,
-                                          "appsecret": self._secret}, what="token")
+                                          "appsecret": self._secret}, what="token", idempotent=False)
         token = data.get("access_token")
         if status != 200 or not token:
-            raise BrokerError(NAME, "token", data.get("error_code") or data.get("msg_cd") or status,
-                              self.http.masked(data.get("error_description") or data.get("msg1") or "토큰 발급 실패"))
+            raise BrokerAuthError(NAME, "token", data.get("error_code") or data.get("msg_cd") or status,
+                                  self.http.masked(data.get("error_description") or data.get("msg1") or "토큰 발급 실패"))
         self._token = token
         self.http.hide(token)
         self._expires = _expiry(data, self._wall())
@@ -228,7 +228,7 @@ class KisBroker:
             접근 토큰.
 
         Raises:
-            BrokerError: 토큰 발급에 실패했을 때.
+            BrokerAuthError: 토큰 발급에 실패했을 때.
         """
         if self._token is None or (self._expires is not None and self._wall() >= self._expires - EXPIRY_MARGIN_S):
             self._issue()
@@ -246,6 +246,7 @@ class KisBroker:
             (응답 본문, 응답 머리).
 
         Raises:
+            BrokerAuthError: 토큰 발급이 실패하거나, 한 번 다시 받은 토큰도 거절될 때.
             BrokerError: 응답이 200 이 아니거나 ``rt_cd`` 가 ``"0"`` 이 아닐 때.
         """
         refreshed = False
@@ -262,6 +263,8 @@ class KisBroker:
                 self.http.reissues += 1
                 self._token = None
                 continue
+            if status in (401, 403) or code in TOKEN_ERRORS:     # 다시 받은 토큰도 거절 — 다음 종목도 같다
+                raise BrokerAuthError(NAME, FLOW_TR, code or status, self.http.masked(data.get("msg1", "")))
             if status != 200 or str(data.get("rt_cd", "")) != "0":
                 raise BrokerError(NAME, FLOW_TR, code or status, self.http.masked(data.get("msg1", "")))
             return data, rh

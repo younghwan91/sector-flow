@@ -84,6 +84,11 @@ def test_busy_guard_and_forbidden_path_stop_before_anything_is_sent_or_counted()
     ("GET", "/s/00/59/daily", False),          # 두 마디
     ("GET", "/s/005930/daily/x", False),
     ("GET", "/s/%2F/daily", False),
+    ("GET", "/s/../daily", False),             # 한 단계 위로 — 한 마디가 아니다(AUDIT L-11)
+    ("GET", "/s/./daily", False),
+    ("GET", "/s/a..b/daily", False),           # 점·하이픈은 영숫자 사이에만
+    ("GET", "/s/-x/daily", False),
+    ("GET", "/s/x./daily", False),
     ("POST", "/s/005930/daily", False),        # 메서드가 다르다
     ("GET", "/v1.0/005930", True),
     ("GET", "/v1X0/005930", False),            # 틀의 '.' 은 글자 그대로다

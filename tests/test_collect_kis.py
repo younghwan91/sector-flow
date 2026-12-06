@@ -19,7 +19,7 @@ from sectorflow.collect import run as R
 from sectorflow.collect import write
 from sectorflow.collect.brokers import BROKERS, CAPABILITIES, Settings
 from sectorflow.collect.brokers import kis as KIS
-from sectorflow.collect.brokers.http import ForbiddenPath, HttpSession
+from sectorflow.collect.brokers.http import BrokerAuthError, ForbiddenPath, HttpSession
 from sectorflow.collect.kiwoom import CallBudgetExceeded
 from tests.test_collect_daily import CAL, kst
 
@@ -255,6 +255,45 @@ def test_kis_needs_a_stored_listing_and_has_no_universe(tmp_path, monkeypatch):
         R.main(["backfill", "--db", str(tmp_path / "e.db"), "--broker", "kis"])
 
 
+class NoToken(FakeKis):
+    """토큰 발급을 늘 거절하는 가짜(키 오타·만료 키) — 수급 TR 까지 오면 안 된다."""
+
+    def __call__(self, method, url, headers, body, timeout):
+        path = url.split(":9443", 1)[1]
+        self.seen.append((method, path, dict(headers), dict(body)))
+        if path == KIS.TOKEN_PATH:
+            self.tokens += 1
+            return 403, {}, {"error_code": "EGW00103", "error_description": "유효하지 않은 AppKey 입니다."}
+        raise AssertionError("토큰 없이 수급 TR 을 불렀다")
+
+
+def test_a_refused_token_stops_backfill_at_the_first_stock(tmp_path, monkeypatch, capsys):
+    """목록 API 가 없어 첫 발급이 종목 고리 안에서 난다 — 종목 실패로 넘기면 종목마다 발급을 다시 요청한다(#124)."""
+    db = tmp_path / "k.db"
+    _seed_listing(db)                                                 # 세 종목
+    fake = NoToken(TRUTH)
+    _patch(monkeypatch, fake)
+    assert R.main(["backfill", "--db", str(db), "--broker", "kis", "--map-only", "--days", "30"]) == 1
+    assert fake.tokens == 1 and fake.flows() == [], "종목마다 토큰을 다시 요청했다"
+    ok, failed = sqlite3.connect(db).execute("SELECT ok, failed FROM collect_runs").fetchone()
+    assert ok == 0 and json.loads(failed) == [], "종목 실패로 적지 않고 실행을 멈춘다"
+    err = capsys.readouterr().err
+    assert "EGW00103" in err and "--env-file" in err
+
+
+def test_a_refused_token_stops_daily_at_the_first_stock(tmp_path, monkeypatch):
+    db = tmp_path / "k.db"
+    _seed_listing(db)
+    _patch(monkeypatch, FakeKis(TRUTH))
+    assert R.main(["backfill", "--db", str(db), "--broker", "kis", "--map-only", "--codes", "000120",
+                   "--days", "10"]) == 0
+    nxt = CAL.trading_days("2026-11-21", "2026-11-30")[0][0]
+    fake = NoToken(CAL.trading_days("2026-01-02", nxt)[0])
+    _patch(monkeypatch, fake, now=f"{nxt} 21:00")
+    assert R.main(["daily", "--db", str(db), "--broker", "kis", "--map-only"]) == 1   # 대상 둘(000120·044490)
+    assert fake.tokens == 1 and fake.flows() == []
+
+
 def test_sectors_add_missing_builds_a_listing_from_a_krx_download(tmp_path):
     csv = tmp_path / "krx.csv"
     csv.write_bytes(("종목코드,종목명,시장구분,업종명\n000120,CJ대한통운,KOSPI,운수창고업\n044490,태웅로직스,KOSDAQ,운송\n"
@@ -284,7 +323,7 @@ def test_a_token_rejected_twice_stops_instead_of_looping():
             return super().__call__(method, url, headers, body, timeout)
     fake = Always(TRUTH)
     b = _broker(fake)
-    with pytest.raises(Exception, match="EGW00123"):
+    with pytest.raises(BrokerAuthError, match="EGW00123"):     # 다시 받은 토큰도 거절 — 종목 실패가 아니라 실행을 멈춘다
         b.investor_daily("000120", "2026-11-20", "2026-11-20", days=1)
     assert b.reissues == 1 and fake.tokens == 2 and len(fake.flows()) == 2
 

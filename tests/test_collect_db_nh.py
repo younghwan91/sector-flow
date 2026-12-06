@@ -8,6 +8,7 @@ NH 의 빈 응답 블록은 메시지를 싣고 실패.
 
 from __future__ import annotations
 
+import json
 import sqlite3
 
 import pytest
@@ -175,3 +176,44 @@ def test_backfill_leaves_unsupplied_actors_null(tmp_path, monkeypatch, name, fak
         "SELECT " + ", ".join(f"count({c})" for c in INVESTOR_COLUMNS) + " FROM supply_demand").fetchone()))
     assert {c: n for c, n in counts.items() if n} == {c: 20 for c in THREE}
     assert con.execute("SELECT DISTINCT source FROM supply_demand").fetchall() == [(name,)]
+
+
+class NhRefuses(FakeNh):
+    """NH 가 토큰 발급(``token``)이나, 받은 토큰으로 부른 조회(``flow``)를 늘 401 로 거절한다."""
+
+    def __init__(self, days, refuse):
+        super().__init__(days)
+        self.refuse = refuse
+
+    def __call__(self, method, url, headers, body, timeout):
+        path = url.split(":8443", 1)[1]
+        if path == NH.TOKEN_PATH and self.refuse == "token":
+            self.seen.append((path, dict(headers), body))
+            return 401, {}, {"rsp_cd": "IGW00103", "rsp_msg": "허용되지 않은 앱키입니다."}
+        if path == NH.FLOW_PATH and self.refuse == "flow":
+            self.seen.append((path, dict(headers), body))
+            return 401, {}, {"rsp_cd": "IGW00121", "rsp_msg": "유효하지 않은 토큰입니다."}
+        return super().__call__(method, url, headers, body, timeout)
+
+    def tokens(self):
+        return [s for s in self.seen if s[0] == NH.TOKEN_PATH]
+
+
+@pytest.mark.parametrize("refuse, tokens, flows", [("token", 1, 0), ("flow", 2, 2)])
+def test_refused_auth_stops_the_nh_backfill_at_the_first_stock(tmp_path, monkeypatch, refuse, tokens, flows):
+    """NH 는 목록 API 가 없어 발급이 종목 고리 안에서 난다. 종목 실패로 넘기면 종목마다 발급을 다시 요청하고, NH 는 발급마다
+    보안 알림을 보낼 수 있다(#124). 받은 토큰이 한 번 다시 받아도 거절되면 그것도 키·권한 문제라 멈춘다."""
+    db = tmp_path / "nh.db"
+    con = write.open_db(db)
+    write.upsert_stocks(con, [{"code": c, "name": n, "market": "거래소", "sector": "운송/창고", "kind": "A",
+                               "sector_source": "kiwoom"} for c, n in (("000120", "CJ대한통운"), ("044490", "태웅로직스"),
+                                                                       ("002320", "한진"))])
+    con.commit()
+    con.close()
+    fake = NhRefuses(TRUTH, refuse)
+    monkeypatch.setitem(BROKERS, "nh", lambda s: _nh(fake))
+    monkeypatch.setattr(R, "_now_kst", lambda: kst("2026-11-20 21:00"))
+    assert R.main(["backfill", "--db", str(db), "--broker", "nh", "--map-only", "--days", "20"]) == 1
+    assert (len(fake.tokens()), len(fake.flows())) == (tokens, flows), "종목마다 토큰을 다시 요청했다"
+    ok, failed = sqlite3.connect(db).execute("SELECT ok, failed FROM collect_runs").fetchone()
+    assert ok == 0 and json.loads(failed) == []

@@ -125,7 +125,8 @@ def test_pages_back_with_next_until_and_joins_raw_closes():
 def test_symbol_slot_is_allowed_but_orders_are_not():
     fake = FakeToss(TRUTH)
     http = _broker(fake).http
-    for bad in ("/api/v1/orders", "/api/v1/stocks/000120/investor-trading/x", "/api/v1/stocks/a/b/investor-trading"):
+    for bad in ("/api/v1/orders", "/api/v1/stocks/000120/investor-trading/x", "/api/v1/stocks/a/b/investor-trading",
+                "/api/v1/stocks/../investor-trading", "/api/v1/stocks/./investor-trading"):
         with pytest.raises(ForbiddenPath):
             http.send("GET", bad, {}, {}, what="x")
     assert fake.seen == []
