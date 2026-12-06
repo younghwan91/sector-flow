@@ -87,7 +87,7 @@ sh = q(
     (codes, a.asof),
 )
 if a.exclude_shares:
-    ex = pd.DataFrame([(r[0], r[1]) for r in json.load(open(a.exclude_shares))], columns=["code", "d"])
+    ex = pd.DataFrame([(r[0], r[1]) for r in json.load(open(a.exclude_shares, encoding="utf-8"))], columns=["code", "d"])
     ex["x"] = 1
     sh["d"] = sh.date.astype(str)
     sh = sh.merge(ex, on=["code", "d"], how="left")
@@ -227,5 +227,5 @@ for m in markets:
         out["ret"][m][s] = ret.tolist()
         out["retw"][m][s] = rw.tolist()
 outp = a.out if os.path.isabs(a.out) else os.path.join(OUT, a.out)
-json.dump(out, open(outp, "w"), ensure_ascii=False)
+json.dump(out, open(outp, "w", encoding="utf-8"), ensure_ascii=False)
 print("wrote", outp, len(dates), d0, d1)

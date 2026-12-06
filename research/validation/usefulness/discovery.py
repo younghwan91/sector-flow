@@ -33,7 +33,7 @@ for ind, h in CELLS:
     print(f"{ind} h{h}: IC {st['mean']:+.4f} t {st['t']:+.2f} n {st['n']} halves {a.mean():+.4f}/{b.mean():+.4f} pass {passed}")
 m = sum(r["pass"] for r in res.values())
 out = {"prereg": "b702dc4", "period": f"asof <= {DISC_END}", "m_passed": m, "cells": res}
-with open(os.path.join(WORK, "discovery.json"), "w") as f:
+with open(os.path.join(WORK, "discovery.json"), "w", encoding="utf-8") as f:
     json.dump(out, f, ensure_ascii=False, indent=1)
 pd.DataFrame(series).to_csv(os.path.join(WORK, "discovery_ic_series.csv"))
 print("m =", m, "written discovery.json")

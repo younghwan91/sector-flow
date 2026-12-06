@@ -15,13 +15,13 @@ R = reports_dir()
 P = lambda f: os.path.join(OUT, f)  # noqa: E731
 out = {}
 for d in ["2026-09-15", "2026-10-15", "2026-11-02", "2026-11-06"]:
-    D = json.load(open(R / d / "payload.json"))["dates"]
+    D = json.load(open(R / d / "payload.json", encoding="utf-8"))["dates"]
     if d == "2026-11-06":
-        pm = json.load(open(P("bad_1106_v2.json")))
+        pm = json.load(open(P("bad_1106_v2.json"), encoding="utf-8"))
         px = pm
     else:
-        pm = json.load(open(P(f"bad_{d}_pm.json")))
-        px = json.load(open(P(f"bad_{d}_pmx.json")))
+        pm = json.load(open(P(f"bad_{d}_pm.json"), encoding="utf-8"))
+        px = json.load(open(P(f"bad_{d}_pmx.json"), encoding="utf-8"))
 
     def key(r):
         return (r[0], r[1], r[2], r[3], r[4])
@@ -54,4 +54,4 @@ for d in ["2026-09-15", "2026-10-15", "2026-11-02", "2026-11-06"]:
                 ).most_common(6),
             )
     out[d] = {"counts": dict(c), "worst": worst}
-json.dump(out, open(P("classification.json"), "w"), ensure_ascii=False, indent=1, default=str)
+json.dump(out, open(P("classification.json"), "w", encoding="utf-8"), ensure_ascii=False, indent=1, default=str)

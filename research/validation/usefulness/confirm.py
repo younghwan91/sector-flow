@@ -16,7 +16,7 @@ from iclib import (CELLS, CONF_START, DISC_END, SECTOR_IND, nw, sector_frame, se
 
 WORK = out_dir(__file__)
 COST = 0.30
-disc = json.load(open(os.path.join(WORK, "discovery.json")))
+disc = json.load(open(os.path.join(WORK, "discovery.json"), encoding="utf-8"))
 S = pd.read_csv(os.path.join(WORK, "sector.csv.gz"))
 K = pd.read_csv(os.path.join(WORK, "stock.csv.gz"), dtype={"code": str})
 m = disc["m_passed"]
@@ -46,7 +46,7 @@ for ind, h in CELLS:
                     "p_one_sided_t": float(tdist.sf(z, st["n"] - 1)), "bonf_alpha": 0.05 / m,
                     "confirmed": bool(norm.sf(z) < 0.05 / m)})
     conf[c] = rec
-json.dump({"m": m, "cells": conf}, open(os.path.join(WORK, "confirmation.json"), "w"), ensure_ascii=False, indent=1)
+json.dump({"m": m, "cells": conf}, open(os.path.join(WORK, "confirmation.json"), "w", encoding="utf-8"), ensure_ascii=False, indent=1)
 
 # ---- descriptive: spreads (all 12 cells, both periods) ----
 def sector_spread(ind, h):

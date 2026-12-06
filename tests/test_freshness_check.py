@@ -453,7 +453,7 @@ def test_cron_path_does_not_count_a_webhook_alert_sh_cannot_see(repo, hook, wher
     if where == "export":
         _qa_env(repo, f"export ALERT_WEBHOOK_URL={url}\n")
     else:
-        with open(repo / ".env", "a") as f:
+        with open(repo / ".env", "a", encoding="utf-8") as f:
             f.write(f"ALERT_WEBHOOK_URL={url}\n")
     p = _run(repo)
     assert p.returncode == 75, p.stdout + p.stderr

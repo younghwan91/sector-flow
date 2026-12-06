@@ -21,7 +21,7 @@ def q(s, p=None):
     return pd.read_sql(s, c, params=p)
 
 
-P = json.load(open(SRC))
+P = json.load(open(SRC, encoding="utf-8"))
 D = P["dates"]
 SECT = "coalesce(nullif(s.sector,''),'(미분류)')"
 ACT = {
@@ -113,4 +113,4 @@ for kind, m, s, f, d in cells:
     cell.update(payload_value=pub, my_value=round(val, 4), abs_diff=round(abs(val - pub), 4))
     out["cells"].append(cell)
     print(kind, m, s, f, d, "pub", pub, "mine", round(val, 4), "n", len(cell["rows"]))
-json.dump(out, open(os.path.join(OUT, "sample_15cells.json"), "w"), ensure_ascii=False, indent=1, default=str)
+json.dump(out, open(os.path.join(OUT, "sample_15cells.json"), "w", encoding="utf-8"), ensure_ascii=False, indent=1, default=str)

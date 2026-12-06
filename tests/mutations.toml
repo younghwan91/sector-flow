@@ -82,6 +82,16 @@ replace = """    if k == -1:
         return True"""
 
 [[mutation]]
+id = "ledger-ssh-zombie"
+why = "원장도 getch 의 ERR(-1) 을 흘려보내면 끊긴 세션마다 100% CPU 좀비가 쌓인다(flow_app 과 같은 골격)"
+guards = ["tests/test_tui_smoke.py::test_ledger_exits_when_the_terminal_disappears"]
+file = "src/sectorflow/tui/ledger_app.py"
+find = """        if ch == -1:
+            return"""
+replace = """        if ch == -1:
+            continue"""
+
+[[mutation]]
 id = "esc-quits"
 why = "ESC 가 종료면 느린 SSH 에서 ↓ 를 눌렀을 뿐인데 앱이 끝난다(방향키가 쪼개져 온다)"
 guards = ["tests/test_tui_smoke.py::test_lone_escape_does_not_quit_the_main_screen"]

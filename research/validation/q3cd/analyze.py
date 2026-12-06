@@ -162,7 +162,7 @@ for h in (5, 20):
 summ = pd.DataFrame(summ)
 summ.to_csv(os.path.join(OUT, "q3d_ic_summary.csv"), index=False)
 pd.concat(perdate_all).to_csv(os.path.join(OUT, "q3d_ic_perdate.csv"), index=False)
-with open(os.path.join(OUT, "q3d_null_dists.json"), "w") as f:
+with open(os.path.join(OUT, "q3d_null_dists.json"), "w", encoding="utf-8") as f:
     json.dump(nulls, f)
 
 pd.set_option("display.width", 250)

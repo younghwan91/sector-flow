@@ -13,8 +13,8 @@ from vcommon import out_dir  # noqa: E402
 
 OUT = out_dir(__file__)
 rel = lambda p: p if os.path.isabs(p) else os.path.join(OUT, p)  # noqa: E731
-pub = json.load(open(sys.argv[1]))
-me = json.load(open(rel(sys.argv[2])))
+pub = json.load(open(sys.argv[1], encoding="utf-8"))
+me = json.load(open(rel(sys.argv[2]), encoding="utf-8"))
 TOL = {"amt": 0.1 + 1e-9, "ret": 0.001 + 1e-9}
 assert pub["dates"] == me["dates"], "dates differ"
 D = pub["dates"]
@@ -84,4 +84,4 @@ print("bad by date", bydate.most_common(12))
 bad.sort(key=lambda b: -abs(b[7]))
 for b in bad[:25]:
     print(b)
-json.dump(bad, open(rel(sys.argv[3]), "w"), ensure_ascii=False, default=str)
+json.dump(bad, open(rel(sys.argv[3]), "w", encoding="utf-8"), ensure_ascii=False, default=str)
