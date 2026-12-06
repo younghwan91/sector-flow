@@ -15284,3 +15284,267 @@ guards = ["tests/test_ci_workflow.py::test_identity_check_flags_owner_leaks_but_
 file = ".github/workflows/commit-identity.yml"
 find = '              if ! echo "$OWNERS" | grep -Fxq "$name"; then'
 replace = '              if false; then'
+
+[[mutation]]
+id = "edge-josa-unreadable-word-gets-a-coda"
+why = "읽을 글자가 없는 말(빈 글·기호뿐)에 받침 있는 쪽을 붙이면 '—은'·'()으로' 가 헤드라인에 나간다"
+guards = ["tests/test_edge_josa.py::test_unreadable_word_takes_the_coda_less_form"]
+file = "src/sectorflow/josa.py"
+find = "    return None"
+replace = "    return \"o\""
+
+[[mutation]]
+id = "edge-josa-ascii-symbol-read-as-a-letter"
+why = "끝의 공백·마침표·괄호를 영문 글자처럼 읽으면 앞말의 받침을 못 보고 '기관 가'·'개인)는' 이 된다"
+guards = ["tests/test_edge_josa.py::test_trailing_spaces_and_punctuation_are_skipped"]
+file = "src/sectorflow/josa.py"
+find = "        if ch.isascii() and ch.isalpha():"
+replace = "        if ch.isascii():"
+
+[[mutation]]
+id = "edge-josa-last-hangul-syllable-dropped"
+why = "한글 음절 범위의 끝(힣)을 빼면 그 글자를 읽을 글자 없음으로 보고 받침 없는 쪽을 붙인다"
+guards = ["tests/test_edge_josa.py::test_hangul_block_edges"]
+file = "src/sectorflow/josa.py"
+find = "        if \"가\" <= ch <= \"힣\":"
+replace = "        if \"가\" <= ch < \"힣\":"
+
+[[mutation]]
+id = "edge-josa-zero-read-without-coda"
+why = "0(영)을 받침 없음으로 읽으면 '10로'·'0로' 가 된다 — 창 길이·순위가 0 으로 끝난다"
+guards = ["tests/test_edge_josa.py::test_digit_readings_for_euro"]
+file = "src/sectorflow/josa.py"
+find = "_DIGIT = {\"0\": \"o\","
+replace = "_DIGIT = {\"0\": \"\","
+
+[[mutation]]
+id = "edge-override-fingerprint-depends-on-dict-order"
+why = "지문이 넣은 순서를 따르면 같은 표로 센 두 리포트가 다른 지문을 받아 직전 대비·잠정→확정 비교가 괜히 꺼진다"
+guards = ["tests/test_edge_sector_override.py::test_fingerprint_ignores_insertion_order_and_is_12_hex"]
+file = "src/sectorflow/sector_override.py"
+find = "f\"{c}={s}\" for c, s in sorted(applied.items())"
+replace = "f\"{c}={s}\" for c, s in applied.items()"
+
+[[mutation]]
+id = "edge-override-fingerprint-ignores-the-label"
+why = "지문이 코드만 보면 덮는 섹터 이름이 바뀌어도 지문이 같아 다른 라벨로 센 숫자를 나란히 비교한다"
+guards = ["tests/test_edge_sector_override.py::test_fingerprint_changes_when_a_label_or_code_changes"]
+file = "src/sectorflow/sector_override.py"
+find = "f\"{c}={s}\" for c, s in sorted(applied.items())"
+replace = "f\"{c}\" for c, s in sorted(applied.items())"
+
+[[mutation]]
+id = "edge-override-empty-fingerprint-hashes-nothing"
+why = "덮은 것이 없을 때 'none' 대신 빈 글의 해시를 내면 옛 리포트('none')와 지문이 갈려 비교가 꺼진다"
+guards = ["tests/test_edge_sector_override.py::test_fingerprint_of_nothing_applied_is_none"]
+file = "src/sectorflow/sector_override.py"
+find = "[:12] if applied else \"none\""
+replace = "[:12] if applied is not None else \"none\""
+
+[[mutation]]
+id = "edge-override-sql-empty-table-builds-bad-case"
+why = "표가 비었을 때도 CASE 를 지으면 WHEN 없는 CASE 라 검증기 F 층 SQL 이 문법 오류로 죽는다"
+guards = ["tests/test_edge_sector_override.py::test_sector_sql_without_overrides_is_plain_coalesce"]
+file = "src/sectorflow/sector_override.py"
+find = "    if not SECTOR_OVERRIDE:\n        return base\n"
+replace = ""
+
+[[mutation]]
+id = "edge-busy-window-end-inclusive"
+why = "창 끝을 포함하면 설정의 '미포함' 약속이 깨져 07:45 정각 요청까지 막힌다 — 끝·시작 경계가 한 분씩 밀린다"
+guards = ["tests/test_edge_busy.py::test_start_is_inclusive_and_end_exclusive"]
+file = "src/sectorflow/collect/busy.py"
+find = "self.start <= m < self.end"
+replace = "self.start <= m <= self.end"
+
+[[mutation]]
+id = "edge-busy-rejects-24-00"
+why = "24:00 을 시각이 아니라고 거절하면 '자정까지' 창을 적을 수 없어 23:59 로 적고 마지막 1분이 빈다"
+guards = ["tests/test_edge_busy.py::test_end_of_day_24_00_is_allowed_but_not_past_it"]
+file = "src/sectorflow/collect/busy.py"
+find = "    if not 0 <= v <= 24 * 60:"
+replace = "    if not 0 <= v < 24 * 60:"
+
+[[mutation]]
+id = "edge-busy-accepts-empty-or-zero-windows"
+why = "요일 없는 창·길이 0 창을 받아들이면 설정 실수가 조용히 '창 없음' 이 되어 운영 창 안에서 키움을 부른다"
+guards = ["tests/test_edge_busy.py::test_malformed_windows_are_rejected"]
+file = "src/sectorflow/collect/busy.py"
+find = "        if not days or start >= end:"
+replace = "        if start > end:"
+
+[[mutation]]
+id = "edge-busy-ignores-timezone"
+why = "시간대가 있는 시각을 KST 로 바꾸지 않으면 UTC 서버의 시계로 창을 재 9시간 어긋난다(요일까지 틀린다)"
+guards = ["tests/test_edge_busy.py::test_aware_times_are_converted_to_kst_and_naive_times_taken_as_kst"]
+file = "src/sectorflow/collect/busy.py"
+find = "        now = now.astimezone(KST) if now.tzinfo else now"
+replace = "        now = now"
+
+[[mutation]]
+id = "edge-busy-missing-file-means-no-windows"
+why = "--busy-file 경로가 틀렸을 때 빈 목록으로 넘기면 창이 없는 줄 알고 운영 수집기와 같은 키로 로그인한다(8005)"
+guards = ["tests/test_edge_busy.py::test_missing_or_broken_file_fails_loudly_and_empty_file_means_no_windows"]
+file = "src/sectorflow/collect/busy.py"
+find = "    if not path:\n        return []"
+replace = "    if not path or not Path(path).exists():\n        return []"
+
+[[mutation]]
+id = "edge-busy-guard-reads-clock-once"
+why = "시계를 검사를 만들 때 한 번만 읽으면 긴 백필이 창 안으로 걸어 들어가도 계속 부른다 — 옛 판의 결함"
+guards = ["tests/test_edge_busy.py::test_guard_reads_the_clock_before_every_request"]
+file = "src/sectorflow/collect/busy.py"
+find = "    def guard() -> None:\n        t = now()"
+replace = "    t0 = now()\n\n    def guard() -> None:\n        t = t0"
+
+[[mutation]]
+id = "edge-http-constant-backoff"
+why = "백오프가 늘지 않으면 속도 제한에 걸린 증권사를 같은 간격으로 두드려 재시도가 다 같은 창 안에서 끝난다"
+guards = ["tests/test_edge_http.py::test_rate_limited_replies_retry_with_linear_backoff_then_give_up"]
+file = "src/sectorflow/collect/brokers/http.py"
+find = "self._sleep(self.backoff * attempt)"
+replace = "self._sleep(self.backoff)"
+
+[[mutation]]
+id = "edge-http-one-retry-too-many"
+why = "재시도 상한이 하나 밀리면 max_retries=0(재시도 끔)도 한 번 더 보낸다 — 호출 예산을 몰래 쓴다"
+guards = ["tests/test_edge_http.py::test_retry_stops_at_the_first_good_reply_and_zero_retries_means_one_send"]
+file = "src/sectorflow/collect/brokers/http.py"
+find = "rate_limited(status, data) and attempt < self.max_retries"
+replace = "rate_limited(status, data) and attempt <= self.max_retries"
+
+[[mutation]]
+id = "edge-http-budget-off-by-one"
+why = "호출 상한 비교가 하나 밀리면 --max-calls N 이 N+1 번 부른다 — 재시도가 예산을 넘겨 쓴다"
+guards = ["tests/test_edge_http.py::test_retries_spend_the_call_budget"]
+file = "src/sectorflow/collect/brokers/http.py"
+find = "self.total_calls >= self.max_calls"
+replace = "self.total_calls > self.max_calls"
+
+[[mutation]]
+id = "edge-http-busy-guard-not-called"
+why = "운영 창 검사를 넘기면 같은 앱키를 쓰는 프로그램이 도는 시간에 요청을 보낸다"
+guards = ["tests/test_edge_http.py::test_busy_guard_and_forbidden_path_stop_before_anything_is_sent_or_counted"]
+file = "src/sectorflow/collect/brokers/http.py"
+find = "            self._guard()"
+replace = "            pass"
+
+[[mutation]]
+id = "edge-http-slot-matches-any-path"
+why = "자리표시가 아무 글이나(/ 포함) 받으면 허용 경로 /s/{symbol}/daily 아래로 다른 경로를 이어 붙여 부를 수 있다"
+guards = ["tests/test_edge_http.py::test_path_allowed_fills_a_slot_with_exactly_one_segment"]
+file = "src/sectorflow/collect/brokers/http.py"
+find = "\"[A-Za-z0-9.-]+\".join(re.escape(p) for p in parts)"
+replace = "\".+\".join(re.escape(p) for p in parts)"
+
+[[mutation]]
+id = "edge-http-template-dot-unescaped"
+why = "허용 경로 틀을 정규식으로 그대로 쓰면 '.' 이 아무 글자나 받아 /v1X0/... 같은 목록 밖 경로가 통과한다"
+guards = ["tests/test_edge_http.py::test_path_allowed_fills_a_slot_with_exactly_one_segment"]
+file = "src/sectorflow/collect/brokers/http.py"
+find = "\"[A-Za-z0-9.-]+\".join(re.escape(p) for p in parts)"
+replace = "\"[A-Za-z0-9.-]+\".join(p for p in parts)"
+
+[[mutation]]
+id = "edge-http-timeout-not-passed"
+why = "세션의 timeout 을 전송에 넘기지 않으면 어댑터가 정한 시간 제한이 무시되고 늘 기본값으로 기다린다"
+guards = ["tests/test_edge_http.py::test_session_timeout_reaches_the_transport"]
+file = "src/sectorflow/collect/brokers/http.py"
+find = "self._transport(method, self.base_url + path, headers, body, self.timeout)"
+replace = "self._transport(method, self.base_url + path, headers, body, 30.0)"
+
+[[mutation]]
+id = "edge-http-window-limit-off-by-one"
+why = "(횟수, 창) 상한 비교가 하나 밀리면 창 안에 N+1 번 보내 증권사의 초당 상한을 넘긴다"
+guards = ["tests/test_edge_http.py::test_window_limit_waits_for_the_oldest_send_and_announces_long_waits"]
+file = "src/sectorflow/collect/brokers/http.py"
+find = "            if len(self._sent) >= n:"
+replace = "            if len(self._sent) > n:"
+
+[[mutation]]
+id = "edge-http-list-body-returned-raw"
+why = "JSON 배열 응답을 그대로 돌려주면 어댑터의 data.get(...) 이 AttributeError 로 죽는다 — 늘 사전이어야 한다"
+guards = ["tests/test_edge_http.py::test_urllib_transport_never_raises_on_odd_bodies"]
+file = "src/sectorflow/collect/brokers/http.py"
+find = "parsed if isinstance(parsed, dict) else {\"_list\": parsed}"
+replace = "parsed"
+
+[[mutation]]
+id = "edge-http-error-status-raises"
+why = "4xx/5xx 를 잡지 않으면 HTTPError 가 올라가 어댑터의 rate_limited·토큰 만료 판정이 상태·본문을 못 본다"
+guards = ["tests/test_edge_http.py::test_urllib_transport_returns_http_errors_and_raises_network_failures"]
+file = "src/sectorflow/collect/brokers/http.py"
+find = "    except urllib.error.HTTPError as e:"
+replace = "    except ValueError as e:"
+
+[[mutation]]
+id = "edge-write-postgresql-slips-through"
+why = "postgres:// 만 거절하면 postgresql:// DSN 으로 BYO 수집기가 읽기 전용 kr_quant 에 쓰러 간다"
+guards = ["tests/test_edge_write.py::test_open_db_refuses_both_postgres_prefixes_before_connecting"]
+file = "src/sectorflow/collect/write.py"
+find = "    if p.startswith((\"postgres://\", \"postgresql://\")):"
+replace = "    if p.startswith(\"postgres://\"):"
+
+[[mutation]]
+id = "edge-write-schema-version-downgraded"
+why = "판 번호가 다르면 무조건 덮으면 새 판이 쓴 파일을 옛 판이 열 때 판을 낮춰 다음 새 판이 마이그레이션을 다시 돈다"
+guards = ["tests/test_edge_write.py::test_open_db_never_lowers_a_newer_schema_version"]
+file = "src/sectorflow/collect/write.py"
+find = "    if ver < SCHEMA_VERSION:"
+replace = "    if ver != SCHEMA_VERSION:"
+
+[[mutation]]
+id = "edge-write-csv-import-blanks-sectors"
+why = "사용자 표의 빈 칸까지 적용하면 받아 둔 섹터를 빈 글로 지우고 csv 출처로 잠가 증권사 목록도 못 채운다"
+guards = ["tests/test_edge_write.py::test_import_sectors_skips_blank_sectors_and_lists_unknown_codes_sorted"]
+file = "src/sectorflow/collect/write.py"
+find = "for code, sec in table.items() if code in have and sec]"
+replace = "for code, sec in table.items() if code in have]"
+
+[[mutation]]
+id = "edge-write-adjusted-keeps-empty-close"
+why = "종가가 없는(0·None) 행을 거르지 않으면 float(None) 으로 응답 하나가 통째로 죽거나 0 종가가 수익률을 깬다"
+guards = ["tests/test_edge_write.py::test_adjusted_and_raw_skip_rows_without_a_close"]
+file = "src/sectorflow/collect/write.py"
+find = "float(r[5])) for r in rows if r[5]]"
+replace = "float(r[5])) for r in rows]"
+
+[[mutation]]
+id = "edge-write-sector-chunk-drops-a-code"
+why = "500개 묶음의 조각이 하나 짧으면 묶음마다 끝 종목의 저장된 섹터를 못 읽어 키움 업종이 지워진다"
+guards = ["tests/test_edge_write.py::test_stored_sectors_reads_across_the_500_code_chunk_boundary"]
+file = "src/sectorflow/collect/write.py"
+find = "        part = codes[k:k + 500]"
+replace = "        part = codes[k:k + 499]"
+
+[[mutation]]
+id = "edge-write-finish-run-clears-asof"
+why = "끝낼 때 asof 를 주지 않으면 시작 때 적은 기준일이 NULL 로 지워져 실행 원장의 확정 판정 근거가 빈다"
+guards = ["tests/test_edge_write.py::test_finish_run_keeps_the_start_asof_and_writes_empty_notes"]
+file = "src/sectorflow/collect/write.py"
+find = "\"asof=COALESCE(?, asof), notes=? WHERE run_id=?\""
+replace = "\"asof=?, notes=? WHERE run_id=?\""
+
+[[mutation]]
+id = "edge-krx-range-excludes-end"
+why = "구간 끝을 빼면 하루짜리 구간이 빈 목록이 되어 SLO 분모·수집 대상 날짜에서 마지막 거래일이 빠진다"
+guards = ["tests/test_edge_krx_calendar.py::test_trading_days_on_degenerate_ranges"]
+file = "scripts/krx_calendar.py"
+find = "    while d <= last:"
+replace = "    while d < last:"
+
+[[mutation]]
+id = "edge-krx-saturday-is-trading"
+why = "토요일을 거래일로 보면 앞 거래일이 해 넘김·연말 휴장 앞에서 토요일로 떨어진다"
+guards = ["tests/test_edge_krx_calendar.py::test_prev_trading_day_crosses_the_year_and_both_year_end_closures"]
+file = "scripts/krx_calendar.py"
+find = "    if d.weekday() >= 5:"
+replace = "    if d.weekday() >= 6:"
+
+[[mutation]]
+id = "edge-krx-day-coerced-through-str"
+why = "날을 str 로 바꿔 읽으면 정수 20261106 같은 틀린 형이 조용히 날짜로 읽힌다 — 형 오류가 사라진다"
+guards = ["tests/test_edge_krx_calendar.py::test_date_objects_and_strings_agree_and_bad_input_raises"]
+file = "scripts/krx_calendar.py"
+find = "    return day if isinstance(day, date) else date.fromisoformat(day)"
+replace = "    return date.fromisoformat(str(day))"

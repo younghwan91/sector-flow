@@ -95,6 +95,45 @@ BYO 수집기 코드는 `src/sectorflow/collect/`(`sector-flow-collect`) 에 있
 | [운영 런북](docs/runbook.md) | 알림 문구별 원인과 할 일 |
 | [BYO](docs/byo/) | 증권사 키 수집기 안내·증권사 비교·실측 |
 | [변경 기록](CHANGELOG.md) | 판마다 바뀐 것 |
+| [구조](ARCHITECTURE.md) | 데이터 흐름, 모듈 의존성, 외부 API·DB·파일·환경변수 명세 |
+
+## 디렉토리
+
+```text
+src/sectorflow/      패키지 — 화면(tui/), BYO 수집기(collect/), 지도·요약·저장소
+scripts/             배치 입구 daily_report.sh, 생성기(sector_flow.py · sector_numbers.py), 검증, 웹 서버
+scripts/templates/   웹 페이지 틀
+tests/               단위·통합 시험과 변이 선언(mutations.toml)
+docs/                가이드 · 수식 정본 · 런북 · 검증 기록 · BYO 안내
+deploy/              크론 정본
+site/                공개 랜딩(합성 데모로 짓는다)
+research/            검증 연구 재현 스크립트
+```
+
+## 개발 환경
+
+```bash
+git clone https://github.com/younghwan91/sector-flow && cd sector-flow
+uv sync --extra dev                         # 시험·린트 도구까지
+uv run --extra dev pytest -q                # DB·네트워크 없이 돈다
+uv run --extra dev ruff check src/ tests/ scripts/ research/
+KR_QUANT_FORCE=1 scripts/daily_report.sh    # 리포트 다시 만들기 — KR_QUANT_DB 가 있어야 합니다
+```
+
+## 설정
+
+| 환경변수 | 기본 | 뜻 |
+|---|---|---|
+| `KR_QUANT_DB` | 없음 | 리포트 원천 DB — `postgresql://…` 또는 sqlite 경로(읽기만 합니다) |
+| `KR_QUANT_REPORTS` | `reports/` | 리포트 폴더의 루트 |
+| `KR_QUANT_FORCE` | 꺼짐 | `1` 이면 같은 기준일도 다시 짓습니다(완전성 관문은 그대로) |
+| `KR_QUANT_FINAL` | 꺼짐 | `1` 이면 전날을 확정치로 다시 짓습니다 |
+| `KR_QUANT_ASOF` | 없음 | 지난 기준일 재구성(`YYYY-MM-DD`) |
+| `KR_QUANT_DIGEST` | `1` | `0` 이면 다이제스트를 짓지 않습니다 |
+| `KIWOOM_APP_KEY` · `KIWOOM_APP_SECRET` | 없음 | BYO 수집기의 키움 키(다른 증권사는 [증권사 비교](docs/byo/brokers.md)) |
+| `SECTORFLOW_ENV_FILE` | 없음 | 키 파일 경로(`--env-file` 의 기본값) |
+
+전체 목록은 [구조 문서 §4.4](ARCHITECTURE.md#44-환경변수)에 있습니다.
 
 ## 기여
 
