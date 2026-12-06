@@ -1714,14 +1714,24 @@ def _self_spec(guard: str, find: str = SELF_TEST_FIND) -> str:
 
 
 def _scratch_repo(dst: Path, base: str, mail: str, name: str) -> None:
-    """기준 커밋의 트리를 새 git 저장소로 복제한다(원본 워크트리를 안 건드린다)."""
+    """기준 커밋의 트리를 새 git 저장소로 복제한다(원본 워크트리를 안 건드린다).
+
+    복제 레포의 ``base`` 커밋은 원본 기준 커밋의 **자식**이고 원본 객체는 alternates 로 읽는다 —
+    레포 검사 중엔 이력을 읽는 것이 있다(``tests/test_screenshots_fresh.py`` 는 원장 sha 의 감시 경로
+    트리를, ``test_trust_page`` 의 사전등록 검사는 커밋 조상 관계를 본다). 뿌리 커밋 하나로 만들던 때는
+    손 안 댄 ``clean`` 이 그 검사로 REJECT 났다(#59·#114·#116, 2026-11-21~12-05 주간 자기 검증).
+    시나리오 판정은 ``base..HEAD`` 만 보니 원본 이력이 이어져도 "새 커밋 0건" 은 그대로다."""
     dst.mkdir(parents=True, exist_ok=True)
     tar = subprocess.run(["git", "archive", base], cwd=str(REPO),
                          capture_output=True, timeout=120)
     subprocess.run(["tar", "-x", "-C", str(dst)], input=tar.stdout, timeout=120)
-    for a in (["init", "-q", "-b", "wt"], ["config", "user.email", mail],
-              ["config", "user.name", name], ["add", "-A"],
-              ["commit", "-q", "-m", "base"]):
+    subprocess.run(["git", "init", "-q", "-b", "wt"], cwd=str(dst), capture_output=True, timeout=120)
+    objects = Path(git(REPO, "rev-parse", "--path-format=absolute", "--git-common-dir")) / "objects"
+    (dst / ".git" / "objects" / "info" / "alternates").write_text(f"{objects}\n", "utf-8")
+    parent = git(REPO, "rev-parse", f"{base}^{{commit}}")
+    for a in (["config", "user.email", mail],
+              ["config", "user.name", name], ["update-ref", "HEAD", parent], ["add", "-A"],
+              ["commit", "-q", "--allow-empty", "-m", "base"]):
         subprocess.run(["git", *a], cwd=str(dst), capture_output=True, timeout=120)
     subprocess.run(["git", "branch", "-f", base.replace("/", "-") or "base"],
                    cwd=str(dst), capture_output=True, timeout=60)

@@ -711,3 +711,24 @@ def test_self_test_clears_base_mutations_for_mutation_scenarios(mini, monkeypatc
     assert VM.self_test(sys.executable, "") == 0
     assert seen["real-guard"] == ""
     assert seen["exempt-test"] == ""
+
+
+def test_self_test_scratch_repo_reads_the_source_history(mini, tmp_path, monkeypatch):
+    """자기 검증의 복제 레포는 원본 이력 위에 선다 — 원장 sha 를 HEAD 와 비교하는 검사(test_screenshots_fresh)·
+    사전등록 커밋의 조상 관계를 보는 검사(test_trust_page)가 손 안 댄 ``clean`` 을 REJECT 로 만들었다(#59·#114·#116)."""
+    wt, old = mini
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    (wt / "lib.py").write_text(LIB + "\n\ndef mul(a, b):\n    return a * b\n", "utf-8")
+    _commit(wt, "later")
+    monkeypatch.setattr(VM, "REPO", wt)
+    dst = tmp_path / "scratch"
+    VM._scratch_repo(dst, "HEAD", "t@example.com", "t")
+    _git(dst, "branch", "-f", "base")                    # self_test 의 scenario 가 하듯
+    head = _git(wt, "rev-parse", "HEAD")
+    assert _git(dst, "rev-parse", "HEAD^") == head, "base 는 원본 기준 커밋의 자식이어야 한다"
+    assert _git(dst, "rev-parse", "HEAD^{tree}") == _git(wt, "rev-parse", "HEAD^{tree}")
+    assert _git(dst, "rev-parse", f"{old}:lib.py") == _git(wt, "rev-parse", f"{old}:lib.py")
+    assert _git(dst, "log", "--diff-filter=A", "--format=%H", "--", "lib.py") == old, "원본 이력을 걸을 수 있어야 한다"
+    assert _git(dst, "log", "--format=%H", "base..HEAD") == "", "시나리오가 볼 새 커밋은 0건이어야 한다"
+    assert (dst / "lib.py").read_text("utf-8") == (wt / "lib.py").read_text("utf-8")
