@@ -405,9 +405,9 @@ CI(`.github/workflows/`):
 | 워크플로·잡 | 언제 | 하는 일 |
 |---|---|---|
 | `ci.yml` `plan` | push·PR | `scripts/ci_plan.py` 가 문서만인지·파이썬 판·변이 범위를 정한다 |
-| `ci.yml` `test` | PR(문서만이면 pytest 3.13 하나) | ruff, research 컴파일, 3.11 문법, pytest(3.13), 화면 층(데모), 바뀐 줄 커버리지 80%(`scripts/diff_coverage.py`) |
+| `ci.yml` `test` | PR(문서만이면 pytest 3.13 하나) | ruff, mypy, research 컴파일, 3.11 문법, pre-commit 위생 훅, pytest(3.13), 화면 층(데모), 바뀐 줄 커버리지 80%(`scripts/diff_coverage.py`) |
 | `ci.yml` `mutations-pr` | PR(코드) | 직접 건드린 변이만(`--scope direct`) |
-| `ci.yml` `gate` | main push(코드) | 3.11 에서 lint·화면 층·전체 변이를 잡 하나로(기준선이 전체 pytest 를 겸한다) |
+| `ci.yml` `gate` | main push(코드) | 3.11 에서 lint·mypy·화면 층·전체 변이를 잡 하나로(기준선이 전체 pytest 를 겸한다) |
 | `commit-identity.yml` | push·PR | 커밋 신원 허용 목록 |
 | `pages.yml` | main push | 데모 랜딩 짓기 → 공개 표면 검사 → Pages 배포(§2.3) |
 | `harness-selftest.yml` | 주 1회·수동 | `verify_merge.py --self-test`, 웹 스모크(`scripts/web_smoke.py`) |

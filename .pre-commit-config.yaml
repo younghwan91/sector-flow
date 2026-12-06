@@ -1,0 +1,32 @@
+# 검사만 하는 훅 — 파일을 고치는 훅은 두지 않는다. 린트·타입 검사 범위는 CI(.github/workflows/ci.yml)와 같다.
+# 전역 core.hooksPath 를 쓰는 환경에서는 `pre-commit install` 이 거절한다 — 그 전역 훅에서 부르거나 손으로 돌린다:
+#   uvx --from pre-commit==4.3.0 pre-commit run --all-files
+# mypy 훅은 .venv 의 패키지를 본다 — 먼저 `uv sync --extra dev`.
+# CI 의 `Pre-commit hygiene` 스텝은 따로 도는 ruff-check·mypy 를 SKIP 으로 뺀다.
+repos:
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.16.2                  # pyproject.toml dev extra 의 ruff 핀과 같게
+    hooks:
+      - id: ruff-check
+        files: ^((src|tests|scripts|research|site)/|hatch_build\.py$)
+
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: check-yaml
+      - id: check-toml
+      - id: check-merge-conflict
+      - id: check-case-conflict
+      - id: detect-private-key
+      - id: check-added-large-files
+        args: [--maxkb=2048]      # tests/mutations.toml·docs/architecture/*.html 이 수백 KB 다
+        exclude: ^docs/(images|brand)/
+
+  - repo: local
+    hooks:
+      - id: mypy
+        name: mypy
+        entry: uvx --from mypy==1.18.2 mypy --python-executable .venv/bin/python
+        language: system
+        types: [python]
+        pass_filenames: false

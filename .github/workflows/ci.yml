@@ -8,8 +8,9 @@ name: CI
 #   PR(코드)   3.13 + 커버리지 + 3.11 문법    mutations-pr: --scope direct, 직접 건드린 변이만
 #   main(코드) gate 하나(3.11)               gate: 전체 변이. 기준선이 전체 pytest 라 검사 한 벌을 겸한다, 동시 2
 #
-# 코드 머지당 **70분 이하**(상한 80, 표 scripts/ci_plan.py `--minutes`, tests/test_ci_workflow.py 가 대조한다). 예상 약 50분:
-#   PR 약 16 = plan 1 + 신원 1 + test 약 10 + 직접 변이 약 4 / main 약 34 = plan 1 + 신원 1 + gate 약 30 + 공개 랜딩 약 2(pages.yml).
+# 코드 머지당 **73분 이하**(상한 80, 표 scripts/ci_plan.py `--minutes`, tests/test_ci_workflow.py 가 대조한다). 예상 약 53분:
+#   PR 약 18 = plan 1 + 신원 1 + test 약 12 + 직접 변이 약 4 / main 약 35 = plan 1 + 신원 1 + gate 약 31 + 공개 랜딩 약 2(pages.yml).
+#   test·gate 의 타입 검사(mypy, uvx 설치 포함)가 약 1, test 의 pre-commit 위생이 약 1 이다(2026-12 추가, 실측 전 추정).
 #   gate 는 기준선 약 8.5(전체 pytest 4410건 로컬 6.7분 × 러너 1.07 + 부하) + 주입 약 20(1367건 로컬 28.7분 × 1.15 ÷ 동시 2, 몫 차이 포함).
 #   이전: 2026-11-08 main 한 번 37.3분(변이 681개·4샤드)이고 변이 1367개·8샤드면 머지당 109~141분이었다. 실측은 이 설계가 처음 돈 뒤 다시 적는다.
 #   쓴 근거(같은 공통 변이 681개, a2f31f3): 러너 pytest 184초 대 로컬 172초 = 1.07배. 주입은 18.3분 대 9.4분 = 1.95배였는데 러너의 새 venv 에서
@@ -102,7 +103,10 @@ jobs:
       - name: Install
         run: uv sync --locked --extra dev
       - name: Lint
-        run: uv run --no-sync ruff check src/ tests/ scripts/ research/
+        run: uv run --no-sync ruff check src/ tests/ scripts/ research/ site/ hatch_build.py
+      # 범위·기준선은 pyproject.toml [tool.mypy]. 고정판을 uvx 로 받아 uv.lock 에 안 닿고, 패키지는 .venv 의 것을 본다.
+      - name: Type check
+        run: uvx --from mypy==1.18.2 mypy --python-executable .venv/bin/python
       # 연구 스크립트는 DB 에 붙어야 돌아서 평소엔 아무도 안 돌린다 — 문법만이라도 매번 본다.
       # 리포트 코드 이름 참조는 tests/test_research_refs.py 가 본다.
       - name: Research compiles
@@ -110,6 +114,11 @@ jobs:
       # 하한 판의 전체 pytest 는 머지 뒤 gate 가 돈다. 머지 전엔 문법만 — 새 f-string 문법 같은 3.11 전용 실패가 실제로 있었다. 수 초다.
       - name: Floor python syntax
         run: uv run --no-project --python 3.11 python -m compileall -q src scripts tests research
+      # .pre-commit-config.yaml 의 검사만 하는 훅(yaml·toml·충돌 표시·개인 키·큰 파일). ruff·mypy 는 위 스텝이 돌아 뺀다.
+      - name: Pre-commit hygiene
+        env:
+          SKIP: ruff-check,mypy
+        run: uvx --from pre-commit==4.3.0 pre-commit run --all-files --show-diff-on-failure
       # 3.12+ 는 sys.monitoring 으로 커버리지를 같이 잰다(+15% 안팎). 3.11 은 그게 없어 검증기가 4배
       # 느려지므로 재지 않는다 — 변경 줄 판정은 3.12+ 판(PR·문서는 3.13)이 한다.
       - name: Test
@@ -156,7 +165,9 @@ jobs:
       - name: Install
         run: uv sync --locked --extra dev
       - name: Lint
-        run: uv run --no-sync ruff check src/ tests/ scripts/ research/
+        run: uv run --no-sync ruff check src/ tests/ scripts/ research/ site/ hatch_build.py
+      - name: Type check
+        run: uvx --from mypy==1.18.2 mypy --python-executable .venv/bin/python
       - name: Research compiles
         run: uv run --no-sync python -m compileall -q research
       # 이 코드로 지은 합성 데모로 화면 층을 돈다. 실 리포트는 러너에 없고, 옛 사본이면 새 표지가 가려진다.
