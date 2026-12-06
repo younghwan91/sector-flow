@@ -109,8 +109,22 @@ def test_shipped_code_talks_only_to_kiwoom_and_dart():
         for h in re.findall(r"https?://([A-Za-z0-9.\-]+)", f.read_text("utf-8")):
             hosts.setdefault(h, set()).add(f.name)
     assert set(hosts) <= allowed, {h: v for h, v in hosts.items() if h not in allowed}
-    net = re.compile(r"^\s*(?:import|from)\s+(socket|http\.client|requests|httpx|aiohttp|urllib3)\b", re.M)
-    offenders = {f.name for f in shipped if net.search(f.read_text("utf-8"))}
+    net = re.compile(r"^\s*(import|from)\s+(socket|http\.client|requests|httpx|aiohttp|urllib3)\b([^\n#]*)", re.M)
+    #: 예외 클래스만 가져오는 줄은 통로가 아니다 — 연결을 열 수 없다. 재시도가 DNS 실패·끊긴 응답을 가르는 데 쓴다(#126).
+    exceptions_only = {"socket": {"gaierror"}, "http.client": {"HTTPException"}}
+
+    def opens_a_channel(m: re.Match) -> bool:
+        kind, mod, rest = m.groups()
+        names = re.fullmatch(r"\s+import\s+([\w\s,]+?)\s*", rest) if kind == "from" else None
+        return not (names and {n.strip() for n in names.group(1).split(",")} <= exceptions_only.get(mod, set()))
+
+    def channels(text: str) -> bool:
+        return any(opens_a_channel(m) for m in net.finditer(text))
+    for line in ("import socket", "from socket import socket", "from socket import gaierror, create_connection",
+                 "from http.client import HTTPConnection", "import http.client", "from requests import HTTPException"):
+        assert channels(line), line                                    # 허용 목록이 연결을 열 이름까지 받지 않는다
+    assert not channels("from socket import gaierror\nfrom http.client import HTTPException  # 예외만")
+    offenders = {f.name for f in shipped if channels(f.read_text("utf-8"))}
     assert not offenders, offenders
 
 

@@ -8,6 +8,8 @@
 from __future__ import annotations
 
 import ast
+import socket
+import urllib.error
 from pathlib import Path
 
 import pytest
@@ -18,8 +20,14 @@ REPO = Path(__file__).resolve().parent.parent
 FAKE_KEY, FAKE_SECRET = "fake-app-key-0001", "fake-secret-0002"  # allowlist-secret
 
 
+def _reply(r):
+    if isinstance(r, BaseException):
+        raise r
+    return r
+
+
 class Fake:
-    """``(status, headers, body)`` 를 차례로 돌려주는 전송. 토큰 요청은 따로 센다."""
+    """``(status, headers, body)`` 를 차례로 돌려주는 전송. 토큰 요청은 따로 센다. 답이 예외면 던진다(통신 오류)."""
 
     def __init__(self, replies=(), token_replies=None):
         self.replies = list(replies)
@@ -31,10 +39,10 @@ class Fake:
         if url.endswith(K.TOKEN_PATH):
             self.tokens += 1
             if self.token_replies:
-                return self.token_replies.pop(0)
+                return _reply(self.token_replies.pop(0))
             return 200, {}, {"token": f"tok{self.tokens}", "expires_in": 86400, "return_code": 0}
         self.sent.append((url, dict(headers), dict(body)))
-        return self.replies.pop(0)
+        return _reply(self.replies.pop(0))
 
 
 class Clock:
@@ -117,6 +125,54 @@ def test_429_gives_up_after_max_retries():
     with pytest.raises(K.KiwoomError):
         api.request("ka10001", {})
     assert len(fake.sent) == 3
+
+
+def test_network_errors_back_off_then_succeed_and_count_as_retries():
+    """공유기가 1초 끊긴 것 하나로 종목이 실패 목록에 오르지 않는다(#126) — 429 와 같은 백오프·같은 원장."""
+    reset = urllib.error.URLError(ConnectionResetError(104, "Connection reset by peer"))
+    fake = Fake([reset, TimeoutError("timed out"), ok({"x": 1})])
+    api, clock = _api(fake, rate=None, backoff=1.0)
+    data, _ = api.request("ka10001", {"stk_cd": "005930"})
+    assert data["x"] == 1 and clock.slept == [1.0, 2.0]
+    assert api.retries["ka10001"] == 2 and api.calls["ka10001"] == 3, "재시도도 호출 하나로 센다"
+
+
+def test_gateway_errors_are_retried_but_a_plain_500_is_not():
+    """502·503·504 는 게이트웨이가 잠깐 못 받은 것이다. 500 은 다시 보내지 않는다 — 한국투자는 업무 오류를 500 본문으로 준다."""
+    fake = Fake([(503, {}, {}), (502, {}, {}), ok({"x": 1})])
+    api, _ = _api(fake, rate=None, backoff=0.0)
+    assert api.request("ka10001", {})[0]["x"] == 1 and api.retries["ka10001"] == 2
+    fake500 = Fake([(500, {}, {"return_msg": "업무 오류"}), ok()])
+    api500, _ = _api(fake500, rate=None, backoff=0.0)
+    with pytest.raises(K.KiwoomError):
+        api500.request("ka10001", {})
+    assert len(fake500.sent) == 1 and api500.retries["ka10001"] == 0
+
+
+def test_a_network_that_stays_down_ends_as_net_without_the_url_or_key():
+    down = urllib.error.URLError(f"https://api.kiwoom.com/api/dostk/stkinfo appkey={FAKE_KEY}")
+    fake = Fake([down] * 3)
+    api, _ = _api(fake, rate=None, max_retries=2, backoff=0.0)
+    with pytest.raises(K.KiwoomError) as e:
+        api.request("ka10001", {})
+    assert e.value.code == "net" and "URLError" in str(e.value)
+    assert len(fake.sent) == 3 and api.retries["ka10001"] == 2
+    assert "kiwoom.com" not in str(e.value) and FAKE_KEY not in str(e.value)
+    assert e.value.__suppress_context__, "원래 예외(주소가 든 메시지)를 트레이스백에 잇지 않는다"
+
+
+def test_token_issue_is_resent_only_when_nothing_reached_the_server():
+    """발급은 되풀이하면 토큰이 는다 — DNS 실패·연결 거절만 다시 보내고, 보낸 뒤 끊긴 것은 ``net`` 으로 끝낸다."""
+    dns = urllib.error.URLError(socket.gaierror(-2, "Name or service not known"))
+    fake = Fake([ok({"x": 1})], token_replies=[dns])
+    api, _ = _api(fake, rate=None, backoff=0.0)
+    assert api.request("ka10001", {})[0]["x"] == 1
+    assert fake.tokens == 2 and api.retries[K.TOKEN_PATH] == 1
+    late = Fake([ok()], token_replies=[TimeoutError("timed out")])      # 서버가 이미 토큰을 냈을 수 있다
+    api2, _ = _api(late, rate=None, backoff=0.0)
+    with pytest.raises(K.KiwoomError) as e:
+        api2.request("ka10001", {})
+    assert e.value.code == "net" and late.tokens == 1 and late.sent == []
 
 
 def test_pagination_follows_response_headers():
