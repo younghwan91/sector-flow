@@ -101,7 +101,7 @@ def test_english_quick_start_runs_the_same_commands():
     """영어 README 는 한국어 Quick start 의 첫 블록을 옮긴 것이다 — 명령이 갈리면 한쪽이 낡았다."""
     en = (REPO / "README.en.md").read_text("utf-8")
     ko_first = re.search(r"```bash\n(.*?)```", _section(README, "## Quick start", "## 무엇을 보나"), re.S).group(1)
-    en_first = re.search(r"```bash\n(.*?)```", _section(en, "## Quick start", "## Data policy"), re.S).group(1)
+    en_first = re.search(r"```bash\n(.*?)```", _section(en, "## Quick start", "## What you see"), re.S).group(1)
     assert _commands(en_first) == _commands(ko_first)
     assert "](README.en.md)" in README.split("## Quick start")[0], "한국어 README 머리에 영어 링크가 없다"
     assert "](README.md)" in en.split("## Quick start")[0]
@@ -199,7 +199,7 @@ def test_readme_head_reads_top_to_bottom():
     처음 읽는 사람이 그림부터 보고, 긴 설명은 가이드로 간다."""
     head = README[:README.index("## 무엇을 보나")]
     order = ("docs/brand/logo.svg", "한 장의 지도로 봅니다", "](docs/guide.md)",
-             "](docs/images/map-demo.", "## Quick start")
+             "docs/images/map-demo.", "## Quick start")
     pos = [head.find(s) for s in order]
     assert -1 not in pos and pos == sorted(pos), dict(zip(order, pos))
     from sectorflow.wording import banned_hits, map_hits

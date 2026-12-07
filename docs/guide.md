@@ -177,7 +177,7 @@ G 순위 ρ≥0.95·통과 변화≤1 기준을 못 넘은 날 37.5%, [`docs/val
 
 **요구사항:** Python 3.11 이상, [uv](https://docs.astral.sh/uv/), 리눅스·macOS 터미널(`curses`). 설치는 `uv sync` 한 줄이다.
 화면을 보는 데는 DB 가 필요 없다(`--demo`, §4.2). 리포트를 직접 만들려면 PostgreSQL/TimescaleDB 접속정보가 필요하다. `cp .env.example .env` 뒤 `KR_QUANT_DB` 를 채운다
-(옆자리에 quant-airflow 체크아웃이 있으면 그 `.env` 를 불러 쓰므로 필요 없다).
+(옆자리에 quant-airflow 체크아웃이 있으면 그 `.env` 를 불러 쓰므로 필요 없다). 전체 환경변수 목록은 [구조 문서 §4.4](../ARCHITECTURE.md#44-환경변수)에 있다.
 
 ### 4.1 리포트 만들기 (DB 필요)
 
@@ -504,6 +504,8 @@ push 는 전부 돌린다(문서만 바뀌면 건너뛴다). 배포는 main 머�
 ## 10. 개발
 
 ```bash
+git clone https://github.com/younghwan91/sector-flow && cd sector-flow
+uv sync --extra dev                         # 시험·린트 도구까지
 uv run --extra dev pytest -q                  # 네트워크·DB 불요
 uv run --extra dev ruff check src/ tests/ scripts/ research/ site/ hatch_build.py
 uvx --from mypy==1.18.2 mypy                        # 타입 검사 — 범위·기준선은 pyproject.toml [tool.mypy]
@@ -533,3 +535,4 @@ pytest 와 변이 실행은 프로세스 하나당 `RLIMIT_DATA` 6GiB 안에서 
 | [`docs/runbook.md`](runbook.md) | 운영 런북 — 알림 문구별 원인과 할 일, 운영 사건 원장 |
 | [`docs/slo.md`](slo.md) | 게시 기한의 정의와 재는 법 |
 | [`docs/byo/`](byo/) | 자기 키움 키로 수집하는 BYO 조각의 동등성 실측 |
+| [`ARCHITECTURE.md`](../ARCHITECTURE.md) | 데이터 흐름, 모듈 의존성, 외부 API·DB·파일·환경변수 명세·디렉토리 트리 |

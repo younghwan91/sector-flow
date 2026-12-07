@@ -15537,8 +15537,8 @@ id = "readme-head-drops-the-map"
 why = """README 머리에서 데모 지도 그림이 빠진다 — 처음 읽는 사람이 무엇을 보는 도구인지 글로만 읽는다"""
 guards = ["tests/test_first_reader.py::test_readme_head_reads_top_to_bottom"]
 file = "README.md"
-find = "](docs/images/map-demo.gif)"
-replace = "](docs/images/)"
+find = 'src="docs/images/map-demo.gif"'
+replace = 'src="docs/images/"'
 
 [[mutation]]
 id = "readme-tagline-drifts-from-the-guide"
