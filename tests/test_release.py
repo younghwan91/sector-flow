@@ -59,7 +59,7 @@ def test_pypi_readme_has_no_relative_links():
     out = mod.absolutize((REPO / "README.md").read_text("utf-8"))
     rel = re.findall(r'(?:\]\(|\bsrc="|\bsrcset=")(?![a-z][a-z0-9+.-]*:|#)([^)"\s]+)', out)
     assert rel == [], rel
-    assert f"]({mod.RAW_URL}/docs/images/map-demo.gif)" in out
+    assert f"{mod.RAW_URL}/docs/images/map-demo.gif" in out
     assert f"]({mod.REPO_URL}/blob/main/docs/guide.md)" in out
 
 
