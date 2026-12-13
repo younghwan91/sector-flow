@@ -78,3 +78,9 @@
 
 ## 커밋
 - 커밋 메시지는 **영어** Conventional Commits(`fix(flow): ...`), 왜는 본문에. 제목·본문에 한글을 섞지 않는다(인용이 필요하면 뜻을 영어로). 신원은 레포 설정 그대로, 에이전트는 `Co-Authored-By` 로만.
+
+## Branches (git flow)
+
+- Work PRs (`feat/`, `fix/`, `docs/`, `chore/`) target `develop` and squash-merge.
+- `main` takes only `release/x.y.z` (merge commit, then tag `vx.y.z`) and `hotfix/` (then merge `main` back into `develop`).
+- Both branches are protected by rulesets ("main via PR", "develop via PR"), with strict status checks; direct pushes are rejected.
