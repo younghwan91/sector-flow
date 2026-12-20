@@ -2496,8 +2496,8 @@ id = "sector-return-equal-weighted"
 why = "섹터 일별 수익률을 전일 시총 가중이 아니라 등가중으로 내면 소형주가 섹터 수익률을 끈다"
 guards = ["tests/test_pipeline_e2e.py::test_pipeline_db_recount_matches_returns_and_weights"]
 file = "scripts/sector_flow.py"
-find = """        ret[m][s][di[d]] = round(float((g["ret"] * g["cap_lag"]).sum() / w) if w else 0.0, 3)"""
-replace = """        ret[m][s][di[d]] = round(float(g["ret"].mean()) if w else 0.0, 3)"""
+find = """        ret[m][s][di[d]] = round(float(wret[pos].sum() / w) if w else 0.0, 3)"""
+replace = """        ret[m][s][di[d]] = round(float(f["ret"].to_numpy()[pos].mean()) if w else 0.0, 3)"""
 
 [[mutation]]
 id = "cap-drops-share-event-factor"
@@ -14820,6 +14820,14 @@ guards = ["tests/test_collect_brokers.py::test_http_adapters_report_the_session_
 file = "src/sectorflow/collect/brokers/http.py"
 find = "        return self.http.retries\n"
 replace = "        return self.http.calls\n"
+
+[[mutation]]
+id = "sector-return-filters-per-cell"
+why = "섹터 수익률 칸마다 DataFrame 을 다시 거르면(dropna) 값은 같아도 운영 크기(칸 1만 6천 개)에서 페이로드 조립이 수 초 늘어난다."
+guards = ["tests/test_payload_today.py::test_sector_returns_filter_once_not_per_cell"]
+file = "scripts/sector_flow.py"
+find = """        w = float(cap_lag[pos].sum())"""
+replace = """        w = float(f.iloc[pos].dropna(subset=["cap_lag", "ret"])["cap_lag"].sum())"""
 
 [[removed]]
 id = "ci-shard-denominator-hardcoded"
