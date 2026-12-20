@@ -52,6 +52,8 @@ You need no key and no data. The first run takes a few dozen seconds to build th
 
 Screens and docs are in Korean. Columns and keys are in [Guide §5](docs/guide.md#5-화면-읽는-법), reading order in [Reading guide](docs/reading-guide.md), and English terms in [Glossary](docs/glossary.en.md).
 
+Financial statements are handled by [fin-checkup](https://github.com/younghwan91/fin-checkup) — an MCP server that reads 17 financial ratios with their formulas, no DART API key needed.
+
 ## Why sector-flow?
 
 - **Observations only.** It does not score, rank, or pick. It shows who net bought how much of which sector, and stops there.
