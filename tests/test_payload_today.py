@@ -528,3 +528,22 @@ def test_today_rows_carry_all_four_actors_for_the_one_day_window(P):
     for rows in P["today"]["sectors"].values():
         for row in rows.values():
             assert {"inst", "forgn", "indiv", "etc"} <= set(row)
+
+
+def test_sector_returns_filter_once_not_per_cell(monkeypatch):
+    """섹터 수익률(``ret``·``retw``)은 칸마다 표를 다시 거르지 않는다 — ``dropna`` 호출 수가 칸 수와 무관하다.
+
+    칸(시장 × 섹터 × 날짜)마다 ``DataFrame.dropna`` 를 부르면 운영 크기(칸 1만 6천 개)에서 조립이 수 초 늘었다.
+    """
+    df, dates, caps = _df(N_DAYS, 7)
+    calls: list[int] = []
+    orig = pd.DataFrame.dropna
+
+    def counted(self, *a, **k):
+        calls.append(1)
+        return orig(self, *a, **k)
+    monkeypatch.setattr(pd.DataFrame, "dropna", counted)
+    P = sf.build_payload(df, dates, caps)
+    cells = df.groupby(["market", "sector", "date"]).ngroups
+    assert cells > 100 and len(calls) < 10, (cells, len(calls))
+    assert any(v for m in P["ret"].values() for s in m.values() for v in s), "수익률이 실제로 채워졌다"
