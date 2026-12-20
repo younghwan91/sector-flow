@@ -270,3 +270,21 @@ def test_verification_table_matches_the_capabilities():
     for name, state in rows.items():
         want = "기준" if name == "kiwoom" else ("검증" if CAPABILITIES[name].verified else "미검증")
         assert state.strip() == want, (name, state)
+
+
+@pytest.mark.parametrize("name", [n for n in PLANNED if n != "kiwoom"])
+def test_http_adapters_report_the_session_accounting(monkeypatch, name):
+    """HTTP 어댑터의 호출 회계는 세션 것 그대로다 — 원장이 읽는 ``calls``·``retries``·``reissues``·``total_calls`` 와 키 없는 ``repr``."""
+    import importlib
+    from sectorflow.collect.brokers import BROKERS, Settings
+    from sectorflow.collect.brokers.http import BrokerAuthError
+    mod = importlib.import_module(f"sectorflow.collect.brokers.{name}")
+    monkeypatch.setenv(mod.KEY_ENV, "appk")
+    monkeypatch.setenv(mod.SECRET_ENV, "apps")
+    b = BROKERS[name](Settings(transport=lambda *a: (401, {}, {}), accepted_terms=frozenset(BROKERS)))
+    with pytest.raises(BrokerAuthError):
+        b.investor_daily("000120", "2026-11-20", "2026-11-20", days=1)
+    assert b.calls is b.http.calls and b.retries is b.http.retries
+    assert (b.reissues, b.total_calls, sum(b.calls.values())) == (b.http.reissues, b.http.total_calls, 1)
+    assert repr(b) == f"{type(b).__name__}(calls=1)"
+    assert "appk" not in repr(b) and "apps" not in repr(b)
