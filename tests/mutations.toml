@@ -14813,6 +14813,14 @@ file = "scripts/day_cards.py"
 find = "    if n != 1:"
 replace = "    if False:"
 
+[[mutation]]
+id = "broker-accounting-retries-reports-calls"
+why = "HTTP 어댑터가 재시도 수 대신 요청 수를 원장에 싣는다 — 다섯 어댑터가 함께 쓰는 회계(SessionAccounting) 하나가 틀리면 전부 틀린다."
+guards = ["tests/test_collect_brokers.py::test_http_adapters_report_the_session_accounting"]
+file = "src/sectorflow/collect/brokers/http.py"
+find = "        return self.http.retries\n"
+replace = "        return self.http.calls\n"
+
 [[removed]]
 id = "ci-shard-denominator-hardcoded"
 why = "샤드를 없앴다 — 전체 검증은 잡 하나다(tests/test_ci_workflow.py 가 matrix 를 막는다)"

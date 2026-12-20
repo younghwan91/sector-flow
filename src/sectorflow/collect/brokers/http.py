@@ -314,3 +314,57 @@ class HttpSession:
                 self._wait_to_retry(what, attempt)
                 continue
             return status, rh, data
+
+
+class SessionAccounting:
+    """어댑터의 호출 회계를 그 :class:`HttpSession`(``self.http``)에 맡긴다 — 원장(``collect_runs``)이 읽는 네 값과 ``repr``.
+
+    Attributes:
+        http: 전송 회계를 맡은 HTTP 세션.
+    """
+
+    http: HttpSession
+
+    def __repr__(self) -> str:
+        """키·토큰 없이 요청 수만 적는다.
+
+        Returns:
+            ``<클래스 이름>(calls=<수>)``.
+        """
+        return f"{type(self).__name__}(calls={self.total_calls})"
+
+    @property
+    def calls(self) -> Counter[str]:
+        """요청 칸 이름별 요청 수.
+
+        Returns:
+            HTTP 세션의 ``calls``.
+        """
+        return self.http.calls
+
+    @property
+    def retries(self) -> Counter[str]:
+        """요청 칸 이름별 재시도 수.
+
+        Returns:
+            HTTP 세션의 ``retries``.
+        """
+        return self.http.retries
+
+    @property
+    def reissues(self) -> int:
+        """토큰을 다시 받은 횟수.
+
+        Returns:
+            HTTP 세션의 ``reissues``.
+        """
+        return self.http.reissues
+
+    @property
+    def total_calls(self) -> int:
+        """이 세션의 요청 수 합(토큰 발급 포함).
+
+        Returns:
+            HTTP 세션의 ``total_calls``.
+        """
+        return self.http.total_calls
