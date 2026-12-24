@@ -163,7 +163,7 @@ class DbBroker(SessionAccounting):
 
         Raises:
             BrokerAuthError: 토큰 발급이 실패하거나, 한 번 다시 받은 토큰도 401 일 때.
-            BrokerError: 응답이 200 이 아닐 때.
+            BrokerError: 응답이 200 이 아니거나 ``rsp_cd`` 가 ``"00000"`` 이 아닐 때.
         """
         refreshed = False
         while True:
@@ -180,7 +180,7 @@ class DbBroker(SessionAccounting):
                 continue
             if status == 401:   # 다시 받은 토큰도 거절 — 다음 종목도 같다
                 raise BrokerAuthError(NAME, tr, data.get("rsp_cd") or status, self.http.masked(data.get("rsp_msg", "")))
-            if status != 200:
+            if status != 200 or str(data.get("rsp_cd") or "00000") != "00000":   # 200 에 실린 오류를 '이력 끝' 으로 읽지 않는다
                 raise BrokerError(NAME, tr, data.get("rsp_cd") or status, self.http.masked(data.get("rsp_msg", "")))
             return data, rh
 
@@ -224,7 +224,7 @@ class DbBroker(SessionAccounting):
             code, market = str(r.get("Iscd", "")).strip(), MARKETS.get(str(r.get("MrktClsCode", "")).strip())
             s = {"code": code, "name": str(r.get("KorIsnm", "")).strip(), "market": market or "", "sector": "",
                  "kind": "", "sector_source": None}
-            if market and len(code) == 6 and code.isdigit() and fetch.is_common_stock(s):
+            if market and fetch.is_stock_code(code) and fetch.is_common_stock(s):
                 out.append(s)
         if not out:
             raise fetch.EmptyResponse(f"{LIST_TR}: 종목 0개")

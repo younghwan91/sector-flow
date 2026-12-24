@@ -449,3 +449,19 @@ def test_apply_history_touches_only_the_named_codes_unless_none_is_given(tmp_pat
     assert dart_codes() == {"012170"}
     D.apply_history(con)
     assert dart_codes() == {"012170", "000020"}
+
+
+def test_cells_dart_refused_to_answer_are_not_a_success(tmp_path, monkeypatch, capsys):
+    """점검(800) 같은 상태로만 답했는데 성공(0)으로 끝나 주식수가 추정치로 남은 줄 몰랐다."""
+    _db(tmp_path).close()
+    fake = FakeDart()
+
+    def down(url, *a, **k):
+        got = fake(url, *a, **k)
+        return got if "corpCode" in url else (200, json.dumps({"status": "800", "message": "점검"}).encode())
+    down.keys = fake.keys
+    _patch_client(monkeypatch, down)
+    monkeypatch.setenv(auth.DART_ENV, KEY)
+    assert R.main(["dart-shares", "--db", str(tmp_path / "d.db"), "--until", "2026-11-06"]) == 1
+    assert "800" in capsys.readouterr().err
+    assert sqlite3.connect(tmp_path / "d.db").execute("SELECT ok FROM collect_runs").fetchone() == (0,)

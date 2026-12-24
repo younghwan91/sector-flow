@@ -113,12 +113,12 @@ def list_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         rows: LS 응답 ``t8436OutBlock`` 행들.
 
     Returns:
-        거래소·코스닥 보통주(6자리 숫자, 끝자리 0, ETF 아님)의 ``stocks`` 행 목록.
+        거래소·코스닥 보통주(6자리, 끝자리 0, ETF 아님)의 ``stocks`` 행 목록.
     """
     out = []
     for r in rows:
         code, market = str(r.get("shcode", "")).strip(), MARKETS.get(str(r.get("gubun", "")).strip())
-        if (market and len(code) == 6 and code.isdigit() and code.endswith("0")
+        if (market and fetch.is_stock_code(code) and code.endswith("0")
                 and str(r.get("etfgubun", "0")).strip() == "0"):
             out.append({"code": code, "name": str(r.get("hname", "")).strip(), "market": market, "sector": "",
                         "kind": "", "sector_source": None})
