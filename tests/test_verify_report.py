@@ -292,6 +292,28 @@ def test_empty_sector_index_coverage_warns_but_does_not_fail_the_report():
     assert "B/업종지수 커버리지(화면 미사용 iret)" in VR.WARNS
 
 
+def test_a_trading_day_missing_from_the_window_fails_the_report():
+    """하루치 수집이 통째로 빠지면 날짜 목록에도 없어 '1일' 이 이틀치가 된다 — 휴장 달력과 견줘야만 보인다."""
+    VR = _load()
+    spec = importlib.util.spec_from_file_location("payload_today", REPO / "tests" / "test_payload_today.py")
+    PT = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(PT)
+    due = VR._krx_calendar().trading_days("2026-08-03", "2026-11-06")[0]
+
+    def fails(dates):
+        P = PT._payload()
+        P["dates"] = dates
+        VR.FAILS.clear()
+        VR.layer_b(P, None)
+        return [f for f in VR.FAILS if "거래일이 빠짐없이" in f]
+
+    assert "2026-10-05" not in due, "추석·개천절 대체 휴장을 빠진 날로 세면 안 된다"
+    assert fails(due) == []
+    assert fails([d for d in due if d != "2026-10-29"])
+    old = ["2025-06-02", "2025-06-30"]                       # 달력에 없는 해는 모른다 — 실패로 만들지 않는다
+    assert fails(old) == []
+
+
 # ─────────────────────────────── M 층 — 수급 지도(map.html)의 숫자가 페이로드에서 다시 센 값과 같은가
 
 def _map_payload() -> dict:

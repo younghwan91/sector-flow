@@ -805,6 +805,19 @@ def check_market_presence(payload: dict) -> None:
             f"{tv[-1]:,.0f}억 / 직전 5일 중앙값 {base:,.0f}억")
 
 
+def _krx_calendar() -> ModuleType:
+    """옆에 있는 ``krx_calendar.py``(휴장 달력 정본)를 부른다 — 체크아웃과 설치본 모두 이 파일과 같은 폴더다.
+
+    Returns:
+        ``krx_calendar`` 모듈.
+    """
+    here = os.path.dirname(os.path.abspath(__file__))
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    import krx_calendar
+    return krx_calendar
+
+
 def layer_b(payload: dict, db: str | None, asof: "str | None" = None) -> None:
     """B 층 — 페이로드와 DB 에서 들어온 것이 온전한지(기준일·커버리지·항등식·중복·단위) 본다.
 
@@ -817,6 +830,11 @@ def layer_b(payload: dict, db: str | None, asof: "str | None" = None) -> None:
     dates = payload["dates"]
     chk("B", "거래일 수", len(dates) >= 60, f"{len(dates)}일")
     chk("B", "날짜 오름차순·중복 없음", dates == sorted(set(dates)))
+    # 거래일 목록은 DB 에 있는 날짜로 만든다 — 하루치 수집이 통째로 빠지면 '1일' 이 이틀이 되는데 화면은 모른다.
+    due, _unknown = _krx_calendar().trading_days(dates[0], dates[-1])          # 달력에 없는 해는 보지 않는다
+    gap = sorted(set(due) - set(dates))
+    chk("B", "KRX 거래일이 빠짐없이 있는가", not gap,
+        f"수급이 통째로 없는 거래일 {', '.join(gap[:5])} — 임시 휴장이었다면 scripts/krx_calendar.py 에 넣는다" if gap else f"{len(due)}일 대조")
     chk("B", "기준일 마감 플래그 존재", isinstance(payload.get("finalized"), bool),
         f"finalized={payload.get('finalized')}")
 
@@ -1871,9 +1889,9 @@ def layer_f(P: dict, db: str | None) -> None:
                 f"WHERE {SRC} GROUP BY 1,2,3", args)
     keys = [k for k, _ in ACT] + ["tv"]
     got = {}
-    for row in cur.fetchall():
+    for row in cur.fetchall():               # 전부 NULL(미보고)인 묶음의 SQL 합은 NULL — 생산자의 합(0)과 같게 읽는다
         for j, k in enumerate(keys):
-            got[(row[0], row[1], str(row[2]), k)] = float(row[3 + j]) / 1e8
+            got[(row[0], row[1], str(row[2]), k)] = float(row[3 + j] or 0.0) / 1e8
     pairs = []
     for m in P["markets"]:
         for s in P["sectors"]:
@@ -1896,7 +1914,7 @@ def layer_f(P: dict, db: str | None) -> None:
         got = {}
         for row in cur.fetchall():
             for j, k in enumerate(det):
-                got[(row[0], row[1], str(row[2]), k)] = float(row[3 + j]) / 1e8
+                got[(row[0], row[1], str(row[2]), k)] = float(row[3 + j] or 0.0) / 1e8
         pairs = []
         for m in P["markets"]:
             for s in P["sectors"]:
@@ -2101,7 +2119,7 @@ def layer_f(P: dict, db: str | None) -> None:
         cur.execute(f"SELECT s.code, {sel} FROM supply_demand s "
                     f"JOIN stocks st ON st.code=s.code WHERE {SRC} GROUP BY 1",
                     ("kiwoom", start, d1))
-        got = {r[0]: [float(v) / 1e8 for v in r[1:]] for r in cur.fetchall()}
+        got = {r[0]: [float(v or 0.0) / 1e8 for v in r[1:]] for r in cur.fetchall()}
         pairs = []
         for c, r in P["names"].items():
             w = (r.get("win") or {}).get(str(win))
@@ -2171,7 +2189,7 @@ def layer_f(P: dict, db: str | None) -> None:
         got = {}
         for row in cur.fetchall():
             for j, (k, _c) in enumerate(ACT):
-                got[(row[0], row[1], k)] = float(row[2 + j]) / 1e8
+                got[(row[0], row[1], k)] = float(row[2 + j] or 0.0) / 1e8
         mo.wi = LV.WINDOWS.index(W)
         pairs = []
         for mi, mk in enumerate(mo.markets):

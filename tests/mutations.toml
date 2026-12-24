@@ -15023,6 +15023,22 @@ find = '''    if gone:
 replace = '''    if False:
 '''
 
+[[mutation]]
+id = "verify-missing-trading-day-unseen"
+why = "하루치 수집이 통째로 빠져 '1일' 이 이틀치가 돼도 검증이 초록이다"
+guards = ["tests/test_verify_report.py::test_a_trading_day_missing_from_the_window_fails_the_report"]
+file = "scripts/verify_report.py"
+find = '''    gap = sorted(set(due) - set(dates))'''
+replace = '''    gap = []'''
+
+[[mutation]]
+id = "verify-null-row-stops-layer-f"
+why = "아직 보고 안 된 종목 하나로 DB 대조가 중간에 죽어 멀쩡한 리포트가 검증 실패가 된다"
+guards = ["tests/test_pipeline_e2e.py::test_a_stock_not_reported_yet_does_not_stop_the_db_check"]
+file = "scripts/verify_report.py"
+find = '''[float(v or 0.0) / 1e8 for v in r[1:]]'''
+replace = '''[float(v) / 1e8 for v in r[1:]]'''
+
 [[removed]]
 id = "broker-kiwoom-flow-window-end-is-asof"
 why = "백필의 끝날(anchor)과 기준일(asof)이 이제 같은 마감된 거래일이라 바꿔 넣어도 동작이 같다 — 끝날이 장중 오늘로 돌아가는 결함은 byo-backfill-keeps-an-open-day 가 본다"
