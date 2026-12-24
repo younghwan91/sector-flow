@@ -444,12 +444,77 @@ def test_x_layer_catches_a_digest_that_says_something_else():
     for key, bad in cases.items():
         assert bad != text, key
         assert vr.digest_mismatches(P, F, bad)[key], key
+    assert vr.digest_mismatches(P, F, text.replace("마감·잠정", "마감·확정", 1))["head"]
+    for key, tamper in (("head", lambda g: g.update(asof="2026-11-05")),
+                        ("change", lambda g: g["change"]["actors"][0].update(entered=["금융"]))):
+        G = json.loads(json.dumps(F))
+        tamper(G)
+        assert vr.digest_mismatches(P, G, text)[key], key
     G = json.loads(json.dumps(F))
     G["dominant"] = "inst"
     assert vr.digest_mismatches(P, G, text)["dominant"]
     G = json.loads(json.dumps(F))
     G["sectors"][0]["hi"].append(["금융", 95, None])
     assert vr.digest_mismatches(P, G, text)["extreme"]
+
+
+def _flip_payload() -> dict:
+    """어제와 부호 바뀐 섹터가 있는 날 — 기본 픽스처에는 없다."""
+    P = fixture_payload()
+    P["today"]["day_change"] = {"prev_date": "2026-11-05", "flip_min_share": 0.02, "extreme": {}, "flips": {"전체": {
+        "inst": [{"sector": "화학", "prev": 700.0, "now": -650.0}], "invpen": [], "forgn": []}}}
+    return P
+
+
+def test_x_layer_reads_the_return_streak_gap_revision_flip_and_change_lines():
+    """글의 줄마다 — 부호를 뒤집거나 숫자를 바꾸거나 줄을 빼면 걸린다. 예전엔 수익률이 거꾸로 실려도 '전부 통과' 였다."""
+    P = _flip_payload()
+    F, text, _pages = dg.build(P)
+    assert not any(vr.digest_mismatches(P, F, text).values())
+    lines = {
+        "ret": ("- 거래소: 코스피 -6.02% | 바구니 -4.37%", "- 거래소: 코스피 +6.02% | 바구니 +4.37%"),
+        "gap": ("- 종가·VWAP 환산 차 큼(코스닥 6.2%)", "- 종가·VWAP 환산 차 큼(코스닥 2.6%)"),
+        "streak": ("외국인: 7일 연속 순매도 누적 -4.1조(98)", "외국인: 6일 연속 순매도 누적 -4.1조(98)"),
+        "revision": ("부호 뒤집힘 14회", "부호 뒤집힘 4회"),
+        "flip": ("- 기관: 화학 +700→-650", "- 기관: 화학 -650→+700"),
+        "change": ("- 기관: 상위5에 새로 든 섹터: 유통 · 빠진 섹터: 보험", "- 기관: 상위5에 새로 든 섹터: 보험 · 빠진 섹터: 유통"),
+    }
+    for key, (good, bad) in lines.items():
+        assert text.count(good) == 1, key
+        assert vr.digest_mismatches(P, F, text.replace(good, bad))[key], key
+        gone = "\n".join(ln for ln in text.split("\n") if good not in ln)
+        assert vr.digest_mismatches(P, F, gone)[key], key
+    G = json.loads(json.dumps(F))
+    G["sectors"][0]["flips"] = []
+    assert vr.digest_mismatches(P, G, text)["flip"]
+
+
+def test_x_layer_accepts_every_trimmed_text():
+    """길이가 넘쳐 줄인 판(극단·부호 목록 개수, 연속 줄, 상·하위 개수)은 모두 통과한다 — 멀쩡한 글을 막지 않는다."""
+    for P in (_flip_payload(), fixture_payload(final=True), fixture_payload()):
+        F = dg.collect(P)
+        for cap, streak, rank_n in dg.TRIM_LADDER:
+            bad = {k: v for k, v in vr.digest_mismatches(P, F, dg.body_text(F, cap, streak, rank_n)).items() if v}
+            assert not bad, (cap, streak, rank_n, bad)
+
+
+def test_card_blocks_carry_the_right_numbers_in_the_right_place():
+    """카드(그림)는 X 층이 못 읽는다 — 순매수·상위·하위·극단·부호 바뀜 칸의 글자를 순서째 본다."""
+    import re
+    page = dg.build(_flip_payload())[2][0]
+
+    def words(chunk: str) -> str:
+        return " ".join(re.sub(r"<[^>]+>", " ", chunk).split())
+
+    nets = [words(r) for r in re.findall(r'<div class="net-row">(.*?)</div>', page, flags=re.S)]
+    assert nets == ["기관 +2,500 (88)", "외국인 -4,201 (6)", "개인 +1,500 (70)", "기타법인 +200 (51)"]
+    inst = page.split('<div class="col">')[1]
+    top, bottom = (words(x) for x in re.findall(r"<ol>(.*?)</ol>", inst, flags=re.S))
+    assert top == "반도체 +1,200 (97) 금융 +800 (90) 유통 +300 (99)"
+    assert bottom == "화학 -650 (4) 건설 -90 (5) 통신 -20 (40)"
+    facts = [words(x) for x in re.findall(r"<li><b>.*?</li>", page, flags=re.S)]
+    assert "기관 상단: 유통 99 · 반도체 97 / 하단: 화학 4 · 건설 5" in facts
+    assert "기관 화학 +700→-650" in facts
 
 
 def test_dominant_actor_tie_is_the_same_in_the_summary_and_the_digest_lines():

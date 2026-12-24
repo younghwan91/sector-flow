@@ -10,7 +10,7 @@ cd "$REPO"
 # `^KEY=` 줄만 본다. 아래 _env.sh 가 .env 를 불러오면 둘이 섞이므로, 그 전의 크론 환경을 넘겨 두고
 # 파이썬(freshness_check.alert_value)이 alert.sh 와 같은 값을 읽게 한다.
 export SF_CRON_ENV=1
-for k in ALERT_WEBHOOK_URL HEARTBEAT_URL SECTOR_FLOW_ALERT; do
+for k in ALERT_WEBHOOK_URL HEARTBEAT_URL SECTOR_FLOW_ALERT SECTOR_FLOW_HEARTBEAT_ONLY; do
   if [ -n "${!k+x}" ]; then export "SF_CRON_$k=${!k}"; fi
 done
 . "$REPO/scripts/_env.sh"

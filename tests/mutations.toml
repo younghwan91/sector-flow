@@ -15023,6 +15023,206 @@ find = '''    if gone:
 replace = '''    if False:
 '''
 
+[[mutation]]
+id = "verify-missing-trading-day-unseen"
+why = "하루치 수집이 통째로 빠져 '1일' 이 이틀치가 돼도 검증이 초록이다"
+guards = ["tests/test_verify_report.py::test_a_trading_day_missing_from_the_window_fails_the_report"]
+file = "scripts/verify_report.py"
+find = '''    miss = sorted(set(due) - set(dates))'''
+replace = '''    miss = []'''
+
+[[mutation]]
+id = "verify-null-row-stops-layer-f"
+why = "아직 보고 안 된 종목 하나로 DB 대조가 중간에 죽어 멀쩡한 리포트가 검증 실패가 된다"
+guards = ["tests/test_pipeline_e2e.py::test_a_stock_not_reported_yet_does_not_stop_the_db_check"]
+file = "scripts/verify_report.py"
+find = '''[float(v or 0.0) / 1e8 for v in r[1:]]'''
+replace = '''[float(v) / 1e8 for v in r[1:]]'''
+
+[[mutation]]
+id = "x-returns-unread"
+why = "수익률이 거꾸로 실린 글이 통과한다"
+guards = ["tests/test_digest.py::test_x_layer_reads_the_return_streak_gap_revision_flip_and_change_lines"]
+file = "scripts/verify_report.py"
+find = '''if got_ret != want_ret:'''
+replace = '''if False:'''
+
+[[mutation]]
+id = "x-gap-line-unread"
+why = "환산 차 줄이 틀려도 통과한다"
+guards = ["tests/test_digest.py::test_x_layer_reads_the_return_streak_gap_revision_flip_and_change_lines"]
+file = "scripts/verify_report.py"
+find = '''if got_gap != want_gap:'''
+replace = '''if False:'''
+
+[[mutation]]
+id = "x-streak-line-unread"
+why = "연속 줄이 틀려도 통과한다"
+guards = ["tests/test_digest.py::test_x_layer_reads_the_return_streak_gap_revision_flip_and_change_lines"]
+file = "scripts/verify_report.py"
+find = '''if got_st not in want_st:'''
+replace = '''if False:'''
+
+[[mutation]]
+id = "x-revision-line-unread"
+why = "수정 폭 줄이 틀려도 통과한다"
+guards = ["tests/test_digest.py::test_x_layer_reads_the_return_streak_gap_revision_flip_and_change_lines"]
+file = "scripts/verify_report.py"
+find = '''if got_rev != want_rev:'''
+replace = '''if False:'''
+
+[[mutation]]
+id = "x-flip-line-unread"
+why = "부호 바뀐 방향이 거꾸로 적혀도 통과한다"
+guards = ["tests/test_digest.py::test_x_layer_reads_the_return_streak_gap_revision_flip_and_change_lines"]
+file = "scripts/verify_report.py"
+find = '''for c in VX_CAPS} & set(block(head)):'''
+replace = '''for c in VX_CAPS}:'''
+
+[[mutation]]
+id = "x-change-line-unread"
+why = "들고 난 섹터가 뒤바뀌어도 통과한다"
+guards = ["tests/test_digest.py::test_x_layer_reads_the_return_streak_gap_revision_flip_and_change_lines"]
+file = "scripts/verify_report.py"
+find = '''if (C or {}).get("prev_date") and f"- {x.get('ko')}: {said}" not in block('''
+replace = '''if False and f"- {x.get('ko')}: {said}" not in block('''
+
+[[mutation]]
+id = "x-trimmed-streak-refused"
+why = "길이를 줄인 멀쩡한 글을 막는다"
+guards = ["tests/test_digest.py::test_x_layer_accepts_every_trimmed_text"]
+file = "scripts/verify_report.py"
+find = '''want_st += [[short], []]'''
+replace = '''pass'''
+
+[[mutation]]
+id = "x-head-line-unread"
+why = "잠정치를 확정이라고 적은 글이 통과한다"
+guards = ["tests/test_digest.py::test_x_layer_catches_a_digest_that_says_something_else"]
+file = "scripts/verify_report.py"
+find = '''if not lines or str(asof) not in lines[0] or status_label(P) not in lines[0]:'''
+replace = '''if False:'''
+
+[[mutation]]
+id = "x-head-fact-unread"
+why = "다른 날의 사실이 통과한다"
+guards = ["tests/test_digest.py::test_x_layer_catches_a_digest_that_says_something_else"]
+file = "scripts/verify_report.py"
+find = '''if F.get("asof") != asof or F.get("status") != status_label(P):'''
+replace = '''if False:'''
+
+[[mutation]]
+id = "m-frame-unread"
+why = "다른 날·다른 창의 지도가 통과한다"
+guards = ["tests/test_verify_report.py::test_m_layer_catches_a_map_of_another_day_window_or_kind"]
+file = "scripts/verify_report.py"
+find = '''if M.get("windows") != want_w or M.get("markets") != want_m or M.get("asof") != (dates[-1] if N else None):'''
+replace = '''if False:'''
+
+[[mutation]]
+id = "m-demo-mark-unread"
+why = "데모 표지가 뒤바뀐 지도가 통과한다"
+guards = ["tests/test_verify_report.py::test_m_layer_catches_a_map_of_another_day_window_or_kind"]
+file = "scripts/verify_report.py"
+find = '''if bool(M.get("demo")) != bool(P.get("demo")):'''
+replace = '''if False:'''
+
+[[mutation]]
+id = "card-bottom-shows-top"
+why = "카드의 하위 칸이 상위를 보인다"
+guards = ["tests/test_digest.py::test_card_blocks_carry_the_right_numbers_in_the_right_place"]
+file = "scripts/digest.py"
+find = '''<ol>{li(s["bottom"][:rank_n])}</ol>'''
+replace = '''<ol>{li(s["top"][:rank_n])}</ol>'''
+
+[[mutation]]
+id = "card-net-loses-its-sign"
+why = "카드가 순매도를 순매수로 보인다"
+guards = ["tests/test_digest.py::test_card_blocks_carry_the_right_numbers_in_the_right_place"]
+file = "scripts/digest.py"
+find = '''<span class="net-v">{_e(amt(v))}</span>'''
+replace = '''<span class="net-v">{_e(amt(abs(v)))}</span>'''
+
+[[mutation]]
+id = "digest-flip-reversed"
+why = "부호 바뀐 방향이 거꾸로 적힌다"
+guards = ["tests/test_digest.py::test_card_blocks_carry_the_right_numbers_in_the_right_place"]
+file = "scripts/digest.py"
+find = '''f"{n} {amt(a)}→{amt(b)}" for'''
+replace = '''f"{n} {amt(b)}→{amt(a)}" for'''
+
+[[mutation]]
+id = "serve-stale-gzip"
+why = "확정판을 게시한 뒤에도 잠정판 압축본을 준다"
+guards = ["tests/test_serve_reports.py::test_a_republished_report_is_never_served_from_the_old_copy"]
+file = "scripts/serve_reports.py"
+find = '''if hit and hit[0] == key:'''
+replace = '''if hit:'''
+
+[[mutation]]
+id = "serve-any-etag-is-current"
+why = "옛 ETag 로 물어도 바뀐 게 없다고 답한다"
+guards = ["tests/test_serve_reports.py::test_a_republished_report_is_never_served_from_the_old_copy"]
+file = "scripts/serve_reports.py"
+find = '''if self.headers.get("If-None-Match") == etag or'''
+replace = '''if self.headers.get("If-None-Match") or'''
+
+[[mutation]]
+id = "serve-any-date-is-current"
+why = "옛 수정 시각으로 물어도 바뀐 게 없다고 답한다"
+guards = ["tests/test_serve_reports.py::test_a_republished_report_is_never_served_from_the_old_copy"]
+file = "scripts/serve_reports.py"
+find = '''return int(st.st_mtime) <= parsedate_to_datetime(ims).timestamp()'''
+replace = '''return True'''
+
+[[mutation]]
+id = "trust-crashed-verify-passes"
+why = "죽은 검증이 통과로 보인다"
+guards = ["tests/test_trust_page.py::test_a_crashed_or_failed_verify_is_never_a_pass"]
+file = "scripts/trust_page.py"
+find = '''if has["VERIFY_FAILED.txt"] or v["fails"] or not v["complete"]:'''
+replace = '''if has["VERIFY_FAILED.txt"] or v["fails"]:'''
+
+[[mutation]]
+id = "trust-failed-mark-ignored"
+why = "VERIFY_FAILED 폴더가 통과로 보인다"
+guards = ["tests/test_trust_page.py::test_a_crashed_or_failed_verify_is_never_a_pass"]
+file = "scripts/trust_page.py"
+find = '''if has["VERIFY_FAILED.txt"] or v["fails"] or not v["complete"]:'''
+replace = '''if v["fails"] or not v["complete"]:'''
+
+[[mutation]]
+id = "trust-archived-crash-passes"
+why = "보관 원본의 죽은 검증이 통과로 보인다"
+guards = ["tests/test_trust_page.py::test_a_crashed_or_failed_verify_is_never_a_pass"]
+file = "scripts/trust_page.py"
+find = '''{"status": "fail" if v["fails"] or not v["complete"] else "pass"}'''
+replace = '''{"status": "fail" if v["fails"] else "pass"}'''
+
+[[mutation]]
+id = "fresh-cron-heartbeat-only-dropped"
+why = "크론 줄에 적은 하트비트 전용 설정을 무시한다"
+guards = ["tests/test_freshness_check.py::test_cron_env_values_reach_the_check"]
+file = "scripts/freshness_check.sh"
+find = ''' SECTOR_FLOW_HEARTBEAT_ONLY; do'''
+replace = '''; do'''
+
+[[mutation]]
+id = "fresh-cron-webhook-dropped"
+why = "크론의 죽은 웹훅 대신 .env 의 산 웹훅을 본다"
+guards = ["tests/test_freshness_check.py::test_cron_env_values_reach_the_check"]
+file = "scripts/freshness_check.sh"
+find = '''for k in ALERT_WEBHOOK_URL HEARTBEAT_URL'''
+replace = '''for k in HEARTBEAT_URL'''
+
+[[mutation]]
+id = "verify-provisional-calendar-blocks"
+why = "KRX 공지 전 잠정 달력의 하루가 틀려도 그 뒤 리포트가 모두 검증에 걸린다"
+guards = ["tests/test_verify_report.py::test_a_trading_day_missing_from_the_window_fails_the_report"]
+file = "scripts/verify_report.py"
+find = '''    gap = [d for d in miss if d not in maybe]'''
+replace = '''    gap = miss'''
+
 [[removed]]
 id = "broker-kiwoom-flow-window-end-is-asof"
 why = "백필의 끝날(anchor)과 기준일(asof)이 이제 같은 마감된 거래일이라 바꿔 넣어도 동작이 같다 — 끝날이 장중 오늘로 돌아가는 결함은 byo-backfill-keeps-an-open-day 가 본다"

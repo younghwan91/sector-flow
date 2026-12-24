@@ -27,6 +27,7 @@ import json
 import os
 import random
 import re
+import sqlite3
 import subprocess
 import sys
 from pathlib import Path
@@ -267,6 +268,26 @@ def test_pipeline_report_verifies_with_no_failures(report):
     assert "부분 검증" not in v["out"]
     # 검증 대상 줄은 옮겨 갈 이름이다(임시 `.building.NNN` 가 아니다).
     assert "검증 대상: " + str(report["dir"]).rsplit(".building.", 1)[0] + "\n" in v["out"]
+
+
+def test_a_stock_not_reported_yet_does_not_stop_the_db_check(tmp_path, monkeypatch):
+    """기준일 주체 값이 아직 NULL 인 종목 하나(완전성 관문은 통과시킨다)로 DB 대조가 중간에 죽으면 안 된다 —
+    SQL 합이 NULL 이라 ``float(None)`` 으로 끊기고 멀쩡한 리포트가 검증 실패가 됐다."""
+    def with_hole(path, _build=build_db):
+        meta = _build(path)
+        con = sqlite3.connect(path)
+        code, day = con.execute("SELECT code, max(date) FROM supply_demand WHERE source='kiwoom'").fetchone()
+        n = con.execute("UPDATE supply_demand SET individual=NULL, foreign_=NULL, institution=NULL, etc_corp=NULL, "
+                        "invtrt=NULL, penfnd_etc=NULL WHERE code=? AND date=?", (code, day)).rowcount
+        con.commit()
+        con.close()
+        assert n == 1
+        return meta
+
+    monkeypatch.setitem(globals(), "build_db", with_hole)
+    v = verified(run_pipeline(tmp_path), "F")
+    assert "F/검사가 끝까지 돌았는가" not in v["marks"], v["out"][-1500:]
+    assert v["rc"] == 0 and len(v["marks"]) > 15, v["out"][-1500:]
 
 
 def test_layer_subset_marks_equal_the_full_run(report):
