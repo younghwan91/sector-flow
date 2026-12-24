@@ -126,7 +126,14 @@ sector-flow-byo map --db data/byo.db --out data/map
 공유 카드(`map.png`)는 카드 생성기와 Playwright 가 있는 설치본에서만 만들고, 없으면 건너뜁니다(`--no-card` 로 끕니다). 지도는 그대로입니다.
 
 지도 전용 수집에는 수익률·시총이 없습니다. 그래서 수치표·터미널 화면(`sw-flow`·`sw-ledger`)은 이 폴더를 열면
-"수익률 없음(지도 전용 수집)" 이라고 적고 끝납니다. 수익률까지 보려면 `--map-only` 없이 백필하세요(종목당 호출이 약 3배입니다).
+"수익률 없음(지도 전용 수집)" 이라고 적고 끝납니다. 수익률까지 보려면 `--map-only` 없이 백필하고(종목당 호출이 약 3배입니다) 리포트 폴더를 따로 지으세요.
+
+```bash
+mkdir -p data/report
+sector-flow-payload --db data/byo.db --json data/report/payload.json
+sector-flow-numbers --payload data/report/payload.json --html data/report/numbers.html
+sw-flow --dir data/report          # 원장 화면은 sw-ledger --dir data/report
+```
 
 ## 6. 매일 이어 받기
 

@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import json
 import re
+import sqlite3
+from contextlib import closing
 
 import pytest
 
@@ -90,12 +92,21 @@ def test_byo_map_does_not_overwrite_a_report_folder(map_db, tmp_path):
     assert not (out / "map.html").exists()
 
 
-def test_byo_map_stops_when_the_payload_fails(tmp_path, capsys):
-    empty = tmp_path / "empty.db"
-    import sqlite3
-    sqlite3.connect(empty).close()
+def test_byo_map_on_a_db_without_flows_points_to_backfill(tmp_path):
+    """종목 표만 받고 지도를 지으면 다음 명령(backfill)을 말한다 — 운영 DB 의 접속정보 안내가 아니라."""
     out = tmp_path / "o"
-    assert byo.main(["map", "--db", str(empty), "--out", str(out), "--no-card"]) != 0
+    for name, ddl in (("bare", ""), ("universe-only", "CREATE TABLE supply_demand (code TEXT)")):
+        db = tmp_path / f"{name}.db"
+        with closing(sqlite3.connect(db)) as con:
+            con.executescript(ddl)
+        with pytest.raises(SystemExit, match="backfill --map-only"):
+            byo.main(["map", "--db", str(db), "--out", str(out), "--no-card"])
+        assert not out.exists()
+
+
+def test_byo_map_stops_when_the_payload_fails(map_db, tmp_path, capsys):
+    out = tmp_path / "o"
+    assert byo.main(["map", "--db", str(map_db), "--out", str(out), "--asof", "2026-10-31", "--no-card"]) != 0   # 토요일
     assert not (out / "map.html").exists() and "페이로드를 못 지었다" in capsys.readouterr().err
 
 

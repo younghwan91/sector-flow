@@ -43,15 +43,19 @@ def load_payload(db: str, days: int, cached: str | None = None) -> Payload | Flo
     Args:
         db: sector_flow 에 넘길 ``--db`` 값(DSN 또는 sqlite 경로).
         days: sector_flow 에 넘길 ``--days``(거래일 수).
-        cached: 이미 만든 페이로드 JSON 경로. 있는 파일이면 그것을 읽는다.
+        cached: 이미 만든 페이로드 JSON 경로. 주면 그것만 읽는다.
 
     Returns:
         sector_flow 의 JSON 페이로드.
 
     Raises:
+        SystemExit: ``cached`` 를 줬는데 그 파일이 없을 때.
         subprocess.CalledProcessError: sector_flow 를 새로 돌렸는데 0 이 아닌 코드로 끝났을 때.
     """
-    if cached and os.path.exists(cached):
+    if cached:
+        # 없는 경로를 넘어가면 이름을 잘못 적은 사람에게 DB 로 지은 다른 날의 수치표가 조용히 나간다.
+        if not os.path.exists(cached):
+            raise SystemExit(f"--payload {cached} 가 없다 — sector-flow-payload 가 쓴 JSON 의 경로를 준다")
         with open(cached, encoding="utf-8") as f:
             return json.load(f)
     here = os.path.dirname(os.path.abspath(__file__))

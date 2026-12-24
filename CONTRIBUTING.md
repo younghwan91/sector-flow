@@ -12,7 +12,7 @@ sector-flow 에 관심을 가져 주셔서 고맙습니다. 버그 제보·문�
   ```bash
   uv sync
   uv run sw-flow --demo                     # 터미널
-  uv run sector-flow-demo --out ~/sf-demo   # 리포트 폴더 꼴 그대로 — 웹·검증 재현용
+  uv run sector-flow-demo --out ~/sf-demo/2026-10-30   # 리포트 폴더 꼴 그대로 — 웹·검증 재현용(폴더 이름은 데모 기준일)
   ```
 
 - 데모로 재현되지 않는 문제라면 숫자 대신 **꼴**(어느 화면·어느 열·무엇이 어떻게 틀렸나)만 적어 주세요.
@@ -50,12 +50,12 @@ uv run python scripts/verify_merge.py <워크트리> --only render,pty
 - **새 검사**를 넣으면 `tests/mutations.toml` 에 그 검사가 잡아야 할 변이를 같이 넣습니다(검사가 정말 무는지 기계가 봅니다).
 - **수식**의 정본은 `docs/formulas.md` 입니다. 코드를 옮기면 그 `파일:줄` 인용도 고칩니다(`uv run python scripts/docs_refs.py --fix`).
 - **화면 그림**을 바꾸면 합성 데모로 다시 찍습니다(`scripts/demo_shots.py`).
-- **커밋**은 conventional 꼴을 씁니다(`fix(flow): …`). 한국어를 권하지만 영어도 받습니다.
+- **커밋**은 conventional 꼴을 씁니다(`fix(flow): …`). 메시지는 영어로 쓰고 왜 바꿨는지는 본문에 적습니다.
 
 ## PR
 
 1. 이슈로 먼저 이야기하면 방향이 어긋날 일이 줄어듭니다(작은 수정은 바로 PR 도 좋습니다).
-2. PR 하나에 한 가지 변경. CI 가 초록이어야 머지합니다.
+2. base 는 `develop` 입니다(`main` 은 릴리스만 받습니다). PR 하나에 한 가지 변경. CI 가 초록이어야 머지합니다.
 3. PR 템플릿의 확인 항목을 채워 주세요.
 
 기여한 코드는 이 저장소의 [MIT 라이선스](LICENSE)를 따릅니다. 모든 참여자는 [행동 강령](CODE_OF_CONDUCT.md)을 지킵니다.

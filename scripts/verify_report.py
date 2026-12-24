@@ -6898,6 +6898,9 @@ def main() -> int:
     d = os.path.expanduser(a.dir)
     global REPORT_DIR
     REPORT_DIR = d
+    gone = [f for f in ("numbers.html", "payload.json") if not os.path.isfile(os.path.join(d, f))]
+    if gone:
+        raise SystemExit(f"{d} 는 리포트 폴더가 아니다({'·'.join(gone)} 없음) — --dir 에 날짜 폴더를 준다")
     html = open(os.path.join(d, "numbers.html"), encoding="utf-8").read()
     D = json.loads(re.search(r"const D = (\{.*?\});\n", html, re.S).group(1))
     payload = json.load(open(os.path.join(d, "payload.json"), encoding="utf-8"))
