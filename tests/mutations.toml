@@ -12543,8 +12543,16 @@ id = "report-side-step-in-the-foreground"
 why = "부속 단계가 전경이면 크론 TERM 에 셸이 못 끝난다 — rc 137, 원장 없음, .building 잔류"
 guards = ["tests/test_daily_report_flow.py::test_cron_timeout_during_a_side_product_still_records_and_cleans"]
 file = "scripts/daily_report.sh"
-find = "  timeout -k 10s \"$@\" &\n  BOUNDED_PID=$!\n  wait \"$BOUNDED_PID\"\n"
-replace = "  timeout -k 10s \"$@\"\n"
+find = '''
+  timeout -k 10s "$@" &
+  BOUNDED_PID=$!
+  local rc=0
+  wait "$BOUNDED_PID" || rc=$?
+'''
+replace = '''
+  local rc=0
+  timeout -k 10s "$@" || rc=$?
+'''
 
 [[mutation]]
 id = "report-term-leaves-the-side-step-running"
