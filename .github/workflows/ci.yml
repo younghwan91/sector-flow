@@ -133,11 +133,12 @@ jobs:
         if: ${{ needs.plan.outputs.kind != 'docs' }}
         run: uv run --no-sync python scripts/verify_merge.py . --base "origin/${{ github.base_ref || 'main' }}" --only render,pty --demo
       # 3.12+ 에서는 coverage.json 이 **있어야 한다**(없으면 diff_coverage 가 2 로 실패) — 파일 유무로 건너뛰면
-      # 커버리지 실행이 빠져도 초록이다. 새 파일은 하나하나 50% 바닥도 본다.
+      # 커버리지 실행이 빠져도 초록이다. 새 파일은 하나하나 50% 바닥도 본다. 기준은 PR 이 들어갈 브랜치다 — develop PR 을
+      # main 에 대면 먼저 머지된 남의 줄이 분모에 섞여 이 PR 의 빈 줄이 가려진다. 러너가 주는 GITHUB_BASE_REF 는 push 에선 비어 있다.
       - name: Diff coverage (src/ scripts/ 바뀐 줄 80%)
         run: |
           if uv run --no-sync python -c 'import sys; sys.exit(sys.version_info < (3, 12))'; then
-            uv run --no-sync python scripts/diff_coverage.py --base origin/main --json coverage.json --min 80
+            uv run --no-sync python scripts/diff_coverage.py --base "origin/${GITHUB_BASE_REF:-main}" --json coverage.json --min 80
           fi
 
   # 합친 트리의 전체 검증 — 린트·화면 층·전체 pytest·전체 변이를 **잡 하나**에서. 코드 머지당 청구 분의 대부분이고 머리말이 그 산수다.

@@ -107,7 +107,8 @@
 
 ## 판 내기(릴리스·PyPI)
 
-`pyproject.toml` 판과 `CHANGELOG.md` 절을 올리고 PR 로 main 에 넣은 뒤, 그 커밋에 `git tag v<판> && git push origin v<판>`.
+`pyproject.toml` 판과 `CHANGELOG.md` 절을 올리고 PR 로 main 에 넣은 뒤, 그 커밋의 main CI 가 초록으로 끝나면(머지 뒤 30~45분)
+`git tag v<판> && git push origin v<판>`. 먼저 밀면 `release.yml` 이 멈춘다 — CI 가 끝난 뒤 그 실행을 다시 돌린다.
 [`release.yml`](../.github/workflows/release.yml) 이 GitHub Release(wheel·sdist·데모 GIF)를 만들고 이어서 같은 판을 PyPI 에 올린다 —
 토큰 없이 신뢰 게시(OIDC)다. PyPI 설명은 README 를 링크만 절대 주소로 바꿔 싣는다(`hatch_build.py` `PypiReadme`).
 

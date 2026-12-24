@@ -558,15 +558,27 @@ def _png_size(path: Path) -> tuple[int, int]:
     return struct.unpack(">II", head[16:24])
 
 
+def _no_browser(why: str):
+    """브라우저가 없으면 건너뛴다. 주간 워크플로(``SF_WEB_SMOKE_REQUIRED=1``)에서는 실패다 — 거기서도 건너뛰면 아무도 안 본다."""
+    if os.environ.get("SF_WEB_SMOKE_REQUIRED") == "1":
+        pytest.fail(why)
+    pytest.skip(why)
+
+
+def _need_playwright():
+    if importlib.util.find_spec("playwright") is None:
+        _no_browser("Playwright 없음 — uv run --with playwright pytest tests/test_digest.py")
+
+
 def test_png_card_renders_at_card_size(tmp_path):
     """Playwright Chromium 이 있으면 실제로 찍어 크기를 본다. 없으면(CI) 건너뛴다 — 위 HTML 검사가 대신한다."""
-    pytest.importorskip("playwright")
+    _need_playwright()
     (tmp_path / "payload.json").write_text(json.dumps(fixture_payload(final=True), ensure_ascii=False),
                                            encoding="utf-8")
     try:
         rc = dg.main(["--dir", str(tmp_path), "--png", "require"])
     except Exception as e:                                   # pragma: no cover — 브라우저 사정
-        pytest.skip(f"Chromium 을 못 띄웠다: {e}")
+        _no_browser(f"Chromium 을 못 띄웠다: {e}")
     assert rc == 0
     assert _png_size(tmp_path / "digest.png") == (dg.CARD_W, dg.CARD_H)
     F = json.loads((tmp_path / "digest.json").read_text("utf-8"))
@@ -583,7 +595,7 @@ def test_content_past_card_edge_is_overflow():
 
 def test_overflowing_card_is_not_shot(tmp_path):
     """내용이 카드를 넘치면 잘린 PNG 를 남기지 않는다(꼬리 면책이 잘린 카드가 한때 통과했다)."""
-    pytest.importorskip("playwright")
+    _need_playwright()
     P = copy.deepcopy(_long_payload(name_len=3, n=30))
     F = dg.collect(P)
     page = dg.card_html(F, 30).replace("</body>", "<div style='height:400px'>넘침</div></body>")
@@ -592,7 +604,7 @@ def test_overflowing_card_is_not_shot(tmp_path):
         with pytest.raises(dg.CardOverflow):
             dg.render_png(tmp_path / "c.html", tmp_path / "c.png")
     except dg.DigestError as e:                              # pragma: no cover
-        pytest.skip(f"Chromium 을 못 띄웠다: {e}")
+        _no_browser(f"Chromium 을 못 띄웠다: {e}")
     assert not (tmp_path / "c.png").exists()
 
 
@@ -752,7 +764,7 @@ def test_card_last_rung_fits_any_day_with_room():
 def test_card_height_model_never_underestimates_chromium(tmp_path):
     """어림 모형이 실측(Chromium)보다 작지 않고 너무 크지도 않다 — 모든 판, 잠정·확정·긴 날."""
     # mutation-exempt: Chromium(Playwright)이 있을 때만 돈다 — CI·변이 하네스에는 없어 건너뛴다(모형의 정직성 검사)
-    pytest.importorskip("playwright")
+    _need_playwright()
     from playwright.sync_api import sync_playwright
     js = """() => { document.querySelector('footer').style.marginTop = '0';
       const pb = parseFloat(getComputedStyle(document.body).paddingBottom) || 0; let b = 0;
@@ -781,7 +793,7 @@ def test_card_height_model_never_underestimates_chromium(tmp_path):
                     off.append((_card_est_px(F, rung) - page.evaluate(js), rung))
             br.close()
     except Exception as e:                                   # pragma: no cover — 브라우저 사정
-        pytest.skip(f"Chromium 을 못 띄웠다: {e}")
+        _no_browser(f"Chromium 을 못 띄웠다: {e}")
     assert min(d for d, _r in off) >= 0, [x for x in off if x[0] < 0][:3]
     assert max(d for d, _r in off) <= 160, max(off)
 
@@ -789,7 +801,7 @@ def test_card_height_model_never_underestimates_chromium(tmp_path):
 def test_worst_day_provisional_card_is_shot(tmp_path):
     """가장 긴 날의 잠정 리포트도 카드 PNG 가 나온다(사다리 어딘가에서) — 2026-11-13 은 끝까지 넘쳤다."""
     # mutation-exempt: Chromium(Playwright)이 있을 때만 돈다 — 위 어림 검사(test_card_last_rung_fits_any_day_with_room)가 변이로 지킨다
-    pytest.importorskip("playwright")
+    _need_playwright()
     P = _worst_card_payload(name_len=4)
     T = P["today"]                       # 글(길이 상한 1900자)이 들 만큼만 덜어 낸다 — 카드는 여전히 넘쳐 사다리를 탄다
     T["block_suspects"]["markets"]["코스닥"] = []
@@ -802,7 +814,7 @@ def test_worst_day_provisional_card_is_shot(tmp_path):
     try:
         rc = dg.main(["--dir", str(tmp_path), "--png", "require"])
     except Exception as e:                                   # pragma: no cover
-        pytest.skip(f"Chromium 을 못 띄웠다: {e}")
+        _no_browser(f"Chromium 을 못 띄웠다: {e}")
     assert rc == 0 and _png_size(tmp_path / "digest.png") == (dg.CARD_W, dg.CARD_H)
 
 

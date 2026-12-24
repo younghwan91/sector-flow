@@ -131,6 +131,10 @@ def test_weekly_selftest_runs_the_browser_smoke_strictly_without_blocking():
     smoke = next((st for st in steps if "pytest -q tests/test_web_smoke.py" in st), None)
     assert smoke, "주간 잡에 웹 스모크 스텝이 없다"
     assert "playwright install --with-deps chromium" in smoke
+    # 브라우저가 없으면 건너뛰는 검사가 있는 파일은 빠짐없이 여기서 돈다 — 빠진 파일의 검사는 어느 워크플로에서도 안 돈다
+    needs = {f"tests/{p.name}" for p in (REPO / "tests").glob("test_*.py")
+             if p.name != Path(__file__).name and "SF_WEB_SMOKE_REQUIRED" in p.read_text("utf-8")}
+    assert len(needs) >= 3 and all(f in smoke for f in needs), sorted(needs)
     assert 'SF_WEB_SMOKE_REQUIRED: "1"' in smoke, "REQUIRED 없이는 Playwright 가 안 깔려도 건너뛰고 초록이다"
     assert "set -o pipefail" in smoke, "| tee 가 pytest 의 실패 종료코드를 삼킨다"
     issue = next(st for st in steps if "gh issue create" in st)
@@ -138,6 +142,12 @@ def test_weekly_selftest_runs_the_browser_smoke_strictly_without_blocking():
     total = sum(int(x) for x in re.findall(r"^        timeout-minutes: (\d+)", SELFTEST, re.M))
     job_timeout = int(re.search(r"^    timeout-minutes: (\d+)", SELFTEST, re.M).group(1))
     assert total < job_timeout - 10, (total, job_timeout)   # 스텝 상한의 합이 잡 상한에 닿으면 잡이 시간 초과로 빨개진다
+
+
+def test_diff_coverage_is_measured_against_the_branch_the_pr_targets():
+    """develop PR 의 변경 줄을 main 에 대면 먼저 머지된 남의 줄이 분모에 섞여 이 PR 의 빈 줄이 가려진다."""
+    line = next(ln for ln in CI.splitlines() if "scripts/diff_coverage.py --base" in ln)
+    assert '--base "origin/${GITHUB_BASE_REF:-main}"' in line, line
 
 
 def test_every_tee_step_in_our_workflows_sets_pipefail():
@@ -323,4 +333,5 @@ def test_identity_check_flags_owner_leaks_but_not_contributors(tmp_path):
 
     assert verdict("Younghwan Chae", "chyohw97@gmail.com") == 0
     assert verdict("Younghwan Chae", "someone@corp.example") == 1, "소유자 이름에 다른 주소 — 2026-08-29 사고"
+    assert verdict("Claude", "noreply@anthropic.com") == 1, "에이전트 신원은 이름과 상관없이 막는다"
     assert verdict("A Contributor", "123+contrib@users.noreply.github.com") == 0, "기여자 신원은 그 사람 것이다"

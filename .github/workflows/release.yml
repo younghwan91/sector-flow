@@ -2,7 +2,8 @@ name: Release
 
 # 태그(v*)를 밀면 GitHub Release 를 만든다 — 설치본(wheel·sdist)과 README 의 데모 타임랩스 GIF(합성 데모)를 붙이고,
 # 본문은 CHANGELOG.md 의 그 판 절이다. 실데이터는 이 길로 나갈 수 없다: 붙이는 것은 빌드 산출물과 docs/images 의 데모 그림뿐이다.
-# 태그는 main 에 있는 커밋에만 — main 은 ruleset(CI green)을 지나야 들어간다. 판 번호(pyproject)와 태그가 다르면 멈춘다.
+# 태그는 main 에 있고 **main push 의 CI 가 초록으로 끝난** 커밋에만 — ruleset(CI green)은 PR 검사만 보고, 전체 변이와 3.11
+# 테스트는 머지 뒤 30분 넘게 돈다. PyPI 판 번호는 다시 못 쓰니 기다린다. 판 번호(pyproject)와 태그가 다르면 멈춘다.
 # 이어서 같은 판을 PyPI 에 올린다(pypi 잡) — 토큰 없이 신뢰 게시(OIDC). id-token 권한은 그 잡에만, 환경 `pypi` 로 묶는다.
 # 처음 한 번 소유자가 pypi.org 에 pending publisher(레포·release.yml·환경 pypi)를 등록해야 한다(docs/runbook.md).
 # 청구: 태그를 밀 때만 잡 둘 약 2분. main·PR 푸시에는 돌지 않는다.
@@ -13,6 +14,7 @@ on:
 
 permissions:
   contents: write
+  actions: read
 
 jobs:
   release:
@@ -29,6 +31,13 @@ jobs:
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::태그 커밋이 main 에 없다"; exit 1; }
           want="v$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml)"
           [ "$GITHUB_REF_NAME" = "$want" ] || { echo "::error::태그 $GITHUB_REF_NAME 와 pyproject 판 $want 이 다르다"; exit 1; }
+      - name: CI on main is green for this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          n="$(gh run list --workflow ci.yml --branch main --event push --commit "$GITHUB_SHA" --status success --json databaseId --jq length)"
+          [ "$n" -ge 1 ] || { echo "::error::이 커밋의 main CI 가 아직 초록이 아니다 — 끝난 뒤 이 실행을 다시 돌린다(Re-run jobs)"; exit 1; }
       - name: Notes from CHANGELOG
         run: |
           set -euo pipefail
