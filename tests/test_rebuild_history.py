@@ -106,9 +106,10 @@ def test_code_rev_refuses_unmerged_dirty_or_non_git_code_unless_allowed(checkout
     assert not (tmp_path / "r").exists(), "막혔는데 루트를 만들었다"
 
 
-def test_needs_a_date_range(tmp_path):
+def test_needs_a_date_range(tmp_path, capsys):
     with pytest.raises(SystemExit):
         RH.main(["--allow-unmerged", "--root", str(tmp_path / "r")])
+    assert "--dates 가 필요하다" in capsys.readouterr().err, "무엇을 주어야 하는지 말하지 않는다"
     assert not (tmp_path / "r").exists(), "날짜가 없는데 루트부터 만들었다"
 
 
