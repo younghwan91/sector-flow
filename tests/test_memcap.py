@@ -144,6 +144,17 @@ for k in kids:
     assert "memcap: 프로세스 트리" in p.stderr and "상한 150MB" in p.stderr, p.stderr
 
 
+def test_watcher_kills_before_it_writes_so_a_full_disk_cannot_disarm_it(monkeypatch):
+    """로그 자리가 꽉 차 쓰기가 예외를 내도 감시자는 죽이고 계속 돈다."""
+    killed, alive = [], iter([True, True, False])
+    monkeypatch.setattr(memcap, "_alive", lambda _r: next(alive))
+    monkeypatch.setattr(memcap, "_proc_table", lambda: {10: (1, 300, "root"), 11: (10, 400, "hog")})
+    monkeypatch.setattr(memcap.os, "kill", lambda pid, _sig: killed.append(pid))
+    monkeypatch.setattr(memcap.os, "unlink", lambda _p: None)
+    memcap.watch(10, 500, "/dev/full", 0)
+    assert killed == [11, 11]
+
+
 def test_watcher_stands_down_when_an_ancestor_already_runs_one(monkeypatch):
     """자식 하네스마다 감시자가 뜨면 합을 여러 번 재고 한 폭주에 여럿을 죽인다."""
     monkeypatch.setenv(memcap.TREE_LOG_ENV, "/nonexistent/log")
