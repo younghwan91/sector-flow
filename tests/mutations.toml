@@ -14955,6 +14955,14 @@ file = "scripts/templates/sector_numbers.html"
 find = '''*m+0.5+1e-6)'''
 replace = '''*m+0.5+1e-9)'''
 
+[[mutation]]
+id = "caption-missing-file-traceback"
+why = "경로를 잘못 적은 사람이 파이썬 추적만 본다"
+guards = ["tests/test_caption.py::test_a_missing_payload_says_what_to_pass"]
+file = "src/sectorflow/caption.py"
+find = '''    if not path.is_file():'''
+replace = '''    if False:'''
+
 [[removed]]
 id = "broker-kiwoom-flow-window-end-is-asof"
 why = "백필의 끝날(anchor)과 기준일(asof)이 이제 같은 마감된 거래일이라 바꿔 넣어도 동작이 같다 — 끝날이 장중 오늘로 돌아가는 결함은 byo-backfill-keeps-an-open-day 가 본다"

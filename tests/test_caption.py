@@ -92,3 +92,10 @@ def test_a_payload_without_any_sector_still_makes_a_caption():
     f = C.day_facts(P)
     assert f["gave"]["sector"] is None and f["took"]["sector"] is None
     assert "가장 크게 순매도했고(−999억)" in C.caption(P)
+
+
+def test_a_missing_payload_says_what_to_pass(tmp_path, capsys):
+    """경로를 잘못 적으면 파이썬 추적 대신 무엇을 주어야 하는지 한 줄로 끝난다."""
+    assert C.main(["--payload", str(tmp_path / "nope.json")]) == 1
+    err = capsys.readouterr().err
+    assert "nope.json 가 없다" in err and "--demo" in err
