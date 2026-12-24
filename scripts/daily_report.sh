@@ -118,9 +118,11 @@ while IFS= read -r STALE; do
         "$OUT_ROOT/.archive/"*)
           if [ ! -e "$KEEP" ]; then
             mkdir -p "$OUT_ROOT/.archive"
-            mv "$STALE" "$KEEP" && echo "[$(date '+%F %T')] 끊긴 재구성의 원본을 보관 자리로 옮겼다 — $KEEP"
-            continue
-          fi ;;
+          else                               # 재구성의 재구성이 끊겼다 — 보관 자리엔 처음 원본이 있다. 이 판은 따로 보관한다
+            KEEP="$OUT_ROOT/.archive/$(basename "$HOME_DIR").$(date +%Y%m%d%H%M%S)"
+          fi
+          mv "$STALE" "$KEEP" && echo "[$(date '+%F %T')] 끊긴 재구성의 옛 판을 보관 자리로 옮겼다 — $KEEP"
+          continue ;;
       esac
       [ -n "$(find "$STALE" -maxdepth 0 -mtime +0 2>/dev/null)" ] || continue ;;
   esac

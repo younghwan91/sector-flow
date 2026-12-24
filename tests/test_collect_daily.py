@@ -317,6 +317,32 @@ def test_full_daily_after_a_map_only_backfill_fills_the_price_history(tmp_path, 
     assert R.main(["daily", "--db", str(db)]) == 0 and fake.seen == []      # 이제는 최신이다
 
 
+def test_full_daily_after_a_map_only_stretch_leaves_no_hole_in_the_index(tmp_path, monkeypatch):
+    """전체 → 지도 전용 → 전체로 받으면 가운데 며칠의 업종지수가 비고, 빈 날이 0% 로 읽힌 뒤 한 번에 뛴다."""
+    db = tmp_path / "d.db"
+    _patch(monkeypatch, FakeServer(), "2026-11-06 21:00")
+    assert R.main(["backfill", "--db", str(db), "--sectors", "운송/창고", "--days", "20"]) == 0
+    _patch(monkeypatch, FakeServer(), "2026-11-13 21:00")
+    assert R.main(["daily", "--db", str(db), "--map-only"]) == 0
+    _patch(monkeypatch, FakeServer(), "2026-11-20 21:00")
+    assert R.main(["daily", "--db", str(db)]) == 0
+    con = sqlite3.connect(db)
+    flows = [r[0] for r in con.execute("SELECT DISTINCT date FROM supply_demand ORDER BY date")]
+    for code in ("001", "101"):
+        assert [r[0] for r in con.execute("SELECT date FROM sector_index WHERE code=? ORDER BY date", (code,))] == flows
+
+
+def test_a_narrower_run_does_not_undo_the_finished_mark_of_a_wider_one(tmp_path, monkeypatch):
+    db = tmp_path / "d.db"
+    base = ["backfill", "--db", str(db), "--sectors", "운송/창고"]
+    _patch(monkeypatch, FakeServer(), "2026-11-20 21:00")
+    assert R.main([*base, "--days", "20"]) == 0 and R.main([*base, "--map-only", "--days", "5"]) == 0
+    fake = FakeServer()
+    _patch(monkeypatch, fake, "2026-11-20 21:00")
+    assert R.main([*base, "--days", "20", "--resume"]) == 0
+    assert not {"ka10059", "ka10081"} & set(fake.trs()), "이미 다 받은 종목을 다시 받았다"
+
+
 @pytest.mark.parametrize("argv", [["backfill", "--sectors", "운송/창고", "--days", "20"], ["daily"]])
 def test_an_interrupt_between_flows_and_prices_leaves_nothing_of_that_stock(tmp_path, monkeypatch, argv):
     """Ctrl-C 가 수급 뒤 일봉 앞에 오면 원장을 닫는 커밋이 반쪽 종목까지 저장했다."""

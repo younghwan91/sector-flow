@@ -1049,7 +1049,15 @@ def test_an_orphaned_edition_is_restored_right_away_and_a_rebuild_original_is_ar
         (d / "numbers.html").write_text(d.name)
     kept = root / ".archive" / f"{DAYS[-4]}.20261102000000"
     (root / DAYS[-4] / "REBUILT.txt").write_text(f"2026-11-02 00:00 현재 코드(x)·확정 데이터로 다시 만듦; 원본은 {kept}\n")
+    again = root / f"{DAYS[-5]}.replaced.999994"             # 재구성의 재구성 — 적힌 원본은 이미 보관돼 있다
+    first = root / ".archive" / f"{DAYS[-5]}.20261101000000"
+    for d in (again, first, root / DAYS[-5]):
+        d.mkdir(parents=True)
+        (d / "numbers.html").write_text(d.name)
+    (root / DAYS[-5] / "REBUILT.txt").write_text(f"2026-11-03 00:00 현재 코드(y)·확정 데이터로 다시 만듦; 원본은 {first}\n")
     assert _run(repo).returncode == 0
+    saved = {(p / "numbers.html").read_text() for p in (root / ".archive").glob(f"{DAYS[-5]}.*")}
+    assert saved == {first.name, again.name} and not again.exists(), "가운데 판을 지웠다"
     assert (root / DAYS[-3] / "numbers.html").read_text() == orphan.name and not orphan.exists()
     assert (kept / "numbers.html").read_text() == orig.name and not orig.exists()
     assert recent.exists()

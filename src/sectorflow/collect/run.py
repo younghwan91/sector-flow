@@ -716,9 +716,8 @@ def cmd_daily(args: argparse.Namespace) -> int:
         targets = sorted(c for c in stale if c in listed) + new
         add("stocks", write.upsert_stocks(con, [listed[c] for c in targets]))
         if not args.map_only:
-            # 지도 전용으로만 받아 온 저장소엔 업종지수가 없다 — 수급의 첫날부터 받는다.
-            has_index = con.execute("SELECT 1 FROM sector_index LIMIT 1").fetchone()
-            index_from = newest if has_index else min(first_by_sector.values(), default=newest)
+            # 지도 전용으로 받은 구간엔 업종지수가 없다(전부든 가운데 며칠이든) — 늘 수급의 첫날부터 덮어쓴다. 호출은 코드당 한 번 그대로다.
+            index_from = min(first_by_sector.values(), default=newest)
             _collect_indexes(broker.api, con, {listed[c]["sector"] for c in targets}, anchor,
                              oldest=index_from.replace("-", ""), add=add, failed=failed)
         con.commit()
