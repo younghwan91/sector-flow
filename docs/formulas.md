@@ -1,5 +1,5 @@
 # sw-flow · sw-ledger 화면 값의 수식 정의
-<!-- refs-verified-at: 81d9be26dd7e01bac5c07109fb1a48673bc6ba00 -->
+<!-- refs-verified-at: ce04bef12bd44d8b7ccf772d6b3bfdb9a4e3bcd1 -->
 
 두 터미널 화면(`sw-flow`·`sw-ledger`)에 뜨는 모든 값의 정의를 코드 위치와 함께 모은 **정본**이다. 식마다 그것을
 계산하는 `파일:줄` 이 붙어 있고, 지표마다 **근거 수준**(앞날 수익률에 대해 검증된 것이 있나)을 적었다.
@@ -1133,7 +1133,7 @@ $\mathrm{net}_a=\sum_s S_{s,a}$ 는 꼬리까지 더한 값이다(`actor_graph` 
 구간 첫날부터)을 셈한다(`stream_series` `src/sectorflow/flowmap.py:250-280`,
 묶음 `stream_data` `src/sectorflow/flowmap.py:347-351`). 위는 순매수, 아래는 순매도로 쌓고 날마다의 값을 직선으로 잇는다.
 섹터와 섹터를 잇는 구조는 데이터에도 그림에도 없다 — 같은 날 한 섹터의 순매도와 다른 섹터의 순매수는 같은 돈이라는 관측이 아니다.
-검증기 M 층이 이 띠를 일별 배열에서 다시 센다(허용오차 0.06억, `_vm_stream` `scripts/verify_report.py:6593`).
+검증기 M 층이 이 띠를 일별 배열에서 다시 센다(허용오차 0.06억, `_vm_stream` `scripts/verify_report.py:6721`).
 
 ---
 
