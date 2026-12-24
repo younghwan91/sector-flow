@@ -424,7 +424,7 @@ def _fresh(repo: Path) -> None:
 def _run(repo: Path, *args: str, **env) -> subprocess.CompletedProcess:
     e = {k: v for k, v in os.environ.items()
          if k not in ("KR_QUANT_DB", "KR_QUANT_REPORTS", "ALERT_WEBHOOK_URL", "HEARTBEAT_URL",
-                      "SECTOR_FLOW_ALERT") and not k.startswith("SF_CRON_")}
+                      "SECTOR_FLOW_ALERT", "SECTOR_FLOW_HEARTBEAT_ONLY") and not k.startswith("SF_CRON_")}
     e.update(KR_QUANT_UV=str(repo.parent / "uv"), HOME=str(repo.parent), **env)
     return subprocess.run([str(repo / "scripts" / "freshness_check.sh"), "--today", TODAY, *args],
                           capture_output=True, text=True, env=e, timeout=60)
@@ -479,6 +479,24 @@ def test_cron_path_heartbeat_works_without_a_webhook(repo, hook):
     p = _run(repo)
     assert p.returncode == 75 and "ALERT_WEBHOOK_URL 이 비었다" in p.stdout, p.stdout + p.stderr
     assert beats == ["GET"] and "[하트비트] 보냈다" in p.stdout
+
+
+def test_cron_env_values_reach_the_check(repo, hook, tmp_path):
+    """크론 줄에 적은 네 값은 alert.sh 처럼 .env 를 이긴다 — 넘겨 두지 않으면 점검이 다른 값을 보고 "살아 있다" 고 한다."""
+    live, dead = hook(200, b"{}")[0], hook(404, b'{"message": "Unknown Webhook"}')[0]
+    _fresh(repo)
+    _qa_env(repo, f"ALERT_WEBHOOK_URL={live}\n")
+    assert _run(repo).returncode == 0
+    p = _run(repo, ALERT_WEBHOOK_URL=dead)
+    assert p.returncode == 75, p.stdout + p.stderr
+    p = _run(repo, SECTOR_FLOW_ALERT=str(tmp_path / "gone" / "alert.sh"))
+    assert p.returncode == 75 and "alert.sh 가 없다" in p.stdout, p.stdout + p.stderr
+    beat, beats = hook(200, b"OK")
+    _run(repo, HEARTBEAT_URL=beat)
+    assert beats == ["GET"]
+    _qa_env(repo, "")
+    p = _run(repo, HEARTBEAT_URL=beat, SECTOR_FLOW_HEARTBEAT_ONLY="1")
+    assert beats == ["GET", "GET"], p.stdout + p.stderr
 
 
 def test_cron_path_empty_webhook_withholds_the_heartbeat_unless_declared(repo, hook):

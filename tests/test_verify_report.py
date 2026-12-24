@@ -16,6 +16,7 @@ DB·네트워크 없이 합성 페이로드만 쓴다.
 """
 from __future__ import annotations
 
+import copy
 import curses
 import importlib.util
 from pathlib import Path
@@ -411,6 +412,21 @@ def test_m_layer_rejects_any_sector_to_sector_structure():
     data, _html = _map_html(P)
     data["views"]["전체"]["1"]["exchange"]["sectors"][0]["give"]["가상1"] = 1.0
     assert _bad(vr, P, _rerender(data))["structure"]
+
+
+def test_m_layer_catches_a_map_of_another_day_window_or_kind():
+    """기준일·창·시장·데모 표지·보기 하나 — 지도가 다른 날(또는 합성) 것이면 머리 검사가 잡는다."""
+    vr = _load()
+    P = _map_payload()
+
+    def cut_view(d: dict) -> None:
+        del d["views"]["전체"]["5"]
+
+    for tamper in (lambda d: d.update(asof="1999-01-04"), lambda d: d.update(windows=d["windows"][:-1]),
+                   lambda d: d.update(markets=d["markets"][:-1]), lambda d: d.update(demo=not d.get("demo")), cut_view):
+        data = copy.deepcopy(_map_html(P)[0])
+        tamper(data)
+        assert vr.map_mismatches(P, _rerender(data))["frame"], tamper
 
 
 def test_m_layer_catches_avoided_words_in_the_page_text():

@@ -6191,11 +6191,45 @@ def _vx_run(days: int | None) -> str:
     return "" if not days else "·신규" if days == 1 else f"·{days}일째"
 
 
+def _vx_ret(v: float | None) -> str:
+    """다이제스트의 수익률 글자(소수 2자리, 부호).
+
+    Args:
+        v: 수익률(%). None 이면 결측.
+
+    Returns:
+        ``"+1.23%"``·``"-0.50%"`` 꼴. 결측은 ``"—"``.
+    """
+    return "—" if v is None else ("+" if v >= 0 else "-") + f"{_vx_rhu(abs(v) * 100) / 100:.2f}%"
+
+
+def _vx_streak(f: dict | None) -> str:
+    """다이제스트의 연속 순매매 한 토막.
+
+    Args:
+        f: 연속 사실(``days``·``sign``·``sum`` 억원·``pct``). 없으면 None.
+
+    Returns:
+        ``"7일 연속 순매도 누적 -4.1조(98)"`` 꼴. 연속이 없으면 ``"연속 없음(오늘 ≈0)"``.
+    """
+    if not f or not f.get("days"):
+        return "연속 없음(오늘 ≈0)"
+    v = f.get("sum")
+    if v is None:
+        total = "—"
+    elif _vx_rhu(abs(v)) >= 10000:
+        total = ("+" if v >= 0 else "-") + f"{_vx_rhu(abs(v) / 1000) / 10:.1f}조"
+    else:
+        total = _vx_amt(v) + "억"
+    return f"{f['days']}일 연속 {'순매수' if f.get('sign', 0) > 0 else '순매도'} 누적 {total}{_vx_tag(f.get('pct'))}"
+
+
 def digest_mismatches(P: dict, F: dict, md: str) -> dict[str, list[str]]:
     """다이제스트 사실(``digest.json`` = ``F``)과 글(``digest.md``)이 페이로드 ``P``·화면과 어긋난 곳 — 검사 키 → 어긋남.
 
     값은 여기서 다시 센다: 시장 4주체 줄, 가장 큰 주체(|금액| 최대), 섹터 상·하위(금액 순·이름순, 하위는 상위와 안 겹침),
-    1년 %ile 극단(보이는 정수 ≥95·≤5, 며칠째는 ``day_change``), 부호 바뀐 섹터·20일 상위 변동(페이로드 그대로).
+    1년 %ile 극단(보이는 정수 ≥95·≤5, 며칠째는 ``day_change``), 1일 수익률·환산 차·연속·수정 폭 줄, 부호 바뀐 섹터·20일
+    상위 변동(사실과 글 둘 다).
     요약 문장은 화면과 같은 ``sectorflow.summary`` 의 글자, 극단 목록은 TUI 목록(웹이 같은지는 W 층)과도 같아야 한다.
     글은 길이가 넘치면 목록을 줄이므로(``digest.TRIM_LADDER``) 줄인 어느 판이든 받는다.
 
@@ -6238,6 +6272,71 @@ def digest_mismatches(P: dict, F: dict, md: str) -> dict[str, list[str]]:
         out["dominant"].append(f"{dom} vs 화면 {FV.dominant_of(P, VX_MARKET)}")
     elif big is not None and (dom is None or abs((net.get(dom) or {}).get("v") or 0.0) != big):
         out["dominant"].append(f"{dom} 의 |금액| 이 최대({big})가 아니다")
+
+    def block(head: str) -> list[str]:
+        """``head`` 로 시작하는 줄 다음부터 빈 줄 앞까지 — 같은 ``- 기관: …`` 꼴이 여러 묶음에 있어 묶음을 가려 본다.
+
+        Args:
+            head: 묶음 머리 줄의 앞 글자.
+
+        Returns:
+            그 묶음의 줄들. 머리가 없으면 빈 목록.
+        """
+        i = next((k for k, ln in enumerate(lines) if ln.startswith(head)), None)
+        if i is None:
+            return []
+        rest = lines[i + 1:]
+        return rest[:rest.index("")] if "" in rest else rest
+
+    want_ret = []
+    for m in P.get("markets") or []:
+        k = (T.get("krx_index") or {}).get(m) or {}
+        own = ((T.get("market") or {}).get(m) or {}).get("ret") or {}
+        want_ret.append(f"- {m}: {k.get('name') or '지수 없음'} {_vx_ret((k.get('ret') or {}).get('1'))}"
+                        f" | 바구니 {_vx_ret(own.get('1'))}")
+    got_ret = block("1일 수익률")
+    if got_ret != want_ret:
+        out["ret"].append(f"{got_ret} vs {want_ret}")
+
+    warn = T.get("approx_gap_warn", 5.0)
+    want_gap = []
+    for m in [VX_MARKET, *(P.get("markets") or [])]:
+        g = (((T.get("market") or {}).get(m) or {}).get("approx_gap") or {}).get("pct")
+        if g is not None and g > warn:
+            want_gap.append(f"- 종가·VWAP 환산 차 큼({m} {_vx_rhu(g * 10) / 10:.1f}%)")
+    got_gap = [ln for ln in lines if ln.startswith("- 종가·VWAP 환산 차 큼(")]
+    if got_gap != want_gap:
+        out["gap"].append(f"{got_gap} vs {want_gap}")
+
+    # 연속 줄 — 넘치면 최장 섹터부터 빠지고 그다음 줄째 빠진다. 상·하위를 다 적은 판(3개)이면 온전한 줄이어야 한다.
+    ST = T.get("streaks") or {}
+    mkt = ((ST.get("market") or {}).get(VX_MARKET) or {}).get(dom)
+    got_st = [ln for ln in lines if ln.startswith("연속 순매매[")]
+    want_st: list[list[str]] = [[]]
+    if mkt:
+        ko_dom = dict(VX_NET).get(dom, dom)
+        short = f"연속 순매매[일·누적(연속 길이 1년%ile)] — {ko_dom}: {_vx_streak(mkt)}"
+        sec = ((ST.get("longest") or {}).get(VX_MARKET) or {}).get(dom)
+        sec_f = (((ST.get("sectors") or {}).get(VX_MARKET) or {}).get(sec) or {}).get(dom)
+        want_st = [[short + (f" · 최장 섹터 {sec} {_vx_streak(sec_f)}" if sec else "")]]
+        if not any(ln.startswith(f"오늘 섹터 순매수 상·하위 {VX_RANKS[0]}[") for ln in lines):
+            want_st += [[short], []]
+    if got_st not in want_st:
+        out["streak"].append(f"{got_st} vs {want_st[0]}")
+
+    R = P.get("revision_stats")
+    want_rev = []
+    if not P.get("final") and not P.get("finalize_unverified") and isinstance(R, dict):
+        if not R.get("n_dates") or R.get("rel_median_pct") is None:
+            want_rev = ["잠정→확정 수정 폭: 아직 확정 기록이 없다"]
+        else:
+            keep = R.get("top3_keep_pct")
+            want_rev = [f"최근 {R['n_dates']}일 잠정→확정: 섹터 칸 중앙 {int(_vx_rhu(R['rel_median_pct']))}%,"
+                        f" 부호 뒤집힘 {R.get('flips', 0)}회"
+                        + (f", 상위3 유지 {int(_vx_rhu(keep))}%" if keep is not None else "")]
+    got_rev = [ln for ln in lines if re.match(r"잠정→확정 수정 폭|최근 \d+일 잠정→확정", ln)]
+    if got_rev != want_rev:
+        out["revision"].append(f"{got_rev} vs {want_rev}")
 
     S = (T.get("sectors") or {}).get(VX_MARKET) or {}
     DC = T.get("day_change") or {}
@@ -6290,6 +6389,10 @@ def digest_mismatches(P: dict, F: dict, md: str) -> dict[str, list[str]]:
                   if x["sector"] not in VX_EXCLUDED]
             if s.get("flips") != wf:
                 out["flip"].append(f"{ko} {s.get('flips')} vs {wf}")
+            items = [f"{n} {_vx_amt(x)}→{_vx_amt(y)}" for n, x, y in wf]
+            head = f"어제({DC['prev_date'][5:]})와 부호 바뀐 섹터["
+            if not {f"- {ko}: {_vx_capped(items, c)}" for c in VX_CAPS} & set(block(head)):
+                out["flip"].append(f"{ko} 글의 부호 바뀐 줄이 페이로드와 다르다")
 
     C = P.get("change")
     for x in (F.get("change") or {}).get("actors") or []:
@@ -6299,6 +6402,17 @@ def digest_mismatches(P: dict, F: dict, md: str) -> dict[str, list[str]]:
         want_x = [n for n in t["exited"] if n not in VX_EXCLUDED] if ok else None
         if (x.get("entered"), x.get("exited")) != (want_e, want_x):
             out["change"].append(f"{x.get('ko')} {x.get('entered')}/{x.get('exited')} vs {want_e}/{want_x}")
+        top_n = (C or {}).get("top_n", 5)
+        if want_e is None or want_x is None:
+            said = "비교 없음"
+        elif not want_e and not want_x:
+            said = "변동 없음"
+        else:
+            said = (f"상위{top_n}에 새로 든 섹터: {' · '.join(want_e) or '없음'}"
+                    f" · 빠진 섹터: {' · '.join(want_x) or '없음'}")
+        if (C or {}).get("prev_date") and f"- {x.get('ko')}: {said}" not in block(
+                f"{(C or {}).get('window', 20)}일 순매수 상위{top_n} 변동"):
+            out["change"].append(f"{x.get('ko')} 글의 변동 줄이 '{said[:40]}' 가 아니다")
     return out
 
 
@@ -6309,6 +6423,10 @@ VX_CHECKS = (("head", "기준일·값의 지위 = 페이로드"),
              ("dominant", "가장 큰 주체 = 화면(같은 규칙)·|금액| 최대"),
              ("rank", "섹터 상·하위 = 페이로드에서 다시 센 순위(금액 순·이름순)"),
              ("extreme", "1년%ile 극단 목록 = 보이는 정수로 다시 셈 = 화면 목록"),
+             ("ret", "1일 수익률 줄(KRX 지수·바구니) = 페이로드"),
+             ("gap", "종가·VWAP 환산 차 줄 = 페이로드의 문턱 넘은 시장"),
+             ("streak", "연속 순매매 줄 = today.streaks"),
+             ("revision", "잠정→확정 수정 폭 줄 = payload.revision_stats"),
              ("flip", "어제와 부호 바뀐 섹터 = today.day_change"),
              ("change", "20일 상위 변동 = payload.change"))
 
