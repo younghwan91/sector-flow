@@ -47,6 +47,7 @@ Run:  python scripts/verify_report.py --dir reports/2026-08-27
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import math
 import os
@@ -811,11 +812,12 @@ def _krx_calendar() -> ModuleType:
     Returns:
         ``krx_calendar`` 모듈.
     """
-    here = os.path.dirname(os.path.abspath(__file__))
-    if here not in sys.path:
-        sys.path.insert(0, here)
-    import krx_calendar
-    return krx_calendar
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "krx_calendar.py")
+    spec = importlib.util.spec_from_file_location("sectorflow_krx_calendar", path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
 
 
 def layer_b(payload: dict, db: str | None, asof: "str | None" = None) -> None:
