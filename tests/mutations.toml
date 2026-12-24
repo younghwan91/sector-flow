@@ -4682,7 +4682,7 @@ why = """확정치를 확인하지 않고 재구성을 확정이라 적는다 �
 그날을 영영 건너뛰고, 잠정치가 '확정' 으로 남는다(리뷰 MAJOR)."""
 guards = ["tests/test_daily_report_flow.py::test_rebuild_without_confirmed_finalize_stays_provisional"]
 file = "scripts/daily_report.sh"
-find = "  if [ \"$REBUILD_FINAL_RC\" -eq 0 ]; then"
+find = '''  if [ "$REBUILD_FINAL_RC" -eq 0 ] || [ -f "$DEST/FINAL.txt" ]; then'''
 replace = "  if true; then"
 
 [[mutation]]
@@ -12543,8 +12543,16 @@ id = "report-side-step-in-the-foreground"
 why = "부속 단계가 전경이면 크론 TERM 에 셸이 못 끝난다 — rc 137, 원장 없음, .building 잔류"
 guards = ["tests/test_daily_report_flow.py::test_cron_timeout_during_a_side_product_still_records_and_cleans"]
 file = "scripts/daily_report.sh"
-find = "  timeout -k 10s \"$@\" &\n  BOUNDED_PID=$!\n  wait \"$BOUNDED_PID\"\n"
-replace = "  timeout -k 10s \"$@\"\n"
+find = '''
+  timeout -k 10s "$@" &
+  BOUNDED_PID=$!
+  local rc=0
+  wait "$BOUNDED_PID" || rc=$?
+'''
+replace = '''
+  local rc=0
+  timeout -k 10s "$@" || rc=$?
+'''
 
 [[mutation]]
 id = "report-term-leaves-the-side-step-running"
@@ -15261,7 +15269,7 @@ id = "report-stale-build-not-swept"
 why = "KILL·OOM 이 남긴 <기준일>.building.N 이 리포트 한 벌씩 reports/ 에 쌓여 디스크가 찬다"
 guards = ["tests/test_daily_report_flow.py::test_stale_build_and_replaced_folders_are_swept_under_the_lock"]
 file = "scripts/daily_report.sh"
-find = '''done < <(find "$OUT_ROOT" -mindepth 1 -maxdepth 1 -type d \( -name '*.building.*' -o -name '*.replaced.*' \) -mtime +0 2>/dev/null)'''
+find = '''done < <(find "$OUT_ROOT" -mindepth 1 -maxdepth 1 -type d \( -name '*.building.*' -mtime +0 -o -name '*.replaced.*' \) 2>/dev/null)'''
 replace = '''done < /dev/null'''
 
 [[mutation]]
@@ -15277,7 +15285,7 @@ id = "report-sweep-ignores-age"
 why = "나이를 안 보면 다른 루트 규칙으로 짓는 중인 폴더(잠금 밖 손 작업)까지 지운다"
 guards = ["tests/test_daily_report_flow.py::test_stale_build_and_replaced_folders_are_swept_under_the_lock"]
 file = "scripts/daily_report.sh"
-find = '''\( -name '*.building.*' -o -name '*.replaced.*' \) -mtime +0 2>/dev/null)'''
+find = '''\( -name '*.building.*' -mtime +0 -o -name '*.replaced.*' \) 2>/dev/null)'''
 replace = '''\( -name '*.building.*' -o -name '*.replaced.*' \) 2>/dev/null)'''
 
 [[mutation]]
@@ -16171,3 +16179,84 @@ guards = ["tests/test_sector_flow_cap.py::test_a_window_without_any_valid_return
 file = "scripts/sector_flow.py"
 find = '''["ret"].count() > 0)'''
 replace = '''["ret"].count() >= 0)'''
+
+[[mutation]]
+id = "report-orphan-waits-a-day"
+why = "그날의 유일한 사본이 하루 동안 .replaced 로 남아 latest 가 끊긴 채다"
+guards = ["tests/test_daily_report_flow.py::test_an_orphaned_edition_is_restored_right_away_and_a_rebuild_original_is_archived"]
+file = "scripts/daily_report.sh"
+find = '''-mtime +0 -o -name '*.replaced.*' \)'''
+replace = '''-mtime +0 -o -name '*.replaced.*' -mtime +0 \)'''
+
+[[mutation]]
+id = "report-rebuild-original-not-archived"
+why = "끊긴 재구성의 원본을 보관하지 않고 하루 뒤 지운다 — 다시 만들 수 없는 저녁 게시본이다"
+guards = ["tests/test_daily_report_flow.py::test_an_orphaned_edition_is_restored_right_away_and_a_rebuild_original_is_archived"]
+file = "scripts/daily_report.sh"
+find = '''          if [ ! -e "$KEEP" ]; then'''
+replace = '''          if false; then'''
+
+[[mutation]]
+id = "report-failed-swap-not-rolled-back"
+why = "새 판을 못 넣었는데 옛 판을 안 되돌려 기준일 폴더가 사라진다"
+guards = ["tests/test_daily_report_flow.py::test_a_failed_swap_puts_the_published_edition_back"]
+file = "scripts/daily_report.sh"
+find = '''mv "$BUILD" "$DEST" || { mv "$OLD" "$DEST"; exit 1; }'''
+replace = '''mv "$BUILD" "$DEST"'''
+
+[[mutation]]
+id = "report-skip-leaves-latest-behind"
+why = "latest 를 걸기 전에 끊긴 게시를 다음 실행이 0 으로 건너뛰어 옛 날짜가 남는다"
+guards = ["tests/test_daily_report_flow.py::test_a_skipping_run_repairs_a_latest_left_behind_but_never_moves_it_back"]
+file = "scripts/daily_report.sh"
+find = '''
+건너뛴다(휴장일이거나 재실행)."
+  _repair_latest
+'''
+replace = '''
+건너뛴다(휴장일이거나 재실행)."
+'''
+
+[[mutation]]
+id = "report-repair-moves-latest-back"
+why = "건너뛰는 실행이 더 새 날짜를 가리키던 latest 를 뒤로 돌린다"
+guards = ["tests/test_daily_report_flow.py::test_a_skipping_run_repairs_a_latest_left_behind_but_never_moves_it_back"]
+file = "scripts/daily_report.sh"
+find = '''[[ "$cur" < "$ASOF" ]]'''
+replace = '''[[ "$cur" != "$ASOF" ]]'''
+
+[[mutation]]
+id = "report-rebuild-demotes-a-final-day"
+why = "뒤의 확정 작업이 실패했다고 이미 확정된 날을 재구성이 잠정으로 내린다"
+guards = ["tests/test_daily_report_flow.py::test_rebuilding_a_final_day_keeps_it_final_when_a_later_finalize_failed"]
+file = "scripts/daily_report.sh"
+find = '''"$REBUILD_FINAL_RC" -eq 0 ] || [ -f "$DEST/FINAL.txt" ]; then'''
+replace = '''"$REBUILD_FINAL_RC" -eq 0 ]; then'''
+
+[[mutation]]
+id = "report-root-read-before-env"
+why = ".env 의 리포트 루트를 배치만 무시해 점검과 다른 폴더를 본다"
+guards = ["tests/test_daily_report_flow.py::test_the_report_root_in_the_env_file_is_honoured"]
+file = "scripts/daily_report.sh"
+find = '''OUT_ROOT="${KR_QUANT_REPORTS:-$REPO/reports}"'''
+replace = '''OUT_ROOT="$REPO/reports"'''
+
+[[mutation]]
+id = "memcap-write-failure-disarms-the-watcher"
+why = "로그를 못 쓰면 감시자가 죽어 트리 상한이 사라진다 — 운영 DB 를 죽인 폭주를 막는 상한이다"
+guards = ["tests/test_memcap.py::test_watcher_kills_before_it_writes_so_a_full_disk_cannot_disarm_it"]
+file = "scripts/memcap.py"
+find = '''
+                    f.write(line + "\n")
+            except OSError:'''
+replace = '''
+                    f.write(line + "\n")
+            except ValueError:'''
+
+[[mutation]]
+id = "rebuild-empty-range-succeeds"
+why = "거꾸로 적은 구간이 문제 0건·0 으로 끝난다"
+guards = ["tests/test_rebuild_history.py::test_a_range_without_weekdays_is_an_error_not_a_clean_finish"]
+file = "scripts/rebuild_history.py"
+find = '''    if not days:'''
+replace = '''    if False:'''

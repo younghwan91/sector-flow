@@ -32,11 +32,12 @@ set -euo pipefail
 # 죽었다. set -euo pipefail 이라 `cd "$REPO"` 에서 즉사하는데, 이 배치는
 # 평일 18:10 크론이라 09-12(토)엔 안 돌았고 첫 실패는 월요일이 될 뻔했다.
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-OUT_ROOT="${KR_QUANT_REPORTS:-$REPO/reports}"
-DAYS="${KR_QUANT_REPORT_DAYS:-260}"
 cd "$REPO"
 # uv 찾기·.env 불러오기는 freshness_check.sh 와 같이 쓴다.
 . "$REPO/scripts/_env.sh"
+# .env 를 읽은 **뒤**에 정한다 — 앞에서 정하면 .env 의 값을 배치만 못 봐 freshness_check 와 다른 폴더를 본다.
+OUT_ROOT="${KR_QUANT_REPORTS:-$REPO/reports}"
+DAYS="${KR_QUANT_REPORT_DAYS:-260}"
 
 # **운영 사건 원장(reports/events.jsonl).** 폴더 바꿔 끼우기가 INCOMPLETE·VERIFY_FAILED 흔적과 mtime 을 지우고
 # cron.log 는 돌아서, "언제 게시됐나·몇 번 막혔나·게시 뒤 숫자가 바뀐 날" 을 나중에 셀 수 없었다. 그래서 실행마다
@@ -67,7 +68,10 @@ BOUNDED_PID=""
 _bounded() {
   timeout -k 10s "$@" &
   BOUNDED_PID=$!
-  wait "$BOUNDED_PID"
+  local rc=0
+  wait "$BOUNDED_PID" || rc=$?
+  BOUNDED_PID=""                             # 끝난 번호가 재사용되면 뒤에 온 TERM 이 남의 프로세스를 끊는다
+  return "$rc"
 }
 _bounded_stop() { [ -z "${BOUNDED_PID:-}" ] || kill -TERM "$BOUNDED_PID" 2>/dev/null || true; }
 
@@ -96,7 +100,8 @@ if ! flock -n 9; then
 fi
 # **KILL·OOM 이 남긴 짓던 폴더 청소.** 잠금을 쥐었으니 이 루트에서 짓는 실행은 이것뿐이다 — 남은 <기준일>.building.N 은
 # 끊긴 실행의 것이다. 하루 지난 것만 지운다(.asof_err.* 와 같은 규칙). <기준일>.replaced.N 은 바꿔 끼우기 도중에 끊긴 옛 게시본이라
-# 제자리(<기준일>)가 비었으면 지우지 않고 되돌린다 — 그 폴더가 그날의 유일한 사본이다.
+# 제자리(<기준일>)가 비었으면 지우지 않고 **나이와 무관하게 바로** 되돌린다 — 그 폴더가 그날의 유일한 사본이고, 하루를 기다리면 그 사이
+# latest 가 끊기고 관문에 막힌 INCOMPLETE 폴더가 그 자리를 차지한다. 재구성이 끊긴 것이면 REBUILT.txt 가 적은 보관 자리로 옮긴다.
 STALE=""
 while IFS= read -r STALE; do
   [ -n "$STALE" ] || continue
@@ -106,10 +111,21 @@ while IFS= read -r STALE; do
       if [ ! -e "$HOME_DIR" ]; then
         mv "$STALE" "$HOME_DIR" 2>/dev/null && echo "[$(date '+%F %T')] 끊긴 바꿔 끼우기의 옛 게시본을 제자리로 되돌렸다 — $HOME_DIR"
         continue
-      fi ;;
+      fi
+      # 재구성이 옛 판을 .archive 로 옮기기 전에 끊겼다 — 원본은 지우지 않는다(머리말).
+      KEEP="$(sed -n '1s/.*; 원본은 //p' "$HOME_DIR/REBUILT.txt" 2>/dev/null || true)"
+      case "$KEEP" in
+        "$OUT_ROOT/.archive/"*)
+          if [ ! -e "$KEEP" ]; then
+            mkdir -p "$OUT_ROOT/.archive"
+            mv "$STALE" "$KEEP" && echo "[$(date '+%F %T')] 끊긴 재구성의 원본을 보관 자리로 옮겼다 — $KEEP"
+            continue
+          fi ;;
+      esac
+      [ -n "$(find "$STALE" -maxdepth 0 -mtime +0 2>/dev/null)" ] || continue ;;
   esac
   rm -rf "$STALE" 2>/dev/null && echo "[$(date '+%F %T')] 끊긴 실행이 남긴 폴더를 지웠다 — $STALE"
-done < <(find "$OUT_ROOT" -mindepth 1 -maxdepth 1 -type d \( -name '*.building.*' -o -name '*.replaced.*' \) -mtime +0 2>/dev/null)
+done < <(find "$OUT_ROOT" -mindepth 1 -maxdepth 1 -type d \( -name '*.building.*' -mtime +0 -o -name '*.replaced.*' \) 2>/dev/null)
 
 # 실패 사유는 보여 준다 — 버리면 `set -e` 때문에 아래 안내까지 못 가고 빈 알림으로 끝난다.
 # libpq 가 접속 문자열을 되읊을 수 있어 비밀번호 자리는 가린다(뒤 단계의 DB 오류는 크론 래퍼 cron_run.sh 의 _mask 가 가린다).
@@ -185,6 +201,20 @@ PY
 fi
 
 DEST="$OUT_ROOT/$ASOF"
+# latest 를 $DEST 로 — 링크는 옆에 새로 만들어 rename 으로 갈아 끼운다(ln -sfn 은 지웠다 다시 만들어 그 사이 latest 가 잠깐 없다).
+_link_latest() {
+  ln -sfn "$DEST" "$OUT_ROOT/.latest.$$"
+  mv -Tf "$OUT_ROOT/.latest.$$" "$OUT_ROOT/latest"
+}
+# 폴더는 제자리에 들어갔는데 latest 를 걸기 전에 끊긴 실행을 고친다 — 건너뛰는 실행이 0 으로 끝나며 옛 날짜를 가리킨 채 두었다.
+_repair_latest() {
+  local cur
+  cur="$(basename "$(readlink "$OUT_ROOT/latest" 2>/dev/null || echo none)")"
+  if [ ! -d "$OUT_ROOT/$cur" ] || [[ "$cur" < "$ASOF" ]]; then
+    _link_latest
+    echo "[$(date '+%F %T')] latest 가 $cur 에 남아 있어 $DEST 로 걸었다(끊긴 게시)."
+  fi
+}
 # 건너뛰기는 **데이터**가 그대로일 때를 위한 것이다(휴장일 재실행). 리포트에 실리는
 # 값이 늘어났을 때는 데이터가 같아도 다시 만들어야 하는데, 그럴 방법이 없었다 —
 # 열을 추가하고 나서 사용자 화면에 새 열이 통째로 비어 있었고, 원인은 코드가 아니라
@@ -232,7 +262,8 @@ from datetime import date, timedelta
 import finalize_done as f
 print(int(date.fromisoformat(os.environ["KR_QUANT_ASOF"]) < date.fromisoformat(os.environ["KR_TODAY"]) - timedelta(days=f.WINDOW_DAYS)))')"
   FINALIZE_STATE="verified"
-  if [ "$REBUILD_FINAL_RC" -eq 0 ]; then
+  # 이미 FINAL.txt 가 있으면 그때 확인한 날이다 — 뒤의 daily_finalize 가 실패해 지금 확인이 안 돼도 잠정으로 내리지 않는다.
+  if [ "$REBUILD_FINAL_RC" -eq 0 ] || [ -f "$DEST/FINAL.txt" ]; then
     FINAL_OK=1
   elif [ "$WINDOW_PASSED" = "1" ]; then
     FINALIZE_STATE="unverified"
@@ -246,6 +277,7 @@ elif [ -f "$DEST/FINAL.txt" ]; then
   FINAL_OK=1
   if [ -n "${KR_QUANT_FINAL:-}" ] && [ -z "${KR_QUANT_FORCE:-}" ] && [ ! -f "$DEST/VERIFY_FAILED.txt" ]; then
     echo "[$(date '+%F %T')] $ASOF 는 이미 확정치로 만들었다 — 건너뛴다."
+    _repair_latest
     EV_OUTCOME="skipped"
     exit 0
   fi
@@ -280,6 +312,7 @@ fi
 if [ -f "$DEST/numbers.html" ] && [ ! -f "$DEST/VERIFY_FAILED.txt" ] && [ -z "${KR_QUANT_FORCE:-}" ] \
    && [ -z "$FINAL_REBUILD" ] && [ -z "$LATE_FILL" ]; then
   echo "[$(date '+%F %T')] $ASOF 리포트가 이미 있다 — 건너뛴다(휴장일이거나 재실행)."
+  _repair_latest
   # 여기서는 휴장과 수집 실패를 안 가른다(갈라 내는 것은 20:30 freshness_check 와 KRX 달력) — 지금 보는 사람에게 사실을 준다.
   if [[ "$ASOF" < "$TODAY" ]]; then
     echo "    최신 수급이 오늘($TODAY)이 아니다. 오늘이 거래일이면 수집이 안 된 것이다 — quant-airflow 를 확인하라."
@@ -499,8 +532,8 @@ fi
 # **바꿔 끼우기부터 latest 까지는 시그널에 끊기지 않는다.** 두 mv 사이에 크론 timeout 의 TERM 이 오면 트랩이 다 지은 $BUILD 를
 # 지워 <기준일> 이 통째로 사라지고 latest 가 끊겼다(timeout 은 프로세스 그룹 전체에 보내 mv 자신도 죽는다). 그래서 이 구간은
 # 시그널을 무시하는 서브셸에서 돌리고(무시는 자식 mv 에게 물려진다), 그 사이 이 셸에 온 시그널은 적어 두었다가 다 끝난 뒤
-# 그 번호로 끝낸다. 재구성은 latest 를 뒤로 돌리지 않는다 — 지금 latest 보다 늦거나 같은 날일 때만 옮긴다. 링크는 옆에 새로
-# 만들어 rename 으로 갈아 끼운다(ln -sfn 은 지웠다 다시 만들어 그 사이 latest 가 잠깐 없다).
+# 그 번호로 끝낸다. 재구성은 latest 를 뒤로 돌리지 않는다 — 지금 latest 보다 늦거나 같은 날일 때만 옮긴다.
+# 새 판을 못 넣으면 옛 판을 제자리로 되돌린다 — 안 그러면 <기준일> 이 없어지고 latest 가 끊긴다.
 CUR_LATEST="$(basename "$(readlink "$OUT_ROOT/latest" 2>/dev/null || echo none)")"
 MOVE_LATEST=""
 if [ -z "$REBUILD" ] || [ ! -d "$OUT_ROOT/$CUR_LATEST" ] || [[ ! "$ASOF" < "$CUR_LATEST" ]]; then
@@ -517,19 +550,18 @@ trap 'DEFER_SIG=143' TERM
   trap '' HUP INT TERM
   if [ -n "$HAD_DEST" ]; then
     mv "$DEST" "$OLD"
-    mv "$BUILD" "$DEST"
+    mv "$BUILD" "$DEST" || { mv "$OLD" "$DEST"; exit 1; }
     if [ -n "$REBUILD" ]; then
       mkdir -p "$OUT_ROOT/.archive"
       mv "$OLD" "$ARCHIVED"
     else
-      rm -rf "$OLD"
+      rm -rf "$OLD" || true                  # 남으면 하루 뒤 위 청소가 지운다 — latest 를 거는 일을 막지 않는다
     fi
   else
     mv "$BUILD" "$DEST"
   fi
   if [ -n "$MOVE_LATEST" ]; then
-    ln -sfn "$DEST" "$OUT_ROOT/.latest.$$"
-    mv -Tf "$OUT_ROOT/.latest.$$" "$OUT_ROOT/latest"
+    _link_latest
   fi
 )
 BUILD=""

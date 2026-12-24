@@ -1035,6 +1035,79 @@ def test_stale_build_and_replaced_folders_are_swept_under_the_lock(repo):
     assert not orphan.exists() and (root / DAYS[-3] / "numbers.html").read_text() == orphan.name, "유일한 사본을 지웠다"
 
 
+def test_an_orphaned_edition_is_restored_right_away_and_a_rebuild_original_is_archived(repo):
+    """옛 게시본이 .replaced.N 으로만 남았으면 다음 실행이 바로 되돌린다(하루를 기다리면 latest 가 끊긴 채다).
+    재구성이 보관 직전에 끊긴 것이면 REBUILT.txt 가 적은 .archive 자리로 옮긴다 — 원본은 다시 만들 수 없다."""
+    _seed(repo.parent / "db.sqlite", today_kosdaq=50)
+    root = repo / "reports"
+    root.mkdir()
+    orphan = root / f"{DAYS[-3]}.replaced.999997"
+    orig = root / f"{DAYS[-4]}.replaced.999996"
+    recent = root / f"{DAYS[-2]}.replaced.999995"            # 제자리도 있고 재구성도 아니다 — 하루는 둔다
+    for d in (orphan, orig, recent, root / DAYS[-4], root / DAYS[-2]):
+        d.mkdir()
+        (d / "numbers.html").write_text(d.name)
+    kept = root / ".archive" / f"{DAYS[-4]}.20261102000000"
+    (root / DAYS[-4] / "REBUILT.txt").write_text(f"2026-11-02 00:00 현재 코드(x)·확정 데이터로 다시 만듦; 원본은 {kept}\n")
+    assert _run(repo).returncode == 0
+    assert (root / DAYS[-3] / "numbers.html").read_text() == orphan.name and not orphan.exists()
+    assert (kept / "numbers.html").read_text() == orig.name and not orig.exists()
+    assert recent.exists()
+
+
+def test_a_failed_swap_puts_the_published_edition_back(repo):
+    """새 판을 제자리에 못 넣으면 옛 판이 돌아온다 — 예전엔 <기준일> 이 없어지고 latest 가 끊겼다."""
+    _seed(repo.parent / "db.sqlite", today_kosdaq=50)
+    dest = _published_today(repo)
+    (repo / "reports" / "latest").symlink_to(dest)
+    before = (dest / "numbers.html").read_text()
+    shim, real = repo.parent / "bin", shutil.which("mv")
+    env = _env(repo, KR_QUANT_FORCE="1")
+    (shim / "mv").write_text(f'#!/bin/sh\ncase "$1" in *.building.*) exit 1 ;; esac\nexec "{real}" "$@"\n')
+    (shim / "mv").chmod(0o755)
+    p = subprocess.run([str(repo / "scripts" / "daily_report.sh")], capture_output=True, text=True, env=env, timeout=120)
+    (shim / "mv").unlink()
+    assert p.returncode != 0 and "기준일을 못 읽었다" not in p.stderr, p.stdout + p.stderr
+    assert (dest / "numbers.html").read_text() == before, p.stdout + p.stderr
+    assert (repo / "reports" / "latest").resolve() == dest.resolve()
+    assert not list((repo / "reports").glob("*.replaced.*"))
+
+
+def test_a_skipping_run_repairs_a_latest_left_behind_but_never_moves_it_back(repo):
+    """폴더는 들어갔는데 latest 를 걸기 전에 끊긴 실행 — 다음 실행이 '이미 있다' 며 0 으로 끝나면 옛 날짜가 남는다."""
+    _seed(repo.parent / "db.sqlite", today_kosdaq=50)
+    dest = _published_today(repo)
+    latest = repo / "reports" / "latest"
+    prev, later = repo / "reports" / DAYS[-2], repo / "reports" / "2099-01-01"
+    for d, want in ((prev, dest), (later, later)):
+        d.mkdir(exist_ok=True)
+        latest.unlink(missing_ok=True)
+        latest.symlink_to(d)
+        p = _run(repo)
+        assert p.returncode == 0 and "건너뛴다" in p.stdout, p.stdout + p.stderr
+        assert latest.resolve() == want.resolve()
+
+
+def test_rebuilding_a_final_day_keeps_it_final_when_a_later_finalize_failed(repo, tmp_path):
+    """확정이 확인됐던 날을 재구성할 때 지금 확인이 안 된다고 잠정으로 내리지 않는다."""
+    _seed(repo.parent / "db.sqlite", today_kosdaq=50)
+    logs = _finalize_logs(tmp_path / "airflow")
+    assert _run(repo, KR_QUANT_ASOF=TODAY, KR_QUANT_AIRFLOW_LOGS=str(logs)).returncode == 0
+    dest = repo / "reports" / TODAY
+    assert (dest / "FINAL.txt").is_file()
+    p = _run(repo, KR_QUANT_ASOF=TODAY, KR_QUANT_FORCE="1", KR_QUANT_AIRFLOW_LOGS=str(tmp_path / "없음"))
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert (dest / "FINAL.txt").is_file() and "finalize: verified" in (dest / "REBUILT.txt").read_text()
+
+
+def test_the_report_root_in_the_env_file_is_honoured(repo, tmp_path):
+    _seed(repo.parent / "db.sqlite", today_kosdaq=50)
+    with open(repo / ".env", "a", encoding="utf-8") as f:
+        f.write(f"KR_QUANT_REPORTS={tmp_path / 'elsewhere'}\n")
+    assert _run(repo).returncode == 0
+    assert (tmp_path / "elsewhere" / TODAY / "numbers.html").is_file() and not (repo / "reports").exists()
+
+
 # ── 바꿔 끼우기는 시그널에 끊기지 않는다 ──────────────────────────────────────────────
 
 def test_cron_timeout_between_the_two_moves_does_not_lose_the_report(repo, tmp_path):

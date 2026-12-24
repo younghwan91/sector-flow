@@ -200,11 +200,15 @@ def watch(root: int, limit: int, log_path: str, poll: float = TREE_POLL_S) -> No
             pid, total = hit
             line = (f"memcap: 프로세스 트리 {total // 1024 ** 2}MB > 상한 {limit // 1024 ** 2}MB — "
                     f"pid {pid}({table[pid][2]}, {table[pid][1] // 1024 ** 2}MB)를 죽인다")
-            print(line, file=sys.stderr, flush=True)
-            with open(log_path, "a", encoding="utf-8") as f:
-                f.write(line + "\n")
+            # 죽이는 것이 먼저다 — 로그 자리(/tmp)가 꽉 차면 기록이 예외를 내 감시자가 죽고 트리 상한이 사라졌다.
             try:
                 os.kill(pid, signal.SIGKILL)
+            except OSError:
+                pass
+            try:
+                print(line, file=sys.stderr, flush=True)
+                with open(log_path, "a", encoding="utf-8") as f:
+                    f.write(line + "\n")
             except OSError:
                 pass
         time.sleep(poll)
