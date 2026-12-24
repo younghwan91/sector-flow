@@ -100,7 +100,8 @@ def segment_flows(win: dict, key: str) -> list[tuple[str, float | None]]:
 
     반환은 `[(라벨, 값), …]`. **결측은 0 이 아니라 결측으로 번진다** — 신규상장·
     거래정지 종목은 긴 창이 비어 있는데, 0 으로 메우면 화면이 "그동안 아무도 안
-    샀다" 로 읽힌다. 사실은 "그 기간이 없다" 다.
+    샀다" 로 읽힌다. 사실은 "그 기간이 없다" 다. 페이로드는 그런 종목의 긴 창에도 있는 날의 합을 싣는다 — 그래서
+    두 창의 거래대금(``tv``)이 같으면 그 사이에 거래가 없었던 것으로 보고 결측으로 둔다.
     """
     win = win or {}
     out: list[tuple[str, float | None]] = []
@@ -113,7 +114,9 @@ def segment_flows(win: dict, key: str) -> list[tuple[str, float | None]]:
             out.append((label, w))
             continue
         n = (win.get(narrow) or {}).get(key)
-        out.append((label, None if n is None else w - n))
+        tv, tv_n = (win.get(wide) or {}).get("tv"), (win.get(narrow) or {}).get("tv")
+        silent = tv is not None and tv == tv_n
+        out.append((label, None if n is None or silent else w - n))
     return out
 
 
@@ -730,7 +733,7 @@ class State:
                         # 거래대금 자체는 "얼마나 붐볐나" 일 뿐이고, 판단에 직결되는
                         # 것은 "그 거래의 몇 %가 한 방향이었나" 다.
                         "part": (v / tv * 100) if (tv and v is not None) else None,
-                        "a": ((v or 0) / cap * 100) if cap else None,
+                        "a": (v / cap * 100) if (cap and v is not None) else None,
                         # ── 자금 성격 ── 기관 총액이 같아도 투신·연금이 채운 것과
                         # 금투(증권사 자기매매 — 헤지·차익이 섞여 방향성이 약하다)가
                         # 채운 것은 다른 이야기인데 `기관` 한 덩어리에는 그게 없다.
@@ -2257,7 +2260,7 @@ def table_cols(st: State, width: int) -> list[Col]:
     wins = (st.d.get("combined", {}).get(st.market) or {}).get("windows", [])
     for w in wins:
         cols.append(Col(f"{w}일[G]", 8, True, _per_win(w)))
-    # 분모는 섞은 창 수다. `seen` 은 "G 가 나온 창" 이라 언제나 pass_n 과 같아 1/1·2/2 만 나온다.
+    # 분모는 섞은 창 수다. `seen` 은 관문을 판정할 수 있었던 창 수라(평균에서 빠진 창도 센다) 분모가 아니다.
     cols.append(Col("통과[구간]", 10, True,
                     lambda r, st_: f"{r.get('pass_n', 0)}/{len(wins)}"))
     cols.append(next(c for c in _TABLE_COLS if c.header == "종목[수]"))

@@ -5,7 +5,11 @@ from __future__ import annotations
 import importlib.util
 import json
 import re
+import shutil
+import subprocess
 from pathlib import Path
+
+import pytest
 
 from sectorflow.wording import map_hits, rendered_page_hits
 
@@ -57,3 +61,20 @@ def test_time_flow_view_keeps_its_reason_and_draws_straight_lines():
     line = re.search(r"const line = pts => (.*?);\n", js).group(1)
     assert '"L"' in line and "C" not in line.replace("toFixed", ""), "곡선 보간은 없는 값을 만든다"
     assert map_hits(why.group(1)) == []
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node 없음")
+def test_time_flow_totals_come_from_daily_values_in_every_mode():
+    """'5일 합' 은 겹치는 창이다 — 그 값을 더하면 하루가 다섯 번 들어가니 부제의 기간 합은 어느 모드든 하루 값의 합이다."""
+    _data, html = _html()
+    js = html[html.index("function sseries()"):html.index("const line = pts =>")]
+    assert html.count("spanSum(s)") == 2, "부제의 합계와 섹터별 순위가 모두 spanSum 을 써야 한다"
+    probe = """
+const PAL = ["#000"], REST = "#111", S = {m: "전체"}, T = {a: "inst", mode: "flow", span: 10};
+const SD = {dates: Array(12).fill("d"), views: {"전체": {inst: [{name: "가", v: [9, 9, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]}]}}};
+""" + js + """
+const out = {}; for (const m of ["flow", "flow5", "cum"]) { T.mode = m; out[m] = [spanSum(sseries()[0]), sseries()[0].v.at(-1)]; }
+console.log(JSON.stringify(out));"""
+    r = subprocess.run(["node", "-e", probe], capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stderr[-800:]
+    assert json.loads(r.stdout) == {"flow": [55, 10], "flow5": [55, 40], "cum": [55, 10]}

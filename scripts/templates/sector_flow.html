@@ -501,8 +501,9 @@ function drivers(sec,k){
 /* ---------- heatmap ---------- */
 const NB=26; // 시간 버킷 수
 function buckets(){
-  const n=i1-i0+1, k=Math.min(NB,n), size=n/k, out=[];
-  for(let b=0;b<k;b++){ const a=i0+Math.floor(b*size), z=i0+Math.ceil((b+1)*size)-1;
+  const n=i1-i0+1, k=Math.min(NB,n), out=[];
+  // 끝은 다음 칸의 시작 바로 앞 — 올림으로 끊으면 60·120일에서 이웃 칸이 하루씩 겹쳐 줄의 합이 구간 합을 넘는다.
+  for(let b=0;b<k;b++){ const a=i0+Math.floor(b*n/k), z=i0+Math.floor((b+1)*n/k)-1;
     out.push([a,Math.min(z,i1)]); }
   return out;
 }
