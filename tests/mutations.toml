@@ -14883,6 +14883,30 @@ file = "scripts/verify_merge.py"
 find = '''if p.returncode not in (0, 1):   # 0 = 깨끗'''
 replace = '''if False:   # 0 = 깨끗'''
 
+[[mutation]]
+id = "byo-index-hole-after-map-only"
+why = "지도 전용으로 받은 며칠의 업종지수가 영영 빈다"
+guards = ["tests/test_collect_daily.py::test_full_daily_after_a_map_only_stretch_leaves_no_hole_in_the_index"]
+file = "src/sectorflow/collect/run.py"
+find = '''index_from = min(first_by_sector.values(), default=newest)'''
+replace = '''index_from = newest'''
+
+[[mutation]]
+id = "byo-narrow-run-undoes-done"
+why = "짧은 실행이 긴 실행의 완료 표시를 덮어 전 종목을 다시 받는다"
+guards = ["tests/test_collect_daily.py::test_a_narrower_run_does_not_undo_the_finished_mark_of_a_wider_one"]
+file = "src/sectorflow/collect/write.py"
+find = '''"WHERE NOT coalesce(map_only <= excluded.map_only AND oldest <= excluded.oldest, 0)"'''
+replace = '''""'''
+
+[[mutation]]
+id = "report-second-rebuild-edition-lost"
+why = "재구성의 재구성이 끊기면 가운데 판이 보관되지 않고 덮인다"
+guards = ["tests/test_daily_report_flow.py::test_an_orphaned_edition_is_restored_right_away_and_a_rebuild_original_is_archived"]
+file = "scripts/daily_report.sh"
+find = '''            KEEP="$OUT_ROOT/.archive/$(basename "$HOME_DIR").$(date +%Y%m%d%H%M%S)"'''
+replace = '''            rm -rf "$STALE"; continue'''
+
 [[removed]]
 id = "broker-kiwoom-flow-window-end-is-asof"
 why = "백필의 끝날(anchor)과 기준일(asof)이 이제 같은 마감된 거래일이라 바꿔 넣어도 동작이 같다 — 끝날이 장중 오늘로 돌아가는 결함은 byo-backfill-keeps-an-open-day 가 본다"

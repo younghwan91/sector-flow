@@ -378,7 +378,8 @@ def finish_run(con: sqlite3.Connection, run_id: int, *, calls: dict, rows: dict,
 
 
 def mark_done(con: sqlite3.Connection, code: str, asof: str, run_id: int, *, map_only: bool, oldest: str) -> None:
-    """그 기준일에 끝난 종목으로 적는다(커밋하지 않는다) — ``backfill --resume`` 이 건너뛴다.
+    """그 기준일에 끝난 종목으로 적는다(커밋하지 않는다) — ``backfill --resume`` 이 건너뛴다. 이미 더 넓게 끝낸 줄(일봉까지·더 앞부터)은
+    좁은 실행이 덮지 않는다 — 덮으면 넓은 실행의 ``--resume`` 이 전 종목을 다시 받는다.
 
     Args:
         con: BYO sqlite 연결.
@@ -388,7 +389,10 @@ def mark_done(con: sqlite3.Connection, code: str, asof: str, run_id: int, *, map
         map_only: 수급만 받았는가.
         oldest: 받은 구간의 첫날(ISO 문자열).
     """
-    con.execute("INSERT OR REPLACE INTO collect_done(code, asof, run_id, done_at, map_only, oldest) VALUES (?,?,?,?,?,?)",
+    con.execute("INSERT INTO collect_done(code, asof, run_id, done_at, map_only, oldest) VALUES (?,?,?,?,?,?) "
+                "ON CONFLICT(code, asof) DO UPDATE SET run_id = excluded.run_id, done_at = excluded.done_at, "
+                "map_only = excluded.map_only, oldest = excluded.oldest "
+                "WHERE NOT coalesce(map_only <= excluded.map_only AND oldest <= excluded.oldest, 0)",
                 (code, asof, run_id, _now(), int(map_only), oldest))
 
 
