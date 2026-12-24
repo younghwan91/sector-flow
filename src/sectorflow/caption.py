@@ -153,6 +153,9 @@ def main(argv: "list[str] | None" = None) -> int:
         path = Path(demo.ensure()) / "payload.json"
     else:
         path = Path(a.payload)
+    if not path.is_file():
+        print(f"[caption] {path} 가 없다 — 리포트 폴더의 payload.json 을 준다(데이터 없이 보려면 --demo)", file=sys.stderr)
+        return 1
     P = json.loads(path.read_text("utf-8"))
     try:
         if a.date:
