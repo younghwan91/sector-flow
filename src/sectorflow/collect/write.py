@@ -27,7 +27,7 @@ from sectorflow.storage import INVESTOR_COLUMNS, connect
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 #: 사용자 섹터 표(``sector-flow-collect sectors --csv``)의 출처 머리. 이 출처의 섹터는 증권사 목록이 덮지 않는다.
 CSV_SOURCE = "csv:"
 
@@ -44,9 +44,12 @@ CREATE TABLE IF NOT EXISTS collect_runs (
     ok          INTEGER,
     notes       TEXT       -- JSON [[code, tr, 메모]] — 실패는 아닌 것(신규 상장의 짧은 이력, 운영 창 중단)
 );
--- 기준일별로 끝난 종목 — backfill --resume 이 건너뛴다.
+-- 기준일별로 끝난 종목 — backfill --resume 이 건너뛴다. 무엇을(map_only) 어디까지(oldest) 받았는지도 적는다.
 CREATE TABLE IF NOT EXISTS collect_done (
-    code TEXT NOT NULL, asof TEXT NOT NULL, run_id INTEGER, done_at TEXT, PRIMARY KEY (code, asof)
+    code TEXT NOT NULL, asof TEXT NOT NULL, run_id INTEGER, done_at TEXT,
+    map_only INTEGER,      -- 1 = 수급만, 0 = 일봉·주식수까지
+    oldest   TEXT,         -- 물은 첫날(YYYY-MM-DD)
+    PRIMARY KEY (code, asof)
 );
 CREATE TABLE IF NOT EXISTS dart_fetch (
     code TEXT NOT NULL, bsns_year INTEGER NOT NULL, reprt_code TEXT NOT NULL,
@@ -96,6 +99,10 @@ def open_db(path: "str | Path") -> sqlite3.Connection:
         con.execute("ALTER TABLE stocks ADD COLUMN sector_source TEXT")  # 판 3 → 4
         # 판 4 전에는 키움(ka10099 upName)만 stocks 를 썼다.
         con.execute("UPDATE stocks SET sector_source = 'kiwoom' WHERE COALESCE(sector, '') != ''")
+    done_cols = {r[1] for r in con.execute("PRAGMA table_info(collect_done)").fetchall()}
+    for col, typ in (("map_only", "INTEGER"), ("oldest", "TEXT")):
+        if col not in done_cols:
+            con.execute(f"ALTER TABLE collect_done ADD COLUMN {col} {typ}")  # 판 4 → 5. 옛 줄은 NULL — 한 번 더 받는다
     ver = con.execute("PRAGMA user_version").fetchone()[0]
     if ver < SCHEMA_VERSION:
         con.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
@@ -370,7 +377,7 @@ def finish_run(con: sqlite3.Connection, run_id: int, *, calls: dict, rows: dict,
     con.commit()
 
 
-def mark_done(con: sqlite3.Connection, code: str, asof: str, run_id: int) -> None:
+def mark_done(con: sqlite3.Connection, code: str, asof: str, run_id: int, *, map_only: bool, oldest: str) -> None:
     """그 기준일에 끝난 종목으로 적는다(커밋하지 않는다) — ``backfill --resume`` 이 건너뛴다.
 
     Args:
@@ -378,18 +385,25 @@ def mark_done(con: sqlite3.Connection, code: str, asof: str, run_id: int) -> Non
         code: 종목코드.
         asof: 기준일(ISO 문자열).
         run_id: 이 종목을 끝낸 실행 번호.
+        map_only: 수급만 받았는가.
+        oldest: 받은 구간의 첫날(ISO 문자열).
     """
-    con.execute("INSERT OR REPLACE INTO collect_done VALUES (?,?,?,?)", (code, asof, run_id, _now()))
+    con.execute("INSERT OR REPLACE INTO collect_done(code, asof, run_id, done_at, map_only, oldest) VALUES (?,?,?,?,?,?)",
+                (code, asof, run_id, _now(), int(map_only), oldest))
 
 
-def done_codes(con: sqlite3.Connection, asof: str) -> set[str]:
-    """그 기준일에 이미 끝난 종목코드.
+def done_codes(con: sqlite3.Connection, asof: str, *, map_only: bool, oldest: "str | None" = None) -> set[str]:
+    """그 기준일에 이미 끝난 종목코드 — 지금 물을 것을 **다 덮는** 줄만. 수급만 받은 줄은 전체 실행에, 짧은 구간은 긴 구간에 끝난 것이 아니다.
 
     Args:
         con: BYO sqlite 연결.
         asof: 기준일(ISO 문자열).
+        map_only: 지금 실행이 수급만 받는가.
+        oldest: 지금 실행이 물을 첫날(ISO 문자열). ``None`` 이면 구간을 안 본다.
 
     Returns:
         종목코드 집합.
     """
-    return {r[0] for r in con.execute("SELECT code FROM collect_done WHERE asof = ?", (asof,)).fetchall()}
+    return {r[0] for r in con.execute(
+        "SELECT code FROM collect_done WHERE asof = ? AND (? OR map_only = 0) AND (? IS NULL OR oldest <= ?)",
+        (asof, int(map_only), oldest, oldest)).fetchall()}

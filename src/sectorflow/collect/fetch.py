@@ -97,6 +97,18 @@ def is_common_stock(row: dict[str, Any]) -> bool:
     return row["market"] in ("거래소", "코스닥") and row["code"].endswith("0")
 
 
+def is_stock_code(code: str) -> bool:
+    """6자리 종목코드 꼴인가. 숫자만이 아니다 — KRX 의 새 코드에는 영문 대문자가 섞인다(예: ``0126Z0``).
+
+    Args:
+        code: 종목코드 문자열.
+
+    Returns:
+        ASCII 영문·숫자 6자면 참.
+    """
+    return len(code) == 6 and code.isascii() and code.isalnum()
+
+
 def stock_list(api: KiwoomRest, market: str, *, max_pages: int = STOCK_LIST_MAX_PAGES) -> list[dict[str, str]]:
     """한 시장의 전 종목(ETF·우선주 포함 — 거르는 것은 :func:`is_common_stock`). 연속조회로 쪽을 잇는다.
 

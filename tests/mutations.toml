@@ -7601,8 +7601,8 @@ id = "byo-daily-refetches-when-current"
 why = "이미 최신이어도 키움을 부른다(목록·수급 호출을 매번 쓴다)"
 guards = ["tests/test_collect_daily.py::test_daily_when_up_to_date_makes_no_call_at_all"]
 file = "src/sectorflow/collect/run.py"
-find = "if d < end and c not in done}"
-replace = "if c not in done or True}"
+find = '''last_bar.get(c, "")) < end and c not in done}'''
+replace = '''last_bar.get(c, "")) <= end}'''
 
 [[mutation]]
 id = "byo-daily-last-day-not-refreshed"
@@ -7625,8 +7625,12 @@ id = "byo-daily-map-only-calls-prices"
 why = "지도 전용인데 일봉·주식수까지 부른다"
 guards = ["tests/test_collect_daily.py::test_daily_map_only_fills_from_the_last_saved_day_with_two_trs"]
 file = "src/sectorflow/collect/run.py"
-find = "                if not args.map_only:\n                    lo = con.execute"
-replace = "                if True:\n                    lo = con.execute"
+find = '''
+                if not args.map_only:
+                    # 저장된 구간'''
+replace = '''
+                if True:
+                    # 저장된 구간'''
 
 [[mutation]]
 id = "byo-daily-map-only-unrestricted"
@@ -7649,8 +7653,10 @@ id = "byo-daily-done-not-marked"
 why = "끝난 종목을 collect_done 에 적지 않아 거래정지 종목을 매번 다시 받고 원장으로 이어 받기를 못 가른다"
 guards = ["tests/test_collect_daily.py::test_daily_resumes_after_a_busy_window"]
 file = "src/sectorflow/collect/run.py"
-find = "                write.mark_done(con, code, end, run_id)\n                con.commit()\n"
-replace = "                con.commit()\n"
+find = '''
+                write.mark_done(con, code, end, run_id, map_only=args.map_only, oldest=lo or since)
+'''
+replace = ''''''
 
 [[mutation]]
 id = "byo-daily-busy-exit-lost"
@@ -13100,8 +13106,8 @@ id = "byo-backfill-map-only-window-off-by-one"
 why = "지도 전용 창이 --days 보다 하루 짧다(120일 창이 지도에서 빠진다)"
 guards = ["tests/test_collect_map_only.py::test_map_only_calls_two_trs", "tests/test_collect_map_only.py::test_map_only_window_follows_days_and_the_close", "tests/test_collect_map_only.py::test_map_only_then_daily_adds_only_the_next_day"]
 file = "src/sectorflow/collect/run.py"
-find = "            return cal[-days]"
-replace = "            return cal[-days + 1]"
+find = '''return cal[-need]'''
+replace = '''return cal[-need + 1]'''
 
 [[mutation]]
 id = "byo-backfill-map-only-default-300"
@@ -13116,8 +13122,12 @@ id = "byo-backfill-map-only-anchor-today"
 why = "지도 전용 백필이 KRX 달력의 끝날 대신 시계의 오늘(장중·휴장일 포함)부터 받는다"
 guards = ["tests/test_collect_map_only.py::test_map_only_calls_two_trs", "tests/test_collect_map_only.py::test_map_only_window_follows_days_and_the_close"]
 file = "src/sectorflow/collect/run.py"
-find = "            anchor = asof.replace(\"-\", \"\")"
-replace = "            anchor = _today()"
+find = '''
+    anchor = asof.replace("-", "")
+    rows'''
+replace = '''
+    anchor = _today()
+    rows'''
 
 [[mutation]]
 id = "flows-only-names-fill-zero-returns"
@@ -14425,8 +14435,8 @@ id = "db-listing-keeps-preferred"
 why = "DB 종목 목록이 우선주까지 넣는다."
 guards = ["tests/test_collect_db_nh.py::test_db_listing_keeps_common_stocks"]
 file = "src/sectorflow/collect/brokers/db.py"
-find = "            if market and len(code) == 6 and code.isdigit() and fetch.is_common_stock(s):\n"
-replace = "            if market and len(code) == 6 and code.isdigit():\n"
+find = '''if market and fetch.is_stock_code(code) and fetch.is_common_stock(s):'''
+replace = '''if market and fetch.is_stock_code(code):'''
 
 [[mutation]]
 id = "nh-cts-not-sent"
@@ -14441,8 +14451,12 @@ id = "nh-empty-block-is-success"
 why = "NH 가 블록 없이 메시지만 주면(조회 자료 없음·실패) 조용히 0행으로 넘긴다 — 원인이 원장에 안 남는다."
 guards = ["tests/test_collect_db_nh.py::test_nh_without_a_data_block_fails_with_its_message"]
 file = "src/sectorflow/collect/brokers/nh.py"
-find = "                if rows:\n                    break\n"
-replace = "                break\n"
+find = '''
+                if rows and str(data.get("rsp_cd") or "00000") in ("00000", "00218"):
+'''
+replace = '''
+                if True:
+'''
 
 [[mutation]]
 id = "nh-rate-over-published-cap"
@@ -16260,3 +16274,105 @@ guards = ["tests/test_rebuild_history.py::test_a_range_without_weekdays_is_an_er
 file = "scripts/rebuild_history.py"
 find = '''    if not days:'''
 replace = '''    if False:'''
+
+[[mutation]]
+id = "byo-daily-missed-stock-starts-at-newest"
+why = "끊긴 백필이 못 받은 종목을 신규 상장으로 보고 마지막 며칠만 받아 섹터 합계에 구멍이 남는다"
+guards = ["tests/test_collect_daily.py::test_daily_after_a_cut_backfill_fetches_the_whole_window_of_the_missed_stocks"]
+file = "src/sectorflow/collect/run.py"
+find = '''last_by_code.get(code) or first_by_sector[listed[code]["sector"]]'''
+replace = '''last_by_code.get(code) or newest'''
+
+[[mutation]]
+id = "byo-resume-ignores-map-only"
+why = "지도 전용으로 끝낸 종목을 전체 백필이 건너뛰어 일봉이 빈다"
+guards = ["tests/test_collect_daily.py::test_resume_only_skips_stocks_whose_finished_run_covers_the_request"]
+file = "src/sectorflow/collect/write.py"
+find = '''AND (? OR map_only = 0)'''
+replace = '''AND (? OR 1)'''
+
+[[mutation]]
+id = "byo-resume-ignores-the-window"
+why = "짧은 구간으로 끝낸 종목을 긴 구간 백필이 건너뛴다"
+guards = ["tests/test_collect_daily.py::test_resume_only_skips_stocks_whose_finished_run_covers_the_request"]
+file = "src/sectorflow/collect/write.py"
+find = '''OR oldest <= ?)'''
+replace = '''OR oldest <= oldest OR ?)'''
+
+[[mutation]]
+id = "byo-daily-prices-start-at-the-last-flow"
+why = "지도 전용 백필 뒤 전체 증분이 일봉을 마지막 날부터만 받는다"
+guards = ["tests/test_collect_daily.py::test_full_daily_after_a_map_only_backfill_fills_the_price_history"]
+file = "src/sectorflow/collect/run.py"
+find = '''oldest=(lo or since).replace("-", ""), snap=end'''
+replace = '''oldest=since.replace("-", ""), snap=end'''
+
+[[mutation]]
+id = "byo-interrupt-commits-half-a-stock-backfill"
+why = "Ctrl-C 뒤 원장을 닫는 커밋이 일봉 없는 수급을 저장한다"
+guards = ["tests/test_collect_daily.py::test_an_interrupt_between_flows_and_prices_leaves_nothing_of_that_stock"]
+file = "src/sectorflow/collect/run.py"
+find = '''        con.rollback()                       # Ctrl-C'''
+replace = '''        pass                                 # Ctrl-C'''
+
+[[mutation]]
+id = "byo-interrupt-commits-half-a-stock-daily"
+why = "Ctrl-C 뒤 원장을 닫는 커밋이 일봉 없는 수급을 저장한다"
+guards = ["tests/test_collect_daily.py::test_an_interrupt_between_flows_and_prices_leaves_nothing_of_that_stock"]
+file = "src/sectorflow/collect/run.py"
+find = '''        con.rollback()                       # 끊긴'''
+replace = '''        pass                                 # 끊긴'''
+
+[[mutation]]
+id = "byo-backfill-keeps-an-open-day"
+why = "장중에 받은 오늘 값을 끝난 날로 적어 그날 저녁에도 고치지 않는다"
+guards = ["tests/test_collect_daily.py::test_full_backfill_during_the_session_stops_at_the_last_closed_day"]
+file = "src/sectorflow/collect/run.py"
+find = '''
+    asof = target_day(_now_kst())
+    anchor = asof.replace("-", "")
+    rows'''
+replace = '''
+    asof = _now_kst().date().isoformat()
+    anchor = asof.replace("-", "")
+    rows'''
+
+[[mutation]]
+id = "byo-window-counts-unknown-holidays"
+why = "달력 밖 해의 휴장일을 거래일로 세어 창이 모자란다"
+guards = ["tests/test_collect_daily.py::test_window_into_a_year_without_a_calendar_is_never_short"]
+file = "src/sectorflow/collect/run.py"
+find = '''(unsure // 12 + 4 if unsure else 0)'''
+replace = '''0'''
+
+[[mutation]]
+id = "nh-later-page-error-reads-as-history-start"
+why = "뒤쪽 쪽의 오류를 이력 끝으로 읽어 잘린 이력을 완성본으로 저장한다"
+guards = ["tests/test_collect_db_nh.py::test_an_error_on_a_later_page_is_not_the_start_of_the_history"]
+file = "src/sectorflow/collect/brokers/nh.py"
+find = '''if rows and str(data.get("rsp_cd") or "00000") in ("00000", "00218"):'''
+replace = '''if rows:'''
+
+[[mutation]]
+id = "db-later-page-error-reads-as-history-start"
+why = "200 에 실린 오류를 이력 끝으로 읽어 잘린 이력을 완성본으로 저장한다"
+guards = ["tests/test_collect_db_nh.py::test_an_error_on_a_later_page_is_not_the_start_of_the_history"]
+file = "src/sectorflow/collect/brokers/db.py"
+find = '''if status != 200 or str(data.get("rsp_cd") or "00000") != "00000":'''
+replace = '''if status != 200:'''
+
+[[mutation]]
+id = "byo-listing-drops-codes-with-letters"
+why = "영문 섞인 새 종목코드를 목록에서 빼 섹터 합계가 조용히 줄어든다"
+guards = ["tests/test_collect_sectors.py::test_csv_listing_accepts_codes_with_letters"]
+file = "src/sectorflow/collect/fetch.py"
+find = '''code.isascii() and code.isalnum()'''
+replace = '''code.isdigit()'''
+
+[[mutation]]
+id = "dart-refused-cells-count-as-success"
+why = "DART 점검 상태로만 답했는데 성공으로 끝난다"
+guards = ["tests/test_collect_dart.py::test_cells_dart_refused_to_answer_are_not_a_success"]
+file = "src/sectorflow/collect/run.py"
+find = '''        ok = not unanswered'''
+replace = '''        ok = True'''

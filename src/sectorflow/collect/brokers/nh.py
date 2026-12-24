@@ -184,7 +184,7 @@ class NhBroker(SessionAccounting):
             날짜 내림차순 수급 행 목록.
 
         Raises:
-            BrokerError: 응답 오류, 또는 첫 쪽에 ``Output_0`` 이 없을 때.
+            BrokerError: 응답 오류, 첫 쪽에 ``Output_0`` 이 없을 때, 또는 뒤쪽 쪽이 오류 코드만 줄 때.
         """
         body = {"Input_0": {"market_cd": MARKET, "iem_cd": code, "array_cnt": str(ARRAY_CNT)}}
         need = days if days is not None else 250
@@ -195,7 +195,8 @@ class NhBroker(SessionAccounting):
             data, rh = self._post(body, cts)
             got = data.get("Output_0")
             if got is None:
-                if rows:
+                # 오류 응답을 '이력 끝' 으로 읽지 않는다 — 끝은 정상 코드나 "조회할 자료가 없습니다"(00218)뿐이다.
+                if rows and str(data.get("rsp_cd") or "00000") in ("00000", "00218"):
                     break
                 raise BrokerError(NAME, FLOW_TR, data.get("rsp_cd", "-"), self.http.masked(data.get("rsp_msg", "")))
             got = [got] if isinstance(got, dict) else got

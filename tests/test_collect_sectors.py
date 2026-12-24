@@ -86,7 +86,7 @@ def test_open_db_marks_old_rows_as_kiwoom(tmp_path):
     con = write.open_db(db)
     assert dict(con.execute("SELECT code, sector_source FROM stocks").fetchall()) == {"000120": "kiwoom",
                                                                                      "900000": None}
-    assert con.execute("PRAGMA user_version").fetchone()[0] == write.SCHEMA_VERSION == 4
+    assert con.execute("PRAGMA user_version").fetchone()[0] == write.SCHEMA_VERSION == 5
 
 
 def test_sector_source_label_names_each_source_and_flags_a_mix():
@@ -157,3 +157,9 @@ def test_sector_csv_reads_the_krx_download_headers_in_cp949(tmp_path):
     f.write_bytes("종목코드,종목명,시장구분,업종명\n000120,CJ대한통운,KOSPI,운수창고업\n44490,태웅로직스,KOSDAQ,운송\n"
                   .encode("cp949"))
     assert R.read_sector_csv(str(f)) == {"000120": "운수창고업", "044490": "운송"}
+
+
+def test_csv_listing_accepts_codes_with_letters():
+    row = {"sector": "x", "name": "새코드", "market": "KOSPI"}
+    got = R.csv_listing([{**row, "code": c} for c in ("0126Z0", "005930", "005935", "12345", "가26Z0")])
+    assert [s["code"] for s in got] == ["0126Z0", "005930"]
