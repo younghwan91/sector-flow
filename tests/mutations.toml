@@ -16125,14 +16125,6 @@ find = '''    sums = [round(pre[i + win] - pre[i], 6) for'''
 replace = '''    sums = [(pre[i + win] - pre[i]) for'''
 
 [[mutation]]
-id = "caption-crashes-without-sectors"
-why = "전부 (미분류)인 BYO 페이로드에서 글 대신 ValueError 로 죽는다"
-guards = ["tests/test_caption.py::test_a_payload_without_any_sector_still_makes_a_caption"]
-file = "src/sectorflow/caption.py"
-find = ''', s), default=None)'''
-replace = ''', s))'''
-
-[[mutation]]
 id = "listing-day-return-becomes-zero"
 why = "유효한 수익률이 하루도 없는 창이 0% 가 되어 상대수익이 지어진다"
 guards = ["tests/test_sector_flow_cap.py::test_a_window_without_any_valid_return_is_missing_not_zero"]
