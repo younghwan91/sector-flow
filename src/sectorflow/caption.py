@@ -83,9 +83,10 @@ def day_facts(P: dict, market: str = flowmap.ALL_MARKETS) -> dict:
         if a is None:
             out[side] = None
             continue
-        top = max(sums, key=lambda s: (sign * sums[s][a], s))
+        top = max(sums, key=lambda s: (sign * sums[s][a], s), default=None)      # 전부 (미분류)면 고를 섹터가 없다
+        v = sums[top][a] if top is not None else 0.0
         out[side] = {"actor": a, "label": flowmap.ACTOR_LABEL[a], "total": net[a],
-                     "sector": top if sign * sums[top][a] > flowmap.EPS else None, "sector_v": sums[top][a]}
+                     "sector": top if sign * v > flowmap.EPS else None, "sector_v": v}
     return out
 
 

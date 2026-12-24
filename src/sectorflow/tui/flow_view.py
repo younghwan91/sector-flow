@@ -2257,7 +2257,7 @@ def table_cols(st: State, width: int) -> list[Col]:
     wins = (st.d.get("combined", {}).get(st.market) or {}).get("windows", [])
     for w in wins:
         cols.append(Col(f"{w}일[G]", 8, True, _per_win(w)))
-    # 분모는 섞은 창 수다. `seen` 은 "G 가 나온 창" 이라 언제나 pass_n 과 같아 1/1·2/2 만 나온다.
+    # 분모는 섞은 창 수다. `seen` 은 관문을 판정할 수 있었던 창 수라(평균에서 빠진 창도 센다) 분모가 아니다.
     cols.append(Col("통과[구간]", 10, True,
                     lambda r, st_: f"{r.get('pass_n', 0)}/{len(wins)}"))
     cols.append(next(c for c in _TABLE_COLS if c.header == "종목[수]"))

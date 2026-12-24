@@ -16099,3 +16099,43 @@ guards = ["tests/test_schema.py::test_keys_attached_after_build_are_declared_in_
 file = "src/sectorflow/schema.py"
 find = "    revision_stats: dict[str, Any]\n    rebuilt: bool"
 replace = "    rebuilt: bool"
+
+[[mutation]]
+id = "combined-star-ignores-unpassed-window"
+why = "아무도 통과 못 한 창을 판정에서 빼면 거기서 떨어진 섹터에 종합 `*` 가 붙는다"
+guards = ["tests/test_verifier_depth.py::test_a_judged_window_nobody_passed_still_denies_the_combined_star", "tests/test_verifier_depth.py::test_combined_star_means_passed_every_judged_window"]
+file = "scripts/sector_numbers.py"
+find = '''        for B in every:'''
+replace = '''        for _, B in blocks:'''
+
+[[mutation]]
+id = "drivers-cut-before-sign-filter"
+why = "종목 수의 절반으로 먼저 자르면 작은 섹터의 기관 순매수 상위에서 산 종목이 빠진다"
+guards = ["tests/test_verifier_depth.py::test_drivers_list_every_buyer_up_to_three_in_small_sectors"]
+file = "scripts/sector_numbers.py"
+find = '''"buy": [r for r in rows if r["inst"] > 0][:k]'''
+replace = '''"buy": [r for r in rows[:len(rows) // 2] if r["inst"] > 0][:k]'''
+
+[[mutation]]
+id = "percentile-ties-broken-by-float-residue"
+why = "누적합 차의 1e-15 찌꺼기가 동률을 깨 백분위가 중간순위에서 벗어난다"
+guards = ["tests/test_verifier_depth.py::test_percentile_ties_survive_prefix_sum_residue"]
+file = "scripts/sector_numbers.py"
+find = '''    sums = [round(pre[i + win] - pre[i], 6) for'''
+replace = '''    sums = [(pre[i + win] - pre[i]) for'''
+
+[[mutation]]
+id = "caption-crashes-without-sectors"
+why = "전부 (미분류)인 BYO 페이로드에서 글 대신 ValueError 로 죽는다"
+guards = ["tests/test_caption.py::test_a_payload_without_any_sector_still_makes_a_caption"]
+file = "src/sectorflow/caption.py"
+find = ''', s), default=None)'''
+replace = ''', s))'''
+
+[[mutation]]
+id = "listing-day-return-becomes-zero"
+why = "유효한 수익률이 하루도 없는 창이 0% 가 되어 상대수익이 지어진다"
+guards = ["tests/test_sector_flow_cap.py::test_a_window_without_any_valid_return_is_missing_not_zero"]
+file = "scripts/sector_flow.py"
+find = '''["ret"].count() > 0)'''
+replace = '''["ret"].count() >= 0)'''

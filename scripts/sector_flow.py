@@ -618,6 +618,8 @@ def name_block(df: pd.DataFrame, dates: list[str], caps: "pd.DataFrame | None") 
         # 튄다 — 실제로 한 번 그렇게 냈고 verify_report 의 −100% 하한이 잡았다.
         rr = (sub.assign(_r=1.0 + sub["ret"].fillna(0.0) / 100.0)
                  .groupby("code")["_r"].prod() - 1.0) * 100.0
+        # 유효한 날이 하루도 없으면(상장 당일의 1일 창 등) 0% 가 아니라 모름이다 — 0 이면 상대수익이 지어진다.
+        rr = rr.where(sub.groupby("code")["ret"].count() > 0)
         for code, r in agg.iterrows():
             w = {k: round(float(r[k]), 1) for k in _WIN_KEYS}
             v = rr.get(code) if caps is not None else None
