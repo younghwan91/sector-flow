@@ -14829,6 +14829,46 @@ file = "scripts/sector_flow.py"
 find = """        w = float(cap_lag[pos].sum())"""
 replace = """        w = float(f.iloc[pos].dropna(subset=["cap_lag", "ret"])["cap_lag"].sum())"""
 
+[[mutation]]
+id = "diff-coverage-against-main"
+why = "develop PR 의 변경 줄 커버리지에 먼저 머지된 남의 줄이 섞여 빈 줄이 가려진다"
+guards = ["tests/test_ci_workflow.py::test_diff_coverage_is_measured_against_the_branch_the_pr_targets"]
+file = ".github/workflows/ci.yml"
+find = '''--base "origin/${GITHUB_BASE_REF:-main}" --json'''
+replace = '''--base origin/main --json'''
+
+[[mutation]]
+id = "release-ignores-main-ci"
+why = "main 의 전체 검사가 끝나기 전에 PyPI 에 올라간다 — 판 번호는 다시 못 쓴다"
+guards = ["tests/test_release.py::test_release_waits_for_a_green_main_run_of_the_tagged_commit"]
+file = ".github/workflows/release.yml"
+find = '''[ "$n" -ge 1 ] ||'''
+replace = '''[ "$n" -ge 0 ] ||'''
+
+[[mutation]]
+id = "selftest-skips-card-browser-checks"
+why = "카드 PNG 의 크기·넘침 검사가 어느 워크플로에서도 돌지 않는다"
+guards = ["tests/test_ci_workflow.py::test_weekly_selftest_runs_the_browser_smoke_strictly_without_blocking"]
+file = ".github/workflows/harness-selftest.yml"
+find = '''tests/test_web_smoke.py tests/test_map_card.py tests/test_digest.py 2>&1'''
+replace = '''tests/test_web_smoke.py 2>&1'''
+
+[[mutation]]
+id = "identity-lets-agents-through"
+why = "에이전트 신원의 커밋이 기여자로 통과한다"
+guards = ["tests/test_ci_workflow.py::test_identity_check_flags_owner_leaks_but_not_contributors"]
+file = ".github/workflows/commit-identity.yml"
+find = '''case "$email" in *@anthropic.com)'''
+replace = '''case "$email" in *@nobody.invalid)'''
+
+[[mutation]]
+id = "lint-that-did-not-run-passes"
+why = "ruff 가 없거나 설정 오류로 죽어도 린트가 PASS 다"
+guards = ["tests/test_verify_merge.py::test_lint_that_did_not_run_is_rejected_not_read_as_clean"]
+file = "scripts/verify_merge.py"
+find = '''if p.returncode not in (0, 1):   # 0 = 깨끗'''
+replace = '''if False:   # 0 = 깨끗'''
+
 [[removed]]
 id = "ci-shard-denominator-hardcoded"
 why = "샤드를 없앴다 — 전체 검증은 잡 하나다(tests/test_ci_workflow.py 가 matrix 를 막는다)"

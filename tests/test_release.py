@@ -22,6 +22,29 @@ def test_release_checks_the_tag_is_on_main_and_matches_the_version():
     assert '[ "$GITHUB_REF_NAME" = "$want" ]' in WF
 
 
+def _release_ci_step(tmp_path, count: str) -> int:
+    import os
+    import subprocess
+    import textwrap
+    body = WF.split("- name: CI on main is green for this commit\n", 1)[1].split("run: |\n", 1)[1].split("\n      - ", 1)[0]
+    gh = tmp_path / "gh"
+    gh.write_text(f'#!/bin/sh\necho "$@" > {tmp_path}/args\necho {count}\n', "utf-8")
+    gh.chmod(0o755)
+    env = {**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}", "GITHUB_SHA": "abc123"}
+    return subprocess.run(["bash", "-c", textwrap.dedent(body)], env=env, capture_output=True).returncode
+
+
+def test_release_waits_for_a_green_main_run_of_the_tagged_commit(tmp_path):
+    """전체 변이·3.11 은 main 에 들어간 뒤에 돈다 — 그 실행이 초록이기 전에는 Release 도 PyPI 도 없다."""
+    assert _release_ci_step(tmp_path, "0") != 0
+    assert _release_ci_step(tmp_path, "1") == 0
+    args = (tmp_path / "args").read_text("utf-8")
+    for want in ("--workflow ci.yml", "--branch main", "--event push", "--commit abc123", "--status success"):
+        assert want in args, args
+    assert WF.index("- name: CI on main is green") < WF.index("gh release create"), "릴리스를 만든 뒤에 보면 늦다"
+    assert "actions: read" in WF
+
+
 def test_release_attaches_only_build_outputs_and_the_demo_gif():
     cmd = next(ln for ln in WF.splitlines() if "gh release create" in ln)
     files = cmd.split('"$GITHUB_REF_NAME"', 1)[1].split("--", 1)[0].split()
