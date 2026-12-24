@@ -15028,8 +15028,8 @@ id = "verify-missing-trading-day-unseen"
 why = "하루치 수집이 통째로 빠져 '1일' 이 이틀치가 돼도 검증이 초록이다"
 guards = ["tests/test_verify_report.py::test_a_trading_day_missing_from_the_window_fails_the_report"]
 file = "scripts/verify_report.py"
-find = '''    gap = sorted(set(due) - set(dates))'''
-replace = '''    gap = []'''
+find = '''    miss = sorted(set(due) - set(dates))'''
+replace = '''    miss = []'''
 
 [[mutation]]
 id = "verify-null-row-stops-layer-f"
@@ -15214,6 +15214,14 @@ guards = ["tests/test_freshness_check.py::test_cron_env_values_reach_the_check"]
 file = "scripts/freshness_check.sh"
 find = '''for k in ALERT_WEBHOOK_URL HEARTBEAT_URL'''
 replace = '''for k in HEARTBEAT_URL'''
+
+[[mutation]]
+id = "verify-provisional-calendar-blocks"
+why = "KRX 공지 전 잠정 달력의 하루가 틀려도 그 뒤 리포트가 모두 검증에 걸린다"
+guards = ["tests/test_verify_report.py::test_a_trading_day_missing_from_the_window_fails_the_report"]
+file = "scripts/verify_report.py"
+find = '''    gap = [d for d in miss if d not in maybe]'''
+replace = '''    gap = miss'''
 
 [[removed]]
 id = "broker-kiwoom-flow-window-end-is-asof"

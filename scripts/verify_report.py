@@ -47,6 +47,7 @@ Run:  python scripts/verify_report.py --dir reports/2026-08-27
 from __future__ import annotations
 
 import argparse
+import functools
 import importlib.util
 import json
 import math
@@ -806,6 +807,7 @@ def check_market_presence(payload: dict) -> None:
             f"{tv[-1]:,.0f}억 / 직전 5일 중앙값 {base:,.0f}억")
 
 
+@functools.lru_cache(maxsize=1)
 def _krx_calendar() -> ModuleType:
     """옆에 있는 ``krx_calendar.py``(휴장 달력 정본)를 부른다 — 체크아웃과 설치본 모두 이 파일과 같은 폴더다.
 
@@ -833,10 +835,16 @@ def layer_b(payload: dict, db: str | None, asof: "str | None" = None) -> None:
     chk("B", "거래일 수", len(dates) >= 60, f"{len(dates)}일")
     chk("B", "날짜 오름차순·중복 없음", dates == sorted(set(dates)))
     # 거래일 목록은 DB 에 있는 날짜로 만든다 — 하루치 수집이 통째로 빠지면 '1일' 이 이틀이 되는데 화면은 모른다.
-    due, _unknown = _krx_calendar().trading_days(dates[0], dates[-1])          # 달력에 없는 해는 보지 않는다
-    gap = sorted(set(due) - set(dates))
+    cal = _krx_calendar()
+    due, _unknown = cal.trading_days(dates[0], dates[-1])                      # 달력에 없는 해는 보지 않는다
+    miss = sorted(set(due) - set(dates))
+    # KRX 공지와 대조 전인 해(PROVISIONAL)는 달력이 틀렸을 수 있다 — 적기만 하고 리포트를 막지 않는다.
+    maybe = [d for d in miss if int(d[:4]) in cal.PROVISIONAL]
+    gap = [d for d in miss if d not in maybe]
     chk("B", "KRX 거래일이 빠짐없이 있는가", not gap,
-        f"수급이 통째로 없는 거래일 {', '.join(gap[:5])} — 임시 휴장이었다면 scripts/krx_calendar.py 에 넣는다" if gap else f"{len(due)}일 대조")
+        (f"수급이 통째로 없는 거래일 {', '.join(gap[:5])} — 임시 휴장이었다면 scripts/krx_calendar.py 에 넣는다" if gap
+         else f"{len(due)}일 대조")
+        + (f" · 잠정 달력이라 막지 않은 빈 날 {', '.join(maybe[:5])} — KRX 공지와 대조한다" if maybe else ""))
     chk("B", "기준일 마감 플래그 존재", isinstance(payload.get("finalized"), bool),
         f"finalized={payload.get('finalized')}")
 

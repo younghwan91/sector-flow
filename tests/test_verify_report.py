@@ -293,7 +293,7 @@ def test_empty_sector_index_coverage_warns_but_does_not_fail_the_report():
     assert "B/업종지수 커버리지(화면 미사용 iret)" in VR.WARNS
 
 
-def test_a_trading_day_missing_from_the_window_fails_the_report():
+def test_a_trading_day_missing_from_the_window_fails_the_report(monkeypatch, capsys):
     """하루치 수집이 통째로 빠지면 날짜 목록에도 없어 '1일' 이 이틀치가 된다 — 휴장 달력과 견줘야만 보인다."""
     VR = _load()
     spec = importlib.util.spec_from_file_location("payload_today", REPO / "tests" / "test_payload_today.py")
@@ -313,6 +313,10 @@ def test_a_trading_day_missing_from_the_window_fails_the_report():
     assert fails([d for d in due if d != "2026-10-29"])
     old = ["2025-06-02", "2025-06-30"]                       # 달력에 없는 해는 모른다 — 실패로 만들지 않는다
     assert fails(old) == []
+    monkeypatch.setattr(VR._krx_calendar(), "PROVISIONAL", frozenset({2026}))   # 공지와 대조 전인 해 — 적기만 한다
+    capsys.readouterr()
+    assert fails([d for d in due if d != "2026-10-29"]) == []
+    assert "잠정 달력이라 막지 않은 빈 날 2026-10-29" in capsys.readouterr().out
 
 
 # ─────────────────────────────── M 층 — 수급 지도(map.html)의 숫자가 페이로드에서 다시 센 값과 같은가
