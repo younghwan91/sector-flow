@@ -144,14 +144,15 @@ for k in kids:
     assert "memcap: 프로세스 트리" in p.stderr and "상한 150MB" in p.stderr, p.stderr
 
 
-def test_watcher_kills_before_it_writes_so_a_full_disk_cannot_disarm_it(monkeypatch):
+def test_watcher_kills_before_it_writes_so_a_full_disk_cannot_disarm_it(monkeypatch, tmp_path):
     """로그 자리가 꽉 차 쓰기가 예외를 내도 감시자는 죽이고 계속 돈다."""
     killed, alive = [], iter([True, True, False])
     monkeypatch.setattr(memcap, "_alive", lambda _r: next(alive))
     monkeypatch.setattr(memcap, "_proc_table", lambda: {10: (1, 300, "root"), 11: (10, 400, "hog")})
     monkeypatch.setattr(memcap.os, "kill", lambda pid, _sig: killed.append(pid))
     monkeypatch.setattr(memcap.os, "unlink", lambda _p: None)
-    memcap.watch(10, 500, "/dev/full", 0)
+    # 꽉 찬 장치 대신 없는 폴더를 쓴다 — 용량 오류가 출력에 남으면 머지 하네스가 "환경 문제" 로 읽어 변이를 판정하지 못한다
+    memcap.watch(10, 500, str(tmp_path / "gone" / "log"), 0)
     assert killed == [11, 11]
 
 
