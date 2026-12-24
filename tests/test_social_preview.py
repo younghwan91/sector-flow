@@ -73,7 +73,7 @@ def test_stamp_rewrites_only_the_preview_rows():
     """찍은 뒤 이 그림의 줄만 HEAD 로 — docs/images 줄은 demo_shots.py 가 고친다(서로 남의 줄을 새것처럼 적지 않게)."""
     text = SP.MANIFEST.read_text("utf-8")
     mine = [ln for ln in text.splitlines() if ln.startswith("| docs/brand/social-preview.png |")]
-    new = SP.stamp_manifest(text, "b" * 40)
+    new = SP.stamp_manifest(text, lambda _p: "b" * 40)
     assert len(mine) >= 5 and new.count("b" * 40) == len(mine)
     assert {"scripts/social_preview.py", "docs/brand/wordmark-dark.svg", "src/sectorflow/demo.py"} <= set(SP.watched(text))
 
