@@ -10,6 +10,7 @@ import importlib.util
 import json
 import math
 import operator
+import random
 import shutil
 import sys
 from pathlib import Path
@@ -537,6 +538,38 @@ def test_viewer_rounds_like_the_tui(tmp_path):
     got = VR._w_run(shutil.which("node"), str(page), f"__out({{a:{json.dumps(vals)}.map(amt), p:{json.dumps(vals)}.map(pp)}});")
     assert got["a"] == [VR._w_minus(FV.fmt_amt(v)) for v in vals]
     assert got["p"] == [VR._w_minus(FV.fmt_pct(v)) for v in vals]
+
+
+def _tie_that_js_undershoots() -> list[float]:
+    """0.01 단위 금액의 정확한 합은 N.5 인데 왼쪽부터 더하면(JS ``s+=``) 1e-9 넘게 모자라는 목록."""
+    rnd = random.Random(1214)
+    for _ in range(200_000):
+        xs = [rnd.randint(10_000_000, 60_000_000) / 100 for _ in range(40)]
+        cents = sum(round(x * 100) for x in xs)
+        xs.append((50 - cents % 100) % 100 / 100 + 100)                 # 끝수를 .50 으로 맞춘다
+        exact = sum(round(x * 100) for x in xs) / 100
+        if exact - functools.reduce(operator.add, xs, 0.0) > 4e-9:
+            return xs
+    raise AssertionError("픽스처를 못 만들었다")
+
+
+@node
+def test_a_sum_on_half_rounds_the_same_in_python_and_on_the_pages(PD, tmp_path):
+    """딱 .5 로 떨어지는 합 — 파이썬(3.12+ 보정 합)과 웹(누적 합)의 잔차가 달라도 같은 정수로 올린다.
+
+    2026-12-14 운영: 뷰어 거래대금 4,518,072 · 검증기 4,518,073 으로 갈려 멀쩡한 리포트가 막혔다.
+    """
+    from sectorflow.basis import rhu
+    P, D = PD
+    xs = _tie_that_js_undershoots()
+    up = math.floor(math.fsum(xs)) + 1
+    naive = functools.reduce(operator.add, xs, 0.0)
+    assert [rhu(math.fsum(xs)), rhu(naive), VR._w_rhu(math.fsum(xs)), VR._w_rhu(naive)] == [up] * 4
+    folder = _write(tmp_path, P, D)
+    for page in ("viewer.html", "numbers.html"):
+        got = VR._w_run(shutil.which("node"), str(folder / page),
+                        f"let s=0; for(const v of {json.dumps(xs)}) s+=v; __out({{v:RHU(s,0)}});")
+        assert got["v"] == up, page
 
 
 # ── #32 의 ±0 부류, 뷰어 창 합 경로(2026-09-02·09-28 재구성) — 상쇄된 창 합의 잔차 부호 ──────────────

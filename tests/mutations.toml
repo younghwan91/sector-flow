@@ -14947,6 +14947,38 @@ file = "src/sectorflow/tui/flow_view.py"
 find = '''"a": (v / cap * 100) if (cap and v is not None) else None,'''
 replace = '''"a": ((v or 0) / cap * 100) if cap else None,'''
 
+[[mutation]]
+id = "half-tie-basis"
+why = "딱 .5 인 합이 파이썬과 웹에서 다르게 올라 멀쩡한 리포트가 W 층에서 막힌다(2026-12-14)"
+guards = ["tests/test_web_render.py::test_a_sum_on_half_rounds_the_same_in_python_and_on_the_pages"]
+file = "src/sectorflow/basis.py"
+find = '''* m + 0.5 + 1e-6)'''
+replace = '''* m + 0.5 + 1e-9)'''
+
+[[mutation]]
+id = "half-tie-verifier"
+why = "딱 .5 인 합이 파이썬과 웹에서 다르게 올라 멀쩡한 리포트가 W 층에서 막힌다(2026-12-14)"
+guards = ["tests/test_web_render.py::test_a_sum_on_half_rounds_the_same_in_python_and_on_the_pages"]
+file = "scripts/verify_report.py"
+find = '''* m + 0.5 + 1e-6)'''
+replace = '''* m + 0.5 + 1e-9)'''
+
+[[mutation]]
+id = "half-tie-viewer"
+why = "딱 .5 인 합이 파이썬과 웹에서 다르게 올라 멀쩡한 리포트가 W 층에서 막힌다(2026-12-14)"
+guards = ["tests/test_web_render.py::test_a_sum_on_half_rounds_the_same_in_python_and_on_the_pages"]
+file = "scripts/templates/sector_flow.html"
+find = '''*m+0.5+1e-6)'''
+replace = '''*m+0.5+1e-9)'''
+
+[[mutation]]
+id = "half-tie-numbers"
+why = "딱 .5 인 합이 파이썬과 웹에서 다르게 올라 멀쩡한 리포트가 W 층에서 막힌다(2026-12-14)"
+guards = ["tests/test_web_render.py::test_a_sum_on_half_rounds_the_same_in_python_and_on_the_pages"]
+file = "scripts/templates/sector_numbers.html"
+find = '''*m+0.5+1e-6)'''
+replace = '''*m+0.5+1e-9)'''
+
 [[removed]]
 id = "broker-kiwoom-flow-window-end-is-asof"
 why = "백필의 끝날(anchor)과 기준일(asof)이 이제 같은 마감된 거래일이라 바꿔 넣어도 동작이 같다 — 끝날이 장중 오늘로 돌아가는 결함은 byo-backfill-keeps-an-open-day 가 본다"

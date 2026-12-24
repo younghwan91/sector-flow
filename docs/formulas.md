@@ -500,7 +500,7 @@ G 관문(§2.12) 둘 다에서 쓰인다. 얇은 행은 회색으로 그린다. 
 **주체 투영** — 주체를 바꾸면 임펄스·가속·1년%ile·추이·견인주가 그 주체 값으로 바뀐다(`_project` `src/sectorflow/tui/flow_view.py:509-533`).
 바뀌지 않는 것은 $k\cdot b$ 에서 파생된 값이다.
 
-**(38)** `INST_ONLY = ("exp", "x", "U", "P", "xdot", "xddot", "G", "G_pass")` — `src/sectorflow/tui/flow_view.py:143`(`INST_ONLY`)
+**(38)** 미실현·풀림가속·dW/dt·G — `_EV_INST_ONLY` `src/sectorflow/tui/flow_view.py:2933`
 
 $k$ 는 (18)에서 기관 유입에 회귀한 것이라 다른 주체로 재계산할 수 없다. 지우지 않고 남기되 헤더가 출처를 밝힌다.
 

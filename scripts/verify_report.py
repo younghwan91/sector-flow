@@ -4566,7 +4566,7 @@ def _w_rhu(v: float, nd: int = 0) -> float:
         반올림한 값.
     """
     m = 10 ** nd
-    q = math.floor(abs(v) * m + 0.5 + 1e-9) / m
+    q = math.floor(abs(v) * m + 0.5 + 1e-6) / m
     return q if v >= 0 else -q
 
 
@@ -6116,7 +6116,7 @@ def _vx_rhu(v: float) -> float:
     Returns:
         반올림한 값.
     """
-    q = math.floor(abs(v) + 0.5 + 1e-9)
+    q = math.floor(abs(v) + 0.5 + 1e-6)
     return q if v >= 0 else -q
 
 
