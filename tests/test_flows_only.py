@@ -90,6 +90,19 @@ def test_flows_only_refuses_the_viewer(built):
     assert not (built["root"] / "v.html").exists()
 
 
+def test_numbers_with_a_missing_payload_does_not_fall_back_to_the_db(built, tmp_path):
+    """없는 ``--payload`` 를 넘어가면 이름을 잘못 적은 사람에게 DB 로 지은 다른 수치표가 조용히 나간다."""
+    p = _run(str(SCRIPTS / "sector_numbers.py"), "--payload", str(tmp_path / "typo.json"),
+             "--db", str(built["root"] / "full.db"), "--html", str(tmp_path / "n.html"))
+    assert p.returncode != 0 and "typo.json 가 없다" in p.stderr and "Traceback" not in p.stderr
+    assert not (tmp_path / "n.html").exists()
+
+
+def test_verify_on_a_folder_that_is_not_a_report_says_so(tmp_path):
+    p = _run(str(SCRIPTS / "verify_report.py"), "--dir", str(tmp_path))
+    assert p.returncode != 0 and "리포트 폴더가 아니다" in p.stderr and "Traceback" not in p.stderr
+
+
 def test_numbers_and_tui_end_with_the_flows_only_notice(built, tmp_path):
     folder = tmp_path / "byo"
     folder.mkdir()

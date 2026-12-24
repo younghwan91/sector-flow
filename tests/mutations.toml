@@ -14995,6 +14995,34 @@ file = "scripts/demo_shots.py"
 find = '''lambda p: _git("rev-parse", f"HEAD:{p}")'''
 replace = '''lambda p: _git("rev-parse", "HEAD")'''
 
+[[mutation]]
+id = "byo-map-empty-db-private-advice"
+why = "수급이 빈 sqlite 에서 BYO 사용자에게 운영 DB 접속정보를 불러오라고 한다"
+guards = ["tests/test_byo_map.py::test_byo_map_on_a_db_without_flows_points_to_backfill"]
+file = "src/sectorflow/byo.py"
+find = '''        if not has or not con.execute('''
+replace = '''        if has and not con.execute('''
+
+[[mutation]]
+id = "numbers-typo-falls-back-to-db"
+why = "--payload 를 잘못 적으면 DB 로 지은 다른 수치표가 조용히 나간다"
+guards = ["tests/test_flows_only.py::test_numbers_with_a_missing_payload_does_not_fall_back_to_the_db"]
+file = "scripts/sector_numbers.py"
+find = '''    if cached:
+'''
+replace = '''    if cached and os.path.exists(cached):
+'''
+
+[[mutation]]
+id = "verify-wrong-dir-traceback"
+why = "리포트가 아닌 폴더를 주면 파이썬 추적만 나온다"
+guards = ["tests/test_flows_only.py::test_verify_on_a_folder_that_is_not_a_report_says_so"]
+file = "scripts/verify_report.py"
+find = '''    if gone:
+'''
+replace = '''    if False:
+'''
+
 [[removed]]
 id = "broker-kiwoom-flow-window-end-is-asof"
 why = "백필의 끝날(anchor)과 기준일(asof)이 이제 같은 마감된 거래일이라 바꿔 넣어도 동작이 같다 — 끝날이 장중 오늘로 돌아가는 결함은 byo-backfill-keeps-an-open-day 가 본다"
