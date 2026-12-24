@@ -432,9 +432,11 @@ function stTabs() {
 function sseries() {
   const L = SD.dates.length, n = T.span;
   const roll = v => T.mode === "flow5" ? v.map((_, i) => v.slice(Math.max(0, i - 4), i + 1).reduce((a, b) => a + b, 0)) : v;
-  return ((SD.views[S.m] || {})[T.a] || []).map((s, i) => ({...s, c: s.rest ? REST : PAL[i % PAL.length], v: roll(s.v).slice(L - n)}));
+  return ((SD.views[S.m] || {})[T.a] || []).map((s, i) => ({...s, c: s.rest ? REST : PAL[i % PAL.length], v: roll(s.v).slice(L - n), raw: s.v.slice(L - n)}));
 }
 const sdates = () => SD.dates.slice(SD.dates.length - T.span);
+// 기간 합은 늘 **하루 값**에서 낸다 — "5일 합" 의 s.v 는 겹치는 창이라 더하면 하루가 다섯 번 들어간다.
+const spanSum = s => s.raw.reduce((a, b) => a + b, 0);
 const line = pts => pts.length ? "M" + pts.map(p => p[0].toFixed(1) + "," + p[1].toFixed(1)).join("L") : "";
 function sdraw() {
   if (S.view !== "stream") return;
@@ -476,9 +478,9 @@ function sdraw() {
   sv.innerHTML = axis + out + `<line id="st-cross" y1="${padT}" y2="${H - padB}" stroke="#fff" stroke-opacity=".35" visibility="hidden"/>`;
   T.g = {x, n};
   $("st-legend").innerHTML = all.map(s => `<button type="button" data-s="${esc(s.name)}" aria-pressed="${!T.off.has(s.name)}"><i style="background:${s.c}"></i>${esc(s.name)}</button>`).join("");
-  const tot = ss.reduce((t, s) => t + s.v.reduce((a, b) => a + b, 0), 0);
+  const tot = ss.reduce((t, s) => t + spanSum(s), 0);
   $("st-title").textContent = `${lab(T.a)}의 섹터별 순매수, 최근 ${n}거래일 · ${S.m === "거래소" ? "코스피" : S.m}`;
-  const sums = all.filter(s => !s.rest).map(s => [s.name, s.v.reduce((a, b) => a + b, 0)]).sort((a, b) => a[1] - b[1]);
+  const sums = all.filter(s => !s.rest).map(s => [s.name, spanSum(s)]).sort((a, b) => a[1] - b[1]);
   const lo1 = sums[0], hi1 = sums[sums.length - 1];
   $("st-sub").textContent = `보이는 섹터 합계 ${sfmt(tot)} · ` +
     (lo1 && lo1[1] < 0 ? `순매도가 가장 큰 섹터 ${lo1[0]} ${sfmt(lo1[1])}` : "순매도한 섹터 없음") + " · " +

@@ -8364,8 +8364,8 @@ id = "name-a-scale"
 why = "화면의 시총대비가 ×0.1 이어도 그려진 글자 = 열 함수 대조는 같이 틀려 초록이다"
 guards = ["tests/test_pipeline_e2e.py::test_pipeline_screen_share_of_cap_is_recomputed_from_the_payload"]
 file = "src/sectorflow/tui/flow_view.py"
-find = """"a": ((v or 0) / cap * 100) if cap else None,"""
-replace = """"a": ((v or 0) / cap * 10) if cap else None,"""
+find = """"a": (v / cap * 100) if (cap and v is not None) else None,"""
+replace = """"a": (v / cap * 10) if (cap and v is not None) else None,"""
 
 [[mutation]]
 id = "verify-viewer-share-of-cap-blind"
@@ -9136,8 +9136,8 @@ id = "shots-stamp-first-row-only"
 why = "원장 sha 를 한 줄만 고치면 나머지 그림은 옛 코드로 적혀 재촬영 경보가 안 맞는다"
 guards = ["tests/test_screenshots_fresh.py::test_stamp_rewrites_every_manifest_row_and_only_those"]
 file = "scripts/demo_shots.py"
-find = """    new, n = ROW.subn(lambda m: f"{m.group(1)}{sha}{m.group(3)}", text)"""
-replace = """    new, n = ROW.subn(lambda m: f"{m.group(1)}{sha}{m.group(3)}", text, count=1)"""
+find = """    new, n = ROW.subn(lambda m: f"{m.group(1)}{oid(m.group(2).rstrip('/'))}{m.group(3)}", text)"""
+replace = """    new, n = ROW.subn(lambda m: f"{m.group(1)}{oid(m.group(2).rstrip('/'))}{m.group(3)}", text, count=1)"""
 
 [[mutation]]
 id = "shots-wide-char-single-cell"
@@ -14736,8 +14736,8 @@ id = "day-cards-stamp-drops-watched-paths"
 why = "날짜 카드 원장이 감시 경로 하나만 적어, 지도 코드가 바뀌어도 카드 재촬영을 요구하지 않는다."
 guards = ["tests/test_screenshots_fresh.py::test_day_cards_restamp_their_own_table_only"]
 file = "scripts/day_cards.py"
-find = "manifest_rows(names, list(WATCHED), sha)"
-replace = "manifest_rows(names, list(WATCHED)[:1], sha)"
+find = "manifest_rows(names, list(WATCHED), oid)"
+replace = "manifest_rows(names, list(WATCHED)[:1], oid)"
 
 [[mutation]]
 id = "demo-shots-restamps-day-cards"
@@ -14906,6 +14906,94 @@ guards = ["tests/test_daily_report_flow.py::test_an_orphaned_edition_is_restored
 file = "scripts/daily_report.sh"
 find = '''            KEEP="$OUT_ROOT/.archive/$(basename "$HOME_DIR").$(date +%Y%m%d%H%M%S)"'''
 replace = '''            rm -rf "$STALE"; continue'''
+
+[[mutation]]
+id = "map-rolled-values-summed"
+why = "5일 합 모드의 값을 더하면 하루가 다섯 번 들어가 부제의 합계가 다섯 배쯤 된다"
+guards = ["tests/test_map_page.py::test_time_flow_totals_come_from_daily_values_in_every_mode"]
+file = "scripts/templates/sector_map.html"
+find = '''const spanSum = s => s.raw.reduce('''
+replace = '''const spanSum = s => s.v.reduce('''
+
+[[mutation]]
+id = "viewer-heat-cells-overlap"
+why = "칸 끝을 올림으로 끊으면 60일 창에서 25일이 이웃 두 칸에 같이 들어간다"
+guards = ["tests/test_web_quality.py::test_viewer_heatmap_cells_split_the_window_without_sharing_days"]
+file = "scripts/templates/sector_flow.html"
+find = '''z=i0+Math.floor((b+1)*n/k)-1;'''
+replace = '''z=i0+Math.ceil((b+1)*n/k)-1;'''
+
+[[mutation]]
+id = "numbers-sort-mark-on-dead-key"
+why = "1일 창에서 값이 하나도 없는 가속 열을 정렬된 열이라고 표시한다"
+guards = ["tests/test_web_quality.py::test_numbers_marks_the_column_it_really_sorted_by"]
+file = "scripts/templates/sector_numbers.html"
+find = '''if(key===k) th.setAttribute("aria-sort"'''
+replace = '''if(sortKey===k) th.setAttribute("aria-sort"'''
+
+[[mutation]]
+id = "segment-without-trading-is-zero"
+why = "상장 며칠째인 종목의 없는 기간이 '+0' 으로 보인다"
+guards = ["tests/test_tui_flow_view.py::test_segment_flows_without_trading_is_missing_not_zero"]
+file = "src/sectorflow/tui/flow_view.py"
+find = '''silent = tv is not None and tv == tv_n'''
+replace = '''silent = False'''
+
+[[mutation]]
+id = "missing-flow-share-of-cap-zero"
+why = "주체 값이 결측인 종목의 시총대비가 0.00% 로 보인다"
+guards = ["tests/test_tui_flow_view.py::test_missing_flow_leaves_share_of_cap_missing"]
+file = "src/sectorflow/tui/flow_view.py"
+find = '''"a": (v / cap * 100) if (cap and v is not None) else None,'''
+replace = '''"a": ((v or 0) / cap * 100) if cap else None,'''
+
+[[mutation]]
+id = "half-tie-basis"
+why = "딱 .5 인 합이 파이썬과 웹에서 다르게 올라 멀쩡한 리포트가 W 층에서 막힌다(2026-12-14)"
+guards = ["tests/test_web_render.py::test_a_sum_on_half_rounds_the_same_in_python_and_on_the_pages"]
+file = "src/sectorflow/basis.py"
+find = '''* m + 0.5 + 1e-6)'''
+replace = '''* m + 0.5 + 1e-9)'''
+
+[[mutation]]
+id = "half-tie-verifier"
+why = "딱 .5 인 합이 파이썬과 웹에서 다르게 올라 멀쩡한 리포트가 W 층에서 막힌다(2026-12-14)"
+guards = ["tests/test_web_render.py::test_a_sum_on_half_rounds_the_same_in_python_and_on_the_pages"]
+file = "scripts/verify_report.py"
+find = '''* m + 0.5 + 1e-6)'''
+replace = '''* m + 0.5 + 1e-9)'''
+
+[[mutation]]
+id = "half-tie-viewer"
+why = "딱 .5 인 합이 파이썬과 웹에서 다르게 올라 멀쩡한 리포트가 W 층에서 막힌다(2026-12-14)"
+guards = ["tests/test_web_render.py::test_a_sum_on_half_rounds_the_same_in_python_and_on_the_pages"]
+file = "scripts/templates/sector_flow.html"
+find = '''*m+0.5+1e-6)'''
+replace = '''*m+0.5+1e-9)'''
+
+[[mutation]]
+id = "half-tie-numbers"
+why = "딱 .5 인 합이 파이썬과 웹에서 다르게 올라 멀쩡한 리포트가 W 층에서 막힌다(2026-12-14)"
+guards = ["tests/test_web_render.py::test_a_sum_on_half_rounds_the_same_in_python_and_on_the_pages"]
+file = "scripts/templates/sector_numbers.html"
+find = '''*m+0.5+1e-6)'''
+replace = '''*m+0.5+1e-9)'''
+
+[[mutation]]
+id = "caption-missing-file-traceback"
+why = "경로를 잘못 적은 사람이 파이썬 추적만 본다"
+guards = ["tests/test_caption.py::test_a_missing_payload_says_what_to_pass"]
+file = "src/sectorflow/caption.py"
+find = '''    if not path.is_file():'''
+replace = '''    if False:'''
+
+[[mutation]]
+id = "screenshot-ledger-names-a-commit"
+why = "원장이 커밋을 적으면 스쿼시 머지 뒤 새 클론이 그 커밋을 몰라 develop 의 검사가 빨개진다"
+guards = ["tests/test_screenshots_fresh.py::test_the_ledger_names_content_not_commits"]
+file = "scripts/demo_shots.py"
+find = '''lambda p: _git("rev-parse", f"HEAD:{p}")'''
+replace = '''lambda p: _git("rev-parse", "HEAD")'''
 
 [[removed]]
 id = "broker-kiwoom-flow-window-end-is-asof"
@@ -16205,6 +16293,14 @@ guards = ["tests/test_verifier_depth.py::test_percentile_ties_survive_prefix_sum
 file = "scripts/sector_numbers.py"
 find = '''    sums = [round(pre[i + win] - pre[i], 6) for'''
 replace = '''    sums = [(pre[i + win] - pre[i]) for'''
+
+[[mutation]]
+id = "caption-crashes-without-sectors"
+why = "전부 (미분류)인 BYO 페이로드에서 글 대신 ValueError 로 죽는다"
+guards = ["tests/test_caption.py::test_a_payload_without_any_sector_still_makes_a_caption"]
+file = "src/sectorflow/caption.py"
+find = ''', s), default=None)'''
+replace = ''', s))'''
 
 [[mutation]]
 id = "listing-day-return-becomes-zero"

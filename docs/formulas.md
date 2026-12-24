@@ -1,5 +1,5 @@
 # sw-flow · sw-ledger 화면 값의 수식 정의
-<!-- refs-verified-at: 611407d8ee937d15c18c631aba290bdbcdd330c9 -->
+<!-- refs-verified-at: 96526a42642510b0eb355aa8372b977a7d38a08a -->
 
 두 터미널 화면(`sw-flow`·`sw-ledger`)에 뜨는 모든 값의 정의를 코드 위치와 함께 모은 **정본**이다. 식마다 그것을
 계산하는 `파일:줄` 이 붙어 있고, 지표마다 **근거 수준**(앞날 수익률에 대해 검증된 것이 있나)을 적었다.
@@ -500,7 +500,7 @@ G 관문(§2.12) 둘 다에서 쓰인다. 얇은 행은 회색으로 그린다. 
 **주체 투영** — 주체를 바꾸면 임펄스·가속·1년%ile·추이·견인주가 그 주체 값으로 바뀐다(`_project` `src/sectorflow/tui/flow_view.py:506-530`).
 바뀌지 않는 것은 $k\cdot b$ 에서 파생된 값이다.
 
-**(38)** `INST_ONLY = ("exp", "x", "U", "P", "xdot", "xddot", "G", "G_pass")` — `src/sectorflow/tui/flow_view.py:140`(`INST_ONLY`)
+**(38)** 미실현·풀림가속·dW/dt·G — `_EV_INST_ONLY` `src/sectorflow/tui/flow_view.py:2930`
 
 $k$ 는 (18)에서 기관 유입에 회귀한 것이라 다른 주체로 재계산할 수 없다. 지우지 않고 남기되 헤더가 출처를 밝힌다.
 
@@ -812,8 +812,9 @@ $\quad \phi_c>0\ \wedge\ \text{invtrt}_c\ge0\ \wedge\ \text{penfnd}_c\ge0\ \wedg
 
 **(50)** $\quad$ `120-60` $=\nu^{120}_c-\nu^{60}_c$, `60-20`, `20-5`, `5` $=\nu^{5}_c$ — 한쪽이 결측이면 결측
 
-`TREND_SEGS` `src/sectorflow/tui/flow_view.py:84-85` · `segment_flows` `src/sectorflow/tui/flow_view.py:98-117`. 중첩 창 넷을 나란히 두면 최근 5일이 네 번
+`TREND_SEGS` `src/sectorflow/tui/flow_view.py:84-85` · `segment_flows` `src/sectorflow/tui/flow_view.py:98-120`. 중첩 창 넷을 나란히 두면 최근 5일이 네 번
 세어지므로 차분한다. 부호에 좋다/나쁘다를 붙이지 않는다.
+두 창의 거래대금이 같으면 그 사이에 거래가 없었던 것(상장 전·거래정지)이라 0 이 아니라 결측이다.
 
 ### 3.11 전 종목 화면(`t`) — 곱
 
