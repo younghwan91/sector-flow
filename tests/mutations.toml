@@ -13878,14 +13878,6 @@ find = "## [0.2.0] - 2026-11-23"
 replace = "## [0.1.9] - 2026-11-23"
 
 [[mutation]]
-id = "broker-kiwoom-flow-window-end-is-asof"
-why = "키움 전체 백필의 수급 기준일을 오늘(_today) 대신 지수 달력의 마지막 날로 — 어댑터로 옮기며 요청 본문의 dt 가 조용히 바뀐다."
-guards = ["tests/test_collect_brokers.py::test_kiwoom_adapter_byte_identical"]
-file = "src/sectorflow/collect/run.py"
-find = "collect_flows(broker, con, code, fetch.iso(oldest), fetch.iso(anchor),"
-replace = "collect_flows(broker, con, code, fetch.iso(oldest), asof,"
-
-[[mutation]]
 id = "broker-missing-actor-filled-zero"
 why = "증권사가 주지 않는 주체를 0 으로 채운다 — 0 은 '순매매 없음', NULL 은 '모름'이다(데이터 함정)."
 guards = ["tests/test_collect_brokers.py::test_sd_row_leaves_missing_actors_unknown_not_zero"]
@@ -14890,6 +14882,10 @@ guards = ["tests/test_verify_merge.py::test_lint_that_did_not_run_is_rejected_no
 file = "scripts/verify_merge.py"
 find = '''if p.returncode not in (0, 1):   # 0 = 깨끗'''
 replace = '''if False:   # 0 = 깨끗'''
+
+[[removed]]
+id = "broker-kiwoom-flow-window-end-is-asof"
+why = "백필의 끝날(anchor)과 기준일(asof)이 이제 같은 마감된 거래일이라 바꿔 넣어도 동작이 같다 — 끝날이 장중 오늘로 돌아가는 결함은 byo-backfill-keeps-an-open-day 가 본다"
 
 [[removed]]
 id = "ci-shard-denominator-hardcoded"
