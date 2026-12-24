@@ -120,7 +120,8 @@ def rolling_pct(ser: list[float], win: int) -> "float | None":
     pre = [0.0]
     for v in ser:
         pre.append(pre[-1] + v)
-    sums = [pre[i + win] - pre[i] for i in range(n - win + 1)]
+    # 누적합의 차는 같은 합도 1e-15 만큼 갈라 동률을 깬다 — 입력이 소수 2자리라 6자리 반올림은 그 찌꺼기만 지운다.
+    sums = [round(pre[i + win] - pre[i], 6) for i in range(n - win + 1)]
     if len(sums) < 2:
         return None
     cur = sums[-1]
@@ -276,9 +277,9 @@ def drivers(P: dict[str, Any], markets: list[str], sec: str, i0: int, i1: int,
         rows.append({"code": code, "name": r["name"], "inst": v, "cap": cap,
                      "a": (v / cap * 100) if cap else None, "tv": w["tv"]})
     rows.sort(key=lambda x: -x["inst"])          # 절대 기여도 순
-    half = min(k, len(rows) // 2) or (1 if rows else 0)
-    return {"buy": [r for r in rows[:half] if r["inst"] > 0],
-            "sell": [r for r in rows[len(rows) - half:][::-1] if r["inst"] < 0],
+    # 부호를 먼저 거르고 자른다 — 종목 수의 절반으로 먼저 자르면 2~5종목 섹터에서 산 종목이 빠진다(TUI `_leads` 와 같은 집합).
+    return {"buy": [r for r in rows if r["inst"] > 0][:k],
+            "sell": [r for r in rows[::-1] if r["inst"] < 0][:k],
             "n": len(rows)}
 
 
@@ -610,6 +611,7 @@ def build(P: dict[str, Any]) -> dict[str, Any]:
         blocks = [(w, out["blocks"].get(f"{w}|{mkey}")) for w, _ in WINDOWS]
         # G 가 실제로 산출되는 창만 섞는다. 짧은 창(5일)은 ẍ 가 2차 차분이라
         # 최소 9거래일을 요구해 G 가 아예 안 나오고, 그대로 두면 빈 열이 된다.
+        every = [b for _, b in blocks if b]
         blocks = [(w, b) for w, b in blocks
                   if b and any(r.get("G") is not None for r in b["rows"])]
         if len(blocks) < 2:
@@ -620,15 +622,16 @@ def build(P: dict[str, Any]) -> dict[str, Any]:
                 a = agg_rows.setdefault(r["sector"], {
                     "sector": r["sector"], "n_all": r["n_all"], "thin": r["thin"],
                     "per": {}, "pass_n": 0, "seen": 0})
-                # `seen` = 그 창에서 관문을 **판정할 수 있었던** 창(얇지 않고 a·x·ẍ 가 다 있다).
-                # `pass_n` = 그중 관문을 통과한(G 가 나온) 창. 예전엔 둘 다 "G 가 나온 창" 을 세서
-                # 언제나 같았고, `*`(전 창 통과)가 실제로는 "한 창이라도 통과" 였다.
-                if (not r.get("thin") and r.get("a_idx") is not None
-                        and r.get("x") is not None and r.get("xddot") is not None):
-                    a["seen"] += 1
                 if r.get("G") is not None:
                     a["per"][w] = round(r["G"], 3)
                     a["pass_n"] += 1
+        # `seen` = 관문을 **판정할 수 있었던** 창(얇지 않고 a·x·ẍ 가 다 있다), `pass_n` = 그중 통과한(G 가 나온) 창.
+        # 아무도 통과 못 해 평균에서 빠진 창(`every` − `blocks`)도 센다 — 빼면 거기서 떨어진 섹터에 `*`(전 창 통과)가 붙는다.
+        for B in every:
+            for r in B["rows"]:
+                if (r["sector"] in agg_rows and not r.get("thin") and r.get("a_idx") is not None
+                        and r.get("x") is not None and r.get("xddot") is not None):
+                    agg_rows[r["sector"]]["seen"] += 1
         rows = []
         for sec, a in agg_rows.items():
             # 종합 G 는 G 가 나온 창의 등가중 평균 — 통과 못 한 창을 0 으로 넣지 않는다(순위가 없다).

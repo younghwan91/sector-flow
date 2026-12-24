@@ -455,13 +455,15 @@ def layer_a2(D: dict) -> None:
     # ⑦ 종합 `*` = **판정된 모든 창에서 통과.** 판정된 창 = 그 창에서 얇지 않고 a·x·ẍ 가 다 있는
     #    창(seen), 통과 = G 가 나온 창(pass_n). 예전엔 seen 도 "G 가 나온 창" 을 세서 pass_n 과
     #    언제나 같았고, `*` 가 "한 창이라도 통과" 로 붙었다 — 도움말·README 의 뜻과 반대였다.
+    #    통과가 하나도 없어 평균(`windows`)에서 빠진 창도 판정은 됐다 — 그래서 그 시장의 **모든** 블록을 센다.
     bad, n_rows = [], 0
     for mkey, C in (D.get("combined") or {}).items():
+        judged = [B for key, B in D["blocks"].items() if key.split("|", 1)[1] == mkey]
         for r in C["rows"]:
             n_rows += 1
             seen = passed = 0
-            for w in C.get("windows") or []:
-                row = next((q for q in (D["blocks"].get(f"{w}|{mkey}") or {}).get("rows", [])
+            for B in judged:
+                row = next((q for q in B.get("rows", [])
                             if q["sector"] == r["sector"]), None)
                 if row is None:
                     continue
@@ -606,7 +608,7 @@ def layer_a3(D: dict, P: dict) -> None:
         pre = [0.0]
         for v in tail:
             pre.append(pre[-1] + v)
-        sums = [pre[j + win] - pre[j] for j in range(n - win + 1)]
+        sums = [round(pre[j + win] - pre[j], 6) for j in range(n - win + 1)]      # 누적합 찌꺼기가 동률을 깨지 않게
         if len(sums) < 2:
             return None
         cur = sums[-1]
