@@ -280,3 +280,31 @@ def test_web_layer_compares_new_today_lines_with_the_terminal(PD_thick, tmp_path
     assert WR._w_fails(P, D, WR._write(tmp_path, P, D)) == []
     cards = {c["id"] for c in _run(tmp_path / "numbers.html", _TODAY) if c["id"]}
     assert {"t-day", "t-conc"} <= cards, cards
+
+
+@node
+def test_numbers_marks_the_column_it_really_sorted_by(PD, tmp_path):
+    """1일 창에는 가속이 없다 — 대신 쓴 열에 정렬 표지가 가고, 바꿨다는 말이 붙는다(터미널 `effective_sort` 와 같은 말)."""
+    P, D = PD
+    o = _run(WR._write(tmp_path, P, D) / "numbers.html", r"""
+const look=()=>({marked:document.getElementById("tbl").children[0].children[0].children
+  .filter(t=>t.attrs["aria-sort"]).map(t=>t.dataset.k), info:document.getElementById("rangeinfo").textContent});
+win=20; render(); const w20=look(); win=1; render(); __out({w20, w1:look()});
+""")
+    assert o["w20"]["marked"] == ["accel"] and "값이 없다" not in o["w20"]["info"], o
+    assert o["w1"]["marked"] == ["inst"], "값이 하나도 없는 열을 정렬된 열이라고 표시한다"
+    assert "정렬 기관 임펄스(이 구간에 가속 %p 값이 없다)" in o["w1"]["info"], o
+
+
+@node
+def test_viewer_heatmap_cells_split_the_window_without_sharing_days(PD, tmp_path):
+    """히트맵 칸은 구간을 겹침 없이 다 덮는다 — 겹치면 하루가 두 칸에 들어가 줄의 합이 구간 합과 갈린다."""
+    P, D = PD
+    o = _run(WR._write(tmp_path, P, D) / "viewer.html", r"""
+const keep=[i0,i1], out={};
+for(const n of [1,5,20,27,60,120,260]){ i0=0; i1=n-1; out[n]=buckets(); }
+[i0,i1]=keep; __out(out);
+""")
+    for n, cells in o.items():
+        days = [d for a, z in cells for d in range(a, z + 1)]
+        assert days == list(range(int(n))), f"{n}일: 칸이 겹치거나 비었다 {cells[:4]}"

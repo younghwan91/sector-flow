@@ -814,6 +814,7 @@ $\quad \phi_c>0\ \wedge\ \text{invtrt}_c\ge0\ \wedge\ \text{penfnd}_c\ge0\ \wedg
 
 `TREND_SEGS` `src/sectorflow/tui/flow_view.py:84-85` · `segment_flows` `src/sectorflow/tui/flow_view.py:98-117`. 중첩 창 넷을 나란히 두면 최근 5일이 네 번
 세어지므로 차분한다. 부호에 좋다/나쁘다를 붙이지 않는다.
+두 창의 거래대금이 같으면 그 사이에 거래가 없었던 것(상장 전·거래정지)이라 0 이 아니라 결측이다.
 
 ### 3.11 전 종목 화면(`t`) — 곱
 

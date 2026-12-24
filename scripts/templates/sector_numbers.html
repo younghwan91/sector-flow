@@ -986,6 +986,8 @@ function render(){
   const rows=B.rows.filter(r=>!absentRow(r)).map(r=>Object.assign({},r,{pct:(r.pct1y||{}).inst,trust5:t5[r.sector],trustw:tw[r.sector]}));
   let key=sortKey;
   if(!rows.some(r=>r[key]!=null)) key=["accel","inst","ret"].find(k=>rows.some(r=>r[k]!=null))||key;
+  if(key!==sortKey){ const lab=k=>(COLS.find(c=>c[0]===k)||[])[1]||k;
+    document.getElementById("rangeinfo").textContent+=" · 정렬 "+lab(key)+"(이 구간에 "+lab(sortKey)+" 값이 없다)"; }
   rows.sort((a,b)=>{
     // 얇은 섹터(10종목 미만)는 어느 정렬에서도 맨 아래 — 화면(`State.rows`)과 같은 규칙.
     if(!!a.thin!==!!b.thin) return a.thin?1:-1;
@@ -1010,7 +1012,8 @@ function render(){
       if(focusSort===k){ focusBtn=btn; } }
     const ev=k==="trustw"||k==="trust5"||EV[k]?evAt(k,win,mkt):null;
     if(ev){ th.title=ev+" — 아래 증거 범례"; const [b0,...rest]=ev.split(" · "); th.append(el("br"),el("span","ev",b0)); if(rest.length) th.append(el("br"),el("span","ev evs",rest.join(" · "))); }
-    if(sortKey===k) th.setAttribute("aria-sort", sortDir<0?"descending":"ascending");
+    // 실제로 줄세운 열(key) — 고른 열이 이 창에서 전멸하면 대신 쓴 열에 표지가 간다.
+    if(key===k) th.setAttribute("aria-sort", sortDir<0?"descending":"ascending");
     tr.append(th);
   });
   thead.append(tr); t.append(thead);
