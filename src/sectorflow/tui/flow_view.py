@@ -139,9 +139,6 @@ def sector_actor_win(d: dict, sector: str, markets, key: str) -> dict:
     return out
 
 
-#: k·b 가 기관 유입에 회귀해 나온 값들. 다른 주체로는 재계산할 수 없다.
-INST_ONLY = ("exp", "x", "U", "P", "xdot", "xddot", "G", "G_pass")
-
 ACTORS = (("inst", "기관"), ("forgn", "외국인"), ("indiv", "개인"), ("etc", "기타법인"))
 
 
@@ -3535,7 +3532,6 @@ HELP_FOOT_TIERS = (
 )
 #: 예전 이름 — 중간 단계가 기본이다.
 FOOTER = FOOTER_TIERS[1]
-FOOTER_DRILL = FOOTER_DRILL_TIERS[1]
 
 
 def footer_tiers(drill: bool = False, allv: bool = False,
