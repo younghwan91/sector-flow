@@ -2,9 +2,9 @@
 
 스크린샷은 커밋 사이에서 조용히 썩는다 — 화면 코드가 열 번 바뀌어도 PNG 는 그대로라
 README 가 없는 화면을 보여준다(2026-11-08 촬영본이 열 번의 UI 머지를 지나 낡았다).
-날짜 비교는 화면과 무관한 커밋에도 울어서 못 쓴다. 대신 원장이 "찍은 커밋" sha 를 적고,
-여기서 그 sha 와 HEAD 의 **감시 경로 git 트리**를 비교한다 — 트리가 다르면 화면이
-바뀐 것이고, 스크린샷을 다시 찍고 원장 sha 를 갱신해야 통과한다.
+날짜 비교는 화면과 무관한 커밋에도 울어서 못 쓴다. 대신 원장이 찍을 때 **감시 경로의 git 객체 번호**를 적고,
+여기서 HEAD 의 번호와 비교한다 — 다르면 화면이 바뀐 것이고, 스크린샷을 다시 찍어야 통과한다. 커밋 sha 는 적지
+않는다: develop 은 스쿼시로 합쳐 작업 브랜치의 커밋이 이력에서 사라지고, 새 클론은 그 sha 를 모른다.
 
 한계: HEAD 끼리의 비교다 — 커밋 안 한 작업 트리 수정은 못 본다(CI 는 커밋을 보니 충분하다).
 """
@@ -43,21 +43,19 @@ def _need_git() -> None:
 
 
 def test_ui_change_after_manifest_sha_demands_retake():
-    """감시 경로의 트리가 원장 sha 이후 바뀌었으면 '스크린샷 재촬영' 으로 실패한다."""
+    """감시 경로가 원장에 적힌 객체에서 바뀌었으면 '스크린샷 재촬영' 으로 실패한다."""
     _need_git()
     stale, broken = [], []
-    for img, watched, sha in _rows():
-        then = _git("rev-parse", f"{sha}:{watched}")
+    for img, watched, oid in _rows():
         now = _git("rev-parse", f"HEAD:{watched}")
-        if then.returncode != 0 or now.returncode != 0:
-            broken.append(f"{img}: {sha[:12]}:{watched} 또는 HEAD:{watched} 를 git 이 모른다 — "
-                          f"{(then.stderr or now.stderr).strip()}")
-        elif then.stdout.strip() != now.stdout.strip():
-            stale.append(f"{img} — {watched} 가 {sha[:12]} 이후 바뀌었다")
+        if now.returncode != 0:
+            broken.append(f"{img}: HEAD:{watched} 를 git 이 모른다 — {now.stderr.strip()}")
+        elif oid != now.stdout.strip():
+            stale.append(f"{img} — {watched} 가 찍을 때({oid[:12]})와 다르다")
     assert not broken, "원장을 대조할 수 없다:\n  " + "\n  ".join(broken)
     assert not stale, ("스크린샷 재촬영: 화면 코드가 바뀌었는데 스크린샷은 옛 코드다.\n  "
                        + "\n  ".join(stale)
-                       + "\n  다시 찍고 docs/SCREENSHOTS.md 의 sha 를 갱신하라(찍는 법은 그 문서).")
+                       + "\n  다시 찍고 docs/SCREENSHOTS.md 를 갱신하라(찍는 법은 그 문서).")
 
 
 def test_every_readme_image_is_in_the_manifest():
@@ -83,12 +81,23 @@ def test_stamp_rewrites_every_manifest_row_and_only_those():
     """찍은 뒤 sha 를 다 고친다 — 한 줄이라도 남으면 그 그림만 옛 코드로 적힌다. 감시 경로는 표에서 읽는다."""
     S = _shots()
     text = MANIFEST.read_text("utf-8")
-    new = S.stamp_manifest(text, "a" * 40)
+    new = S.stamp_manifest(text, lambda _p: "a" * 40)
     # docs/brand 줄은 social_preview.py, docs/images/days 줄은 day_cards.py 가 고친다
     rows = [r for r in _rows() if r[0].startswith("docs/images/") and not r[0].startswith("docs/images/days/")]
     assert len(rows) == new.count("a" * 40) and new.split("|---")[0] == text.split("|---")[0]
     assert set(S.watched(text)) == {p.rstrip("/") for _i, p, _s in rows}
     assert {"src/sectorflow/demo.py", "src/sectorflow/tui", "scripts/templates"} <= set(S.watched(text))
+
+
+def test_the_ledger_names_content_not_commits():
+    """원장 값은 경로마다 다른 내용 번호다 — 커밋 sha 면 스쿼시 머지 뒤 새 클론에서 대조할 수 없다."""
+    S = _shots()
+    seen = []
+    S.stamp_manifest(MANIFEST.read_text("utf-8"), lambda p: seen.append(p) or "a" * 40)
+    assert set(seen) == set(S.watched(MANIFEST.read_text("utf-8")))
+    for name in ("demo_shots", "day_cards", "social_preview"):
+        text = (REPO / "scripts" / f"{name}.py").read_text("utf-8")
+        assert 'f"HEAD:{p}"' in text and '_git("rev-parse", "HEAD")' not in text, name
 
 
 def test_day_cards_restamp_their_own_table_only():
@@ -97,7 +106,7 @@ def test_day_cards_restamp_their_own_table_only():
     D = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(D)
     text = MANIFEST.read_text("utf-8")
-    new = D.stamp(text, ["2026-01-02.png"], "b" * 40)
+    new = D.stamp(text, ["2026-01-02.png"], lambda _p: "b" * 40)
     assert new.count("b" * 40) == len(D.WATCHED) and "docs/images/days/2026-01-02.png" in new
     assert [r for r in ROW.findall(new) if not r[0].startswith("docs/images/days/")] == \
         [r for r in ROW.findall(text) if not r[0].startswith("docs/images/days/")]

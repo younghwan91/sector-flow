@@ -21,6 +21,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -75,19 +76,19 @@ def shoot(payload: dict, out: Path) -> list[Path]:
     return done
 
 
-def manifest_rows(names: list[str], watched: list[str], sha: str) -> str:
-    return "\n".join(f"| docs/images/days/{n} | {w} | {sha} |" for n in names for w in watched)
+def manifest_rows(names: list[str], watched: list[str], oid: Callable[[str], str]) -> str:
+    return "\n".join(f"| docs/images/days/{n} | {w} | {oid(w)} |" for n in names for w in watched)
 
 
 #: 카드가 기대는 코드 — 바뀌면 ``tests/test_screenshots_fresh.py`` 가 재촬영을 요구한다.
 WATCHED = ("scripts/day_cards.py", "scripts/map_card.py", "scripts/templates/sector_map.html", "scripts/sector_map.py",
            "src/sectorflow/flowmap.py", "src/sectorflow/caption.py", "src/sectorflow/demo.py")
-_TABLE = re.compile(r"(<!-- day-cards -->\n\| 이미지 \| 감시 경로 \| 찍은 커밋 \|\n\|---\|---\|---\|\n)(?:\|[^\n]*\n)*")
+_TABLE = re.compile(r"(<!-- day-cards -->\n\| 이미지 \| 감시 경로 \| git 객체 \|\n\|---\|---\|---\|\n)(?:\|[^\n]*\n)*")
 
 
-def stamp(text: str, names: list[str], sha: str) -> str:
-    """원장의 날짜 카드 표를 지금 찍은 파일들 × :data:`WATCHED` 로 다시 쓴다."""
-    new, n = _TABLE.subn(lambda m: m.group(1) + manifest_rows(names, list(WATCHED), sha) + "\n", text)
+def stamp(text: str, names: list[str], oid: Callable[[str], str]) -> str:
+    """원장의 날짜 카드 표를 지금 찍은 파일들 × :data:`WATCHED` 로 다시 쓴다. ``oid`` 는 경로 → git 객체 번호."""
+    new, n = _TABLE.subn(lambda m: m.group(1) + manifest_rows(names, list(WATCHED), oid) + "\n", text)
     if n != 1:
         raise SystemExit("docs/SCREENSHOTS.md 에서 날짜 카드 표(<!-- day-cards -->)를 못 찾았다")
     return new
@@ -124,7 +125,8 @@ def main(argv: "list[str] | None" = None) -> int:
     except card.CardError as e:
         print(f"찍지 않았다 — {e}", file=sys.stderr)
         return 1
-    MANIFEST.write_text(stamp(MANIFEST.read_text("utf-8"), [p.name for p in done], _git("rev-parse", "HEAD")), "utf-8")
+    MANIFEST.write_text(stamp(MANIFEST.read_text("utf-8"), [p.name for p in done],
+                              lambda p: _git("rev-parse", f"HEAD:{p}")), "utf-8")
     print(f"wrote {MANIFEST.name}")
     return 0
 
