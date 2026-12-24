@@ -59,7 +59,7 @@ SHARE_CASES = {
 RIGHTS_PENDING_CODE = "000005"
 #: 씨앗 — 관문 통과 섹터가 여러 블록에 나오고 종합에 "판정된 창 일부만 통과" 한 줄이 생기는 것으로
 #: 골랐다(`test_fixture_plants_what_it_claims` 가 그 성질을 지킨다).
-SEED = 6
+SEED = 31
 
 
 def _mod(name: str):
