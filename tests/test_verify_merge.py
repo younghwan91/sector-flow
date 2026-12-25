@@ -140,6 +140,26 @@ def test_identity_section_rejects_another_address_on_either_side(mini):
         assert s.status == VM.REJECT and other in "\n".join(s.lines)
 
 
+def test_lint_that_did_not_run_is_rejected_not_read_as_clean(mini, tmp_path):
+    """ruff 가 없거나 설정 오류로 죽으면 출력이 비어 있다 — 그것을 '새 위반 없음' 으로 읽으면 린트 없이 PASS 다."""
+    wt, base = mini
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    ruff = bindir / "ruff"
+
+    def lint(name: str, body: str):
+        ruff.write_text("#!/bin/sh\n" + body, "utf-8")
+        ruff.chmod(0o755)
+        s = VM.sec_lint(wt, str(bindir / "python"), base, tmp_path / name)
+        return s.status, "\n".join(s.lines)
+
+    status, out = lint("dead", "echo 'No module named ruff' >&2; exit 2\n")
+    assert status == VM.REJECT and "No module named ruff" in out
+    assert lint("clean", "exit 0\n")[0] == VM.PASS
+    status, out = lint("base-dead", f'[ "$PWD" = "{wt}" ] && exit 0; echo boom >&2; exit 2\n')
+    assert status == VM.WARN and "boom" in out, "기준만 못 재면 경고로 남긴다"
+
+
 def test_changed_scope_runs_only_mutations_touching_the_branch(mini):
     wt, _ = mini
     other = BLIND.replace('file = "lib.py"', 'file = "other.py"').replace(

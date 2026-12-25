@@ -18,13 +18,12 @@
 from __future__ import annotations
 
 import time
-from collections import Counter
 from typing import Any, Callable
 
 from .. import fetch
 from ..auth import load_pair
 from .base import VENUE_KRX, Capability, Settings, iso8, opt_int, sd_row, walk_back
-from .http import BrokerAuthError, BrokerError, HttpSession
+from .http import BrokerAuthError, BrokerError, HttpSession, SessionAccounting
 
 NAME = "db"
 PROD_URL = "https://openapi.dbsec.co.kr:8443"
@@ -95,7 +94,7 @@ def flow_rows(code: str, rows: list[dict[str, Any]], start: str, end: str) -> li
     return [out[d] for d in sorted(out, reverse=True)]
 
 
-class DbBroker:
+class DbBroker(SessionAccounting):
     """DB증권 REST 세션 하나(토큰 하나).
 
     Attributes:
@@ -127,50 +126,6 @@ class DbBroker:
         self._wall = wall or time.time
         self._token: "str | None" = None
         self._expires: "float | None" = None
-
-    def __repr__(self) -> str:
-        """키·토큰 없이 요청 수만 적는다.
-
-        Returns:
-            ``DbBroker(calls=<수>)``.
-        """
-        return f"DbBroker(calls={self.total_calls})"
-
-    @property
-    def calls(self) -> Counter[str]:
-        """요청 칸 이름별 요청 수.
-
-        Returns:
-            HTTP 세션의 ``calls``.
-        """
-        return self.http.calls
-
-    @property
-    def retries(self) -> Counter[str]:
-        """요청 칸 이름별 재시도 수.
-
-        Returns:
-            HTTP 세션의 ``retries``.
-        """
-        return self.http.retries
-
-    @property
-    def reissues(self) -> int:
-        """토큰을 다시 받은 횟수.
-
-        Returns:
-            HTTP 세션의 ``reissues``.
-        """
-        return self.http.reissues
-
-    @property
-    def total_calls(self) -> int:
-        """이 세션의 요청 수 합(토큰 발급 포함).
-
-        Returns:
-            HTTP 세션의 ``total_calls``.
-        """
-        return self.http.total_calls
 
     def _issue(self) -> None:
         """토큰을 폼 본문으로 받아 두고 메시지에서 가리며 만료 시각(``expires_in``)을 적는다.
@@ -208,7 +163,7 @@ class DbBroker:
 
         Raises:
             BrokerAuthError: 토큰 발급이 실패하거나, 한 번 다시 받은 토큰도 401 일 때.
-            BrokerError: 응답이 200 이 아닐 때.
+            BrokerError: 응답이 200 이 아니거나 ``rsp_cd`` 가 ``"00000"`` 이 아닐 때.
         """
         refreshed = False
         while True:
@@ -225,7 +180,7 @@ class DbBroker:
                 continue
             if status == 401:   # 다시 받은 토큰도 거절 — 다음 종목도 같다
                 raise BrokerAuthError(NAME, tr, data.get("rsp_cd") or status, self.http.masked(data.get("rsp_msg", "")))
-            if status != 200:
+            if status != 200 or str(data.get("rsp_cd") or "00000") != "00000":   # 200 에 실린 오류를 '이력 끝' 으로 읽지 않는다
                 raise BrokerError(NAME, tr, data.get("rsp_cd") or status, self.http.masked(data.get("rsp_msg", "")))
             return data, rh
 
@@ -269,7 +224,7 @@ class DbBroker:
             code, market = str(r.get("Iscd", "")).strip(), MARKETS.get(str(r.get("MrktClsCode", "")).strip())
             s = {"code": code, "name": str(r.get("KorIsnm", "")).strip(), "market": market or "", "sector": "",
                  "kind": "", "sector_source": None}
-            if market and len(code) == 6 and code.isdigit() and fetch.is_common_stock(s):
+            if market and fetch.is_stock_code(code) and fetch.is_common_stock(s):
                 out.append(s)
         if not out:
             raise fetch.EmptyResponse(f"{LIST_TR}: 종목 0개")

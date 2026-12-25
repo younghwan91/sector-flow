@@ -408,11 +408,16 @@ def _ruff(py: str, cwd: Path, env: dict[str, str]) -> set[str]:
 
     Returns:
         ``"경로: 코드 메시지"`` 꼴 위반 집합.
+
+    Raises:
+        RuntimeError: ruff 가 없거나 설정 오류로 검사하지 못했을 때.
     """
     ruff = Path(py).parent / "ruff"
     cmd = ([str(ruff)] if ruff.exists() else [py, "-m", "ruff"]) + \
         ["check", "--output-format", "concise", *RUFF_PATHS]
     p = run(cmd, cwd, env, timeout=300)
+    if p.returncode not in (0, 1):   # 0 = 깨끗, 1 = 위반 있음. 그 밖은 ruff 가 돌지 않은 것 — 빈 출력을 '위반 없음' 으로 읽지 않는다
+        raise RuntimeError(f"ruff 가 돌지 않았다(종료코드 {p.returncode}): {(p.stderr or p.stdout).strip()[-300:]}")
     out = set()
     for ln in p.stdout.splitlines():
         m = re.match(r"^(\S+?):\d+:\d+: (\S+) (.*)$", ln.strip())
@@ -439,13 +444,21 @@ def sec_lint(wt: Path, py: str, base_sha: str, scratch: Path) -> Section:
     """
     s = Section("lint")
     env = py_env(wt)
-    now = _ruff(py, wt, env)
+    try:
+        now = _ruff(py, wt, env)
+    except RuntimeError as e:
+        s.fail(str(e))
+        return s
     base_dir = scratch / "lint_base"
     base_dir.mkdir(parents=True, exist_ok=True)
     tar = subprocess.run(["git", "archive", base_sha], cwd=str(wt),
                          capture_output=True, timeout=120)
     subprocess.run(["tar", "-x", "-C", str(base_dir)], input=tar.stdout, timeout=120)
-    was = _ruff(py, base_dir, py_env(base_dir))
+    try:
+        was = _ruff(py, base_dir, py_env(base_dir))
+    except RuntimeError as e:         # 기준만 못 재면 물려받은 위반도 새것으로 센다 — 느슨해지는 쪽으로는 틀리지 않는다
+        s.warn(f"기준 트리: {e}")
+        was = set()
     new, gone, kept = now - was, was - now, now & was
     if new:
         s.fail(f"이 브랜치가 새로 넣은 ruff 위반 {len(new)}건\n"

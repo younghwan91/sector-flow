@@ -16,6 +16,7 @@ DB·네트워크 없이 합성 페이로드만 쓴다.
 """
 from __future__ import annotations
 
+import copy
 import curses
 import importlib.util
 from pathlib import Path
@@ -292,6 +293,32 @@ def test_empty_sector_index_coverage_warns_but_does_not_fail_the_report():
     assert "B/업종지수 커버리지(화면 미사용 iret)" in VR.WARNS
 
 
+def test_a_trading_day_missing_from_the_window_fails_the_report(monkeypatch, capsys):
+    """하루치 수집이 통째로 빠지면 날짜 목록에도 없어 '1일' 이 이틀치가 된다 — 휴장 달력과 견줘야만 보인다."""
+    VR = _load()
+    spec = importlib.util.spec_from_file_location("payload_today", REPO / "tests" / "test_payload_today.py")
+    PT = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(PT)
+    due = VR._krx_calendar().trading_days("2026-08-03", "2026-11-06")[0]
+
+    def fails(dates):
+        P = PT._payload()
+        P["dates"] = dates
+        VR.FAILS.clear()
+        VR.layer_b(P, None)
+        return [f for f in VR.FAILS if "거래일이 빠짐없이" in f]
+
+    assert "2026-10-05" not in due, "추석·개천절 대체 휴장을 빠진 날로 세면 안 된다"
+    assert fails(due) == []
+    assert fails([d for d in due if d != "2026-10-29"])
+    old = ["2025-06-02", "2025-06-30"]                       # 달력에 없는 해는 모른다 — 실패로 만들지 않는다
+    assert fails(old) == []
+    monkeypatch.setattr(VR._krx_calendar(), "PROVISIONAL", frozenset({2026}))   # 공지와 대조 전인 해 — 적기만 한다
+    capsys.readouterr()
+    assert fails([d for d in due if d != "2026-10-29"]) == []
+    assert "잠정 달력이라 막지 않은 빈 날 2026-10-29" in capsys.readouterr().out
+
+
 # ─────────────────────────────── M 층 — 수급 지도(map.html)의 숫자가 페이로드에서 다시 센 값과 같은가
 
 def _map_payload() -> dict:
@@ -389,6 +416,21 @@ def test_m_layer_rejects_any_sector_to_sector_structure():
     data, _html = _map_html(P)
     data["views"]["전체"]["1"]["exchange"]["sectors"][0]["give"]["가상1"] = 1.0
     assert _bad(vr, P, _rerender(data))["structure"]
+
+
+def test_m_layer_catches_a_map_of_another_day_window_or_kind():
+    """기준일·창·시장·데모 표지·보기 하나 — 지도가 다른 날(또는 합성) 것이면 머리 검사가 잡는다."""
+    vr = _load()
+    P = _map_payload()
+
+    def cut_view(d: dict) -> None:
+        del d["views"]["전체"]["5"]
+
+    for tamper in (lambda d: d.update(asof="1999-01-04"), lambda d: d.update(windows=d["windows"][:-1]),
+                   lambda d: d.update(markets=d["markets"][:-1]), lambda d: d.update(demo=not d.get("demo")), cut_view):
+        data = copy.deepcopy(_map_html(P)[0])
+        tamper(data)
+        assert vr.map_mismatches(P, _rerender(data))["frame"], tamper
 
 
 def test_m_layer_catches_avoided_words_in_the_page_text():

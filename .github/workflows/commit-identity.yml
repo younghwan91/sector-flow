@@ -15,6 +15,7 @@ name: Commit Identity Guard
 # 2026-11-27: 바깥 기여자의 커밋은 보지 않는다. 이 검사가 required 인데 허용 목록이 소유자 주소뿐이라
 # 기여자 PR(#111)이 영원히 빨갰다 — 공개 레포가 기여를 못 받는다. 사고는 "소유자 이름으로 다른 주소"였으니
 # author/committer 이름이 OWNER_NAMES 에 있는 쪽만 허용 목록에 댄다. 기여자 주소는 그 사람 것이다.
+# 에이전트 주소만은 이름과 상관없이 막는다 — 안 그러면 'Claude <noreply@anthropic.com>' 이 기여자로 통과한다.
 
 on:
   push:
@@ -92,6 +93,10 @@ jobs:
             [ -z "$sha" ] && continue
             for pair in "$aname|$author" "$cname|$committer"; do
               name="${pair%%|*}"; email="${pair#*|}"
+              case "$email" in *@anthropic.com)
+                echo "::error::${sha:0:8} 에이전트 신원: $email  ($subject) — Co-Authored-By 로 적는다"
+                BAD=1; continue;;
+              esac
               if ! echo "$OWNERS" | grep -Fxq "$name"; then
                 echo "  ${sha:0:8} 기여자 신원 — 보지 않는다: $name"
                 continue

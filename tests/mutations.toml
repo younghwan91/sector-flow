@@ -2496,8 +2496,8 @@ id = "sector-return-equal-weighted"
 why = "섹터 일별 수익률을 전일 시총 가중이 아니라 등가중으로 내면 소형주가 섹터 수익률을 끈다"
 guards = ["tests/test_pipeline_e2e.py::test_pipeline_db_recount_matches_returns_and_weights"]
 file = "scripts/sector_flow.py"
-find = """        ret[m][s][di[d]] = round(float((g["ret"] * g["cap_lag"]).sum() / w) if w else 0.0, 3)"""
-replace = """        ret[m][s][di[d]] = round(float(g["ret"].mean()) if w else 0.0, 3)"""
+find = """        ret[m][s][di[d]] = round(float(wret[pos].sum() / w) if w else 0.0, 3)"""
+replace = """        ret[m][s][di[d]] = round(float(f["ret"].to_numpy()[pos].mean()) if w else 0.0, 3)"""
 
 [[mutation]]
 id = "cap-drops-share-event-factor"
@@ -2635,7 +2635,7 @@ id = "e2e-fixture-goes-blind"
 why = "씨앗이 바뀌어 관문 통과·종합 줄이 안 생기면 G·종합 * 검사가 빈 목록 위에서 초록이다(씨앗 4 가 그 모양)"
 guards = ["tests/test_pipeline_e2e.py::test_fixture_plants_what_it_claims"]
 file = "tests/test_pipeline_e2e.py"
-find = "SEED = 6"
+find = "SEED = 31"
 replace = "SEED = 4"
 
 # ── ui-today (2026-11-08): 첫 화면·1일 창·웹 '오늘' 패널·수익률 세션 라벨·금액 근사 오차 ──
@@ -4682,7 +4682,7 @@ why = """확정치를 확인하지 않고 재구성을 확정이라 적는다 �
 그날을 영영 건너뛰고, 잠정치가 '확정' 으로 남는다(리뷰 MAJOR)."""
 guards = ["tests/test_daily_report_flow.py::test_rebuild_without_confirmed_finalize_stays_provisional"]
 file = "scripts/daily_report.sh"
-find = "  if [ \"$REBUILD_FINAL_RC\" -eq 0 ]; then"
+find = '''  if [ "$REBUILD_FINAL_RC" -eq 0 ] || [ -f "$DEST/FINAL.txt" ]; then'''
 replace = "  if true; then"
 
 [[mutation]]
@@ -7601,8 +7601,8 @@ id = "byo-daily-refetches-when-current"
 why = "이미 최신이어도 키움을 부른다(목록·수급 호출을 매번 쓴다)"
 guards = ["tests/test_collect_daily.py::test_daily_when_up_to_date_makes_no_call_at_all"]
 file = "src/sectorflow/collect/run.py"
-find = "if d < end and c not in done}"
-replace = "if c not in done or True}"
+find = '''last_bar.get(c, "")) < end and c not in done}'''
+replace = '''last_bar.get(c, "")) <= end}'''
 
 [[mutation]]
 id = "byo-daily-last-day-not-refreshed"
@@ -7625,8 +7625,12 @@ id = "byo-daily-map-only-calls-prices"
 why = "지도 전용인데 일봉·주식수까지 부른다"
 guards = ["tests/test_collect_daily.py::test_daily_map_only_fills_from_the_last_saved_day_with_two_trs"]
 file = "src/sectorflow/collect/run.py"
-find = "                if not args.map_only:\n                    lo = con.execute"
-replace = "                if True:\n                    lo = con.execute"
+find = '''
+                if not args.map_only:
+                    # 저장된 구간'''
+replace = '''
+                if True:
+                    # 저장된 구간'''
 
 [[mutation]]
 id = "byo-daily-map-only-unrestricted"
@@ -7649,8 +7653,10 @@ id = "byo-daily-done-not-marked"
 why = "끝난 종목을 collect_done 에 적지 않아 거래정지 종목을 매번 다시 받고 원장으로 이어 받기를 못 가른다"
 guards = ["tests/test_collect_daily.py::test_daily_resumes_after_a_busy_window"]
 file = "src/sectorflow/collect/run.py"
-find = "                write.mark_done(con, code, end, run_id)\n                con.commit()\n"
-replace = "                con.commit()\n"
+find = '''
+                write.mark_done(con, code, end, run_id, map_only=args.map_only, oldest=lo or since)
+'''
+replace = ''''''
 
 [[mutation]]
 id = "byo-daily-busy-exit-lost"
@@ -8358,8 +8364,8 @@ id = "name-a-scale"
 why = "화면의 시총대비가 ×0.1 이어도 그려진 글자 = 열 함수 대조는 같이 틀려 초록이다"
 guards = ["tests/test_pipeline_e2e.py::test_pipeline_screen_share_of_cap_is_recomputed_from_the_payload"]
 file = "src/sectorflow/tui/flow_view.py"
-find = """"a": ((v or 0) / cap * 100) if cap else None,"""
-replace = """"a": ((v or 0) / cap * 10) if cap else None,"""
+find = """"a": (v / cap * 100) if (cap and v is not None) else None,"""
+replace = """"a": (v / cap * 10) if (cap and v is not None) else None,"""
 
 [[mutation]]
 id = "verify-viewer-share-of-cap-blind"
@@ -9130,8 +9136,8 @@ id = "shots-stamp-first-row-only"
 why = "원장 sha 를 한 줄만 고치면 나머지 그림은 옛 코드로 적혀 재촬영 경보가 안 맞는다"
 guards = ["tests/test_screenshots_fresh.py::test_stamp_rewrites_every_manifest_row_and_only_those"]
 file = "scripts/demo_shots.py"
-find = """    new, n = ROW.subn(lambda m: f"{m.group(1)}{sha}{m.group(3)}", text)"""
-replace = """    new, n = ROW.subn(lambda m: f"{m.group(1)}{sha}{m.group(3)}", text, count=1)"""
+find = """    new, n = ROW.subn(lambda m: f"{m.group(1)}{oid(m.group(2).rstrip('/'))}{m.group(3)}", text)"""
+replace = """    new, n = ROW.subn(lambda m: f"{m.group(1)}{oid(m.group(2).rstrip('/'))}{m.group(3)}", text, count=1)"""
 
 [[mutation]]
 id = "shots-wide-char-single-cell"
@@ -12543,8 +12549,16 @@ id = "report-side-step-in-the-foreground"
 why = "부속 단계가 전경이면 크론 TERM 에 셸이 못 끝난다 — rc 137, 원장 없음, .building 잔류"
 guards = ["tests/test_daily_report_flow.py::test_cron_timeout_during_a_side_product_still_records_and_cleans"]
 file = "scripts/daily_report.sh"
-find = "  timeout -k 10s \"$@\" &\n  BOUNDED_PID=$!\n  wait \"$BOUNDED_PID\"\n"
-replace = "  timeout -k 10s \"$@\"\n"
+find = '''
+  timeout -k 10s "$@" &
+  BOUNDED_PID=$!
+  local rc=0
+  wait "$BOUNDED_PID" || rc=$?
+'''
+replace = '''
+  local rc=0
+  timeout -k 10s "$@" || rc=$?
+'''
 
 [[mutation]]
 id = "report-term-leaves-the-side-step-running"
@@ -13092,8 +13106,8 @@ id = "byo-backfill-map-only-window-off-by-one"
 why = "지도 전용 창이 --days 보다 하루 짧다(120일 창이 지도에서 빠진다)"
 guards = ["tests/test_collect_map_only.py::test_map_only_calls_two_trs", "tests/test_collect_map_only.py::test_map_only_window_follows_days_and_the_close", "tests/test_collect_map_only.py::test_map_only_then_daily_adds_only_the_next_day"]
 file = "src/sectorflow/collect/run.py"
-find = "            return cal[-days]"
-replace = "            return cal[-days + 1]"
+find = '''return cal[-need]'''
+replace = '''return cal[-need + 1]'''
 
 [[mutation]]
 id = "byo-backfill-map-only-default-300"
@@ -13108,8 +13122,12 @@ id = "byo-backfill-map-only-anchor-today"
 why = "지도 전용 백필이 KRX 달력의 끝날 대신 시계의 오늘(장중·휴장일 포함)부터 받는다"
 guards = ["tests/test_collect_map_only.py::test_map_only_calls_two_trs", "tests/test_collect_map_only.py::test_map_only_window_follows_days_and_the_close"]
 file = "src/sectorflow/collect/run.py"
-find = "            anchor = asof.replace(\"-\", \"\")"
-replace = "            anchor = _today()"
+find = '''
+    anchor = asof.replace("-", "")
+    rows'''
+replace = '''
+    anchor = _today()
+    rows'''
 
 [[mutation]]
 id = "flows-only-names-fill-zero-returns"
@@ -13856,16 +13874,8 @@ id = "changelog-misses-current-version"
 why = "판을 올렸는데 CHANGELOG 에 그 판 절이 없다 — 태그를 밀면 Release 가 본문 없이 멈춘다."
 guards = ["tests/test_release.py::test_changelog_has_a_section_for_the_current_version"]
 file = "CHANGELOG.md"
-find = "## [0.2.0] - 2026-11-23"
-replace = "## [0.1.9] - 2026-11-23"
-
-[[mutation]]
-id = "broker-kiwoom-flow-window-end-is-asof"
-why = "키움 전체 백필의 수급 기준일을 오늘(_today) 대신 지수 달력의 마지막 날로 — 어댑터로 옮기며 요청 본문의 dt 가 조용히 바뀐다."
-guards = ["tests/test_collect_brokers.py::test_kiwoom_adapter_byte_identical"]
-file = "src/sectorflow/collect/run.py"
-find = "collect_flows(broker, con, code, fetch.iso(oldest), fetch.iso(anchor),"
-replace = "collect_flows(broker, con, code, fetch.iso(oldest), asof,"
+find = "## [0.3.0] - 2026-12-25"
+replace = "## [0.2.9] - 2026-12-25"
 
 [[mutation]]
 id = "broker-missing-actor-filled-zero"
@@ -14417,8 +14427,8 @@ id = "db-listing-keeps-preferred"
 why = "DB 종목 목록이 우선주까지 넣는다."
 guards = ["tests/test_collect_db_nh.py::test_db_listing_keeps_common_stocks"]
 file = "src/sectorflow/collect/brokers/db.py"
-find = "            if market and len(code) == 6 and code.isdigit() and fetch.is_common_stock(s):\n"
-replace = "            if market and len(code) == 6 and code.isdigit():\n"
+find = '''if market and fetch.is_stock_code(code) and fetch.is_common_stock(s):'''
+replace = '''if market and fetch.is_stock_code(code):'''
 
 [[mutation]]
 id = "nh-cts-not-sent"
@@ -14433,8 +14443,12 @@ id = "nh-empty-block-is-success"
 why = "NH 가 블록 없이 메시지만 주면(조회 자료 없음·실패) 조용히 0행으로 넘긴다 — 원인이 원장에 안 남는다."
 guards = ["tests/test_collect_db_nh.py::test_nh_without_a_data_block_fails_with_its_message"]
 file = "src/sectorflow/collect/brokers/nh.py"
-find = "                if rows:\n                    break\n"
-replace = "                break\n"
+find = '''
+                if rows and str(data.get("rsp_cd") or "00000") in ("00000", "00218"):
+'''
+replace = '''
+                if True:
+'''
 
 [[mutation]]
 id = "nh-rate-over-published-cap"
@@ -14722,8 +14736,8 @@ id = "day-cards-stamp-drops-watched-paths"
 why = "날짜 카드 원장이 감시 경로 하나만 적어, 지도 코드가 바뀌어도 카드 재촬영을 요구하지 않는다."
 guards = ["tests/test_screenshots_fresh.py::test_day_cards_restamp_their_own_table_only"]
 file = "scripts/day_cards.py"
-find = "manifest_rows(names, list(WATCHED), sha)"
-replace = "manifest_rows(names, list(WATCHED)[:1], sha)"
+find = "manifest_rows(names, list(WATCHED), oid)"
+replace = "manifest_rows(names, list(WATCHED)[:1], oid)"
 
 [[mutation]]
 id = "demo-shots-restamps-day-cards"
@@ -14812,6 +14826,406 @@ guards = ["tests/test_day_cards.py::test_stamp_refuses_a_ledger_without_the_tabl
 file = "scripts/day_cards.py"
 find = "    if n != 1:"
 replace = "    if False:"
+
+[[mutation]]
+id = "broker-accounting-retries-reports-calls"
+why = "HTTP 어댑터가 재시도 수 대신 요청 수를 원장에 싣는다 — 다섯 어댑터가 함께 쓰는 회계(SessionAccounting) 하나가 틀리면 전부 틀린다."
+guards = ["tests/test_collect_brokers.py::test_http_adapters_report_the_session_accounting"]
+file = "src/sectorflow/collect/brokers/http.py"
+find = "        return self.http.retries\n"
+replace = "        return self.http.calls\n"
+
+[[mutation]]
+id = "sector-return-filters-per-cell"
+why = "섹터 수익률 칸마다 DataFrame 을 다시 거르면(dropna) 값은 같아도 운영 크기(칸 1만 6천 개)에서 페이로드 조립이 수 초 늘어난다."
+guards = ["tests/test_payload_today.py::test_sector_returns_filter_once_not_per_cell"]
+file = "scripts/sector_flow.py"
+find = """        w = float(cap_lag[pos].sum())"""
+replace = """        w = float(f.iloc[pos].dropna(subset=["cap_lag", "ret"])["cap_lag"].sum())"""
+
+[[mutation]]
+id = "diff-coverage-against-main"
+why = "develop PR 의 변경 줄 커버리지에 먼저 머지된 남의 줄이 섞여 빈 줄이 가려진다"
+guards = ["tests/test_ci_workflow.py::test_diff_coverage_is_measured_against_the_branch_the_pr_targets"]
+file = ".github/workflows/ci.yml"
+find = '''--base "origin/${GITHUB_BASE_REF:-main}" --json'''
+replace = '''--base origin/main --json'''
+
+[[mutation]]
+id = "release-ignores-main-ci"
+why = "main 의 전체 검사가 끝나기 전에 PyPI 에 올라간다 — 판 번호는 다시 못 쓴다"
+guards = ["tests/test_release.py::test_release_waits_for_a_green_main_run_of_the_tagged_commit"]
+file = ".github/workflows/release.yml"
+find = '''[ "$n" -ge 1 ] ||'''
+replace = '''[ "$n" -ge 0 ] ||'''
+
+[[mutation]]
+id = "selftest-skips-card-browser-checks"
+why = "카드 PNG 의 크기·넘침 검사가 어느 워크플로에서도 돌지 않는다"
+guards = ["tests/test_ci_workflow.py::test_weekly_selftest_runs_the_browser_smoke_strictly_without_blocking"]
+file = ".github/workflows/harness-selftest.yml"
+find = '''tests/test_web_smoke.py tests/test_map_card.py tests/test_digest.py 2>&1'''
+replace = '''tests/test_web_smoke.py 2>&1'''
+
+[[mutation]]
+id = "identity-lets-agents-through"
+why = "에이전트 신원의 커밋이 기여자로 통과한다"
+guards = ["tests/test_ci_workflow.py::test_identity_check_flags_owner_leaks_but_not_contributors"]
+file = ".github/workflows/commit-identity.yml"
+find = '''case "$email" in *@anthropic.com)'''
+replace = '''case "$email" in *@nobody.invalid)'''
+
+[[mutation]]
+id = "lint-that-did-not-run-passes"
+why = "ruff 가 없거나 설정 오류로 죽어도 린트가 PASS 다"
+guards = ["tests/test_verify_merge.py::test_lint_that_did_not_run_is_rejected_not_read_as_clean"]
+file = "scripts/verify_merge.py"
+find = '''if p.returncode not in (0, 1):   # 0 = 깨끗'''
+replace = '''if False:   # 0 = 깨끗'''
+
+[[mutation]]
+id = "byo-index-hole-after-map-only"
+why = "지도 전용으로 받은 며칠의 업종지수가 영영 빈다"
+guards = ["tests/test_collect_daily.py::test_full_daily_after_a_map_only_stretch_leaves_no_hole_in_the_index"]
+file = "src/sectorflow/collect/run.py"
+find = '''index_from = min(first_by_sector.values(), default=newest)'''
+replace = '''index_from = newest'''
+
+[[mutation]]
+id = "byo-narrow-run-undoes-done"
+why = "짧은 실행이 긴 실행의 완료 표시를 덮어 전 종목을 다시 받는다"
+guards = ["tests/test_collect_daily.py::test_a_narrower_run_does_not_undo_the_finished_mark_of_a_wider_one"]
+file = "src/sectorflow/collect/write.py"
+find = '''"WHERE NOT coalesce(map_only <= excluded.map_only AND oldest <= excluded.oldest, 0)"'''
+replace = '''""'''
+
+[[mutation]]
+id = "report-second-rebuild-edition-lost"
+why = "재구성의 재구성이 끊기면 가운데 판이 보관되지 않고 덮인다"
+guards = ["tests/test_daily_report_flow.py::test_an_orphaned_edition_is_restored_right_away_and_a_rebuild_original_is_archived"]
+file = "scripts/daily_report.sh"
+find = '''            KEEP="$OUT_ROOT/.archive/$(basename "$HOME_DIR").$(date +%Y%m%d%H%M%S)"'''
+replace = '''            rm -rf "$STALE"; continue'''
+
+[[mutation]]
+id = "map-rolled-values-summed"
+why = "5일 합 모드의 값을 더하면 하루가 다섯 번 들어가 부제의 합계가 다섯 배쯤 된다"
+guards = ["tests/test_map_page.py::test_time_flow_totals_come_from_daily_values_in_every_mode"]
+file = "scripts/templates/sector_map.html"
+find = '''const spanSum = s => s.raw.reduce('''
+replace = '''const spanSum = s => s.v.reduce('''
+
+[[mutation]]
+id = "viewer-heat-cells-overlap"
+why = "칸 끝을 올림으로 끊으면 60일 창에서 25일이 이웃 두 칸에 같이 들어간다"
+guards = ["tests/test_web_quality.py::test_viewer_heatmap_cells_split_the_window_without_sharing_days"]
+file = "scripts/templates/sector_flow.html"
+find = '''z=i0+Math.floor((b+1)*n/k)-1;'''
+replace = '''z=i0+Math.ceil((b+1)*n/k)-1;'''
+
+[[mutation]]
+id = "numbers-sort-mark-on-dead-key"
+why = "1일 창에서 값이 하나도 없는 가속 열을 정렬된 열이라고 표시한다"
+guards = ["tests/test_web_quality.py::test_numbers_marks_the_column_it_really_sorted_by"]
+file = "scripts/templates/sector_numbers.html"
+find = '''if(key===k) th.setAttribute("aria-sort"'''
+replace = '''if(sortKey===k) th.setAttribute("aria-sort"'''
+
+[[mutation]]
+id = "segment-without-trading-is-zero"
+why = "상장 며칠째인 종목의 없는 기간이 '+0' 으로 보인다"
+guards = ["tests/test_tui_flow_view.py::test_segment_flows_without_trading_is_missing_not_zero"]
+file = "src/sectorflow/tui/flow_view.py"
+find = '''silent = tv is not None and tv == tv_n'''
+replace = '''silent = False'''
+
+[[mutation]]
+id = "missing-flow-share-of-cap-zero"
+why = "주체 값이 결측인 종목의 시총대비가 0.00% 로 보인다"
+guards = ["tests/test_tui_flow_view.py::test_missing_flow_leaves_share_of_cap_missing"]
+file = "src/sectorflow/tui/flow_view.py"
+find = '''"a": (v / cap * 100) if (cap and v is not None) else None,'''
+replace = '''"a": ((v or 0) / cap * 100) if cap else None,'''
+
+[[mutation]]
+id = "half-tie-basis"
+why = "딱 .5 인 합이 파이썬과 웹에서 다르게 올라 멀쩡한 리포트가 W 층에서 막힌다(2026-12-14)"
+guards = ["tests/test_web_render.py::test_a_sum_on_half_rounds_the_same_in_python_and_on_the_pages"]
+file = "src/sectorflow/basis.py"
+find = '''* m + 0.5 + 1e-6)'''
+replace = '''* m + 0.5 + 1e-9)'''
+
+[[mutation]]
+id = "half-tie-verifier"
+why = "딱 .5 인 합이 파이썬과 웹에서 다르게 올라 멀쩡한 리포트가 W 층에서 막힌다(2026-12-14)"
+guards = ["tests/test_web_render.py::test_a_sum_on_half_rounds_the_same_in_python_and_on_the_pages"]
+file = "scripts/verify_report.py"
+find = '''* m + 0.5 + 1e-6)'''
+replace = '''* m + 0.5 + 1e-9)'''
+
+[[mutation]]
+id = "half-tie-viewer"
+why = "딱 .5 인 합이 파이썬과 웹에서 다르게 올라 멀쩡한 리포트가 W 층에서 막힌다(2026-12-14)"
+guards = ["tests/test_web_render.py::test_a_sum_on_half_rounds_the_same_in_python_and_on_the_pages"]
+file = "scripts/templates/sector_flow.html"
+find = '''*m+0.5+1e-6)'''
+replace = '''*m+0.5+1e-9)'''
+
+[[mutation]]
+id = "half-tie-numbers"
+why = "딱 .5 인 합이 파이썬과 웹에서 다르게 올라 멀쩡한 리포트가 W 층에서 막힌다(2026-12-14)"
+guards = ["tests/test_web_render.py::test_a_sum_on_half_rounds_the_same_in_python_and_on_the_pages"]
+file = "scripts/templates/sector_numbers.html"
+find = '''*m+0.5+1e-6)'''
+replace = '''*m+0.5+1e-9)'''
+
+[[mutation]]
+id = "caption-missing-file-traceback"
+why = "경로를 잘못 적은 사람이 파이썬 추적만 본다"
+guards = ["tests/test_caption.py::test_a_missing_payload_says_what_to_pass"]
+file = "src/sectorflow/caption.py"
+find = '''    if not path.is_file():'''
+replace = '''    if False:'''
+
+[[mutation]]
+id = "screenshot-ledger-names-a-commit"
+why = "원장이 커밋을 적으면 스쿼시 머지 뒤 새 클론이 그 커밋을 몰라 develop 의 검사가 빨개진다"
+guards = ["tests/test_screenshots_fresh.py::test_the_ledger_names_content_not_commits"]
+file = "scripts/demo_shots.py"
+find = '''lambda p: _git("rev-parse", f"HEAD:{p}")'''
+replace = '''lambda p: _git("rev-parse", "HEAD")'''
+
+[[mutation]]
+id = "byo-map-empty-db-private-advice"
+why = "수급이 빈 sqlite 에서 BYO 사용자에게 운영 DB 접속정보를 불러오라고 한다"
+guards = ["tests/test_byo_map.py::test_byo_map_on_a_db_without_flows_points_to_backfill"]
+file = "src/sectorflow/byo.py"
+find = '''        if not has or not con.execute('''
+replace = '''        if has and not con.execute('''
+
+[[mutation]]
+id = "numbers-typo-falls-back-to-db"
+why = "--payload 를 잘못 적으면 DB 로 지은 다른 수치표가 조용히 나간다"
+guards = ["tests/test_flows_only.py::test_numbers_with_a_missing_payload_does_not_fall_back_to_the_db"]
+file = "scripts/sector_numbers.py"
+find = '''    if cached:
+'''
+replace = '''    if cached and os.path.exists(cached):
+'''
+
+[[mutation]]
+id = "verify-wrong-dir-traceback"
+why = "리포트가 아닌 폴더를 주면 파이썬 추적만 나온다"
+guards = ["tests/test_flows_only.py::test_verify_on_a_folder_that_is_not_a_report_says_so"]
+file = "scripts/verify_report.py"
+find = '''    if gone:
+'''
+replace = '''    if False:
+'''
+
+[[mutation]]
+id = "verify-missing-trading-day-unseen"
+why = "하루치 수집이 통째로 빠져 '1일' 이 이틀치가 돼도 검증이 초록이다"
+guards = ["tests/test_verify_report.py::test_a_trading_day_missing_from_the_window_fails_the_report"]
+file = "scripts/verify_report.py"
+find = '''    miss = sorted(set(due) - set(dates))'''
+replace = '''    miss = []'''
+
+[[mutation]]
+id = "verify-null-row-stops-layer-f"
+why = "아직 보고 안 된 종목 하나로 DB 대조가 중간에 죽어 멀쩡한 리포트가 검증 실패가 된다"
+guards = ["tests/test_pipeline_e2e.py::test_a_stock_not_reported_yet_does_not_stop_the_db_check"]
+file = "scripts/verify_report.py"
+find = '''[float(v or 0.0) / 1e8 for v in r[1:]]'''
+replace = '''[float(v) / 1e8 for v in r[1:]]'''
+
+[[mutation]]
+id = "x-returns-unread"
+why = "수익률이 거꾸로 실린 글이 통과한다"
+guards = ["tests/test_digest.py::test_x_layer_reads_the_return_streak_gap_revision_flip_and_change_lines"]
+file = "scripts/verify_report.py"
+find = '''if got_ret != want_ret:'''
+replace = '''if False:'''
+
+[[mutation]]
+id = "x-gap-line-unread"
+why = "환산 차 줄이 틀려도 통과한다"
+guards = ["tests/test_digest.py::test_x_layer_reads_the_return_streak_gap_revision_flip_and_change_lines"]
+file = "scripts/verify_report.py"
+find = '''if got_gap != want_gap:'''
+replace = '''if False:'''
+
+[[mutation]]
+id = "x-streak-line-unread"
+why = "연속 줄이 틀려도 통과한다"
+guards = ["tests/test_digest.py::test_x_layer_reads_the_return_streak_gap_revision_flip_and_change_lines"]
+file = "scripts/verify_report.py"
+find = '''if got_st not in want_st:'''
+replace = '''if False:'''
+
+[[mutation]]
+id = "x-revision-line-unread"
+why = "수정 폭 줄이 틀려도 통과한다"
+guards = ["tests/test_digest.py::test_x_layer_reads_the_return_streak_gap_revision_flip_and_change_lines"]
+file = "scripts/verify_report.py"
+find = '''if got_rev != want_rev:'''
+replace = '''if False:'''
+
+[[mutation]]
+id = "x-flip-line-unread"
+why = "부호 바뀐 방향이 거꾸로 적혀도 통과한다"
+guards = ["tests/test_digest.py::test_x_layer_reads_the_return_streak_gap_revision_flip_and_change_lines"]
+file = "scripts/verify_report.py"
+find = '''for c in VX_CAPS} & set(block(head)):'''
+replace = '''for c in VX_CAPS}:'''
+
+[[mutation]]
+id = "x-change-line-unread"
+why = "들고 난 섹터가 뒤바뀌어도 통과한다"
+guards = ["tests/test_digest.py::test_x_layer_reads_the_return_streak_gap_revision_flip_and_change_lines"]
+file = "scripts/verify_report.py"
+find = '''if (C or {}).get("prev_date") and f"- {x.get('ko')}: {said}" not in block('''
+replace = '''if False and f"- {x.get('ko')}: {said}" not in block('''
+
+[[mutation]]
+id = "x-trimmed-streak-refused"
+why = "길이를 줄인 멀쩡한 글을 막는다"
+guards = ["tests/test_digest.py::test_x_layer_accepts_every_trimmed_text"]
+file = "scripts/verify_report.py"
+find = '''want_st += [[short], []]'''
+replace = '''pass'''
+
+[[mutation]]
+id = "x-head-line-unread"
+why = "잠정치를 확정이라고 적은 글이 통과한다"
+guards = ["tests/test_digest.py::test_x_layer_catches_a_digest_that_says_something_else"]
+file = "scripts/verify_report.py"
+find = '''if not lines or str(asof) not in lines[0] or status_label(P) not in lines[0]:'''
+replace = '''if False:'''
+
+[[mutation]]
+id = "x-head-fact-unread"
+why = "다른 날의 사실이 통과한다"
+guards = ["tests/test_digest.py::test_x_layer_catches_a_digest_that_says_something_else"]
+file = "scripts/verify_report.py"
+find = '''if F.get("asof") != asof or F.get("status") != status_label(P):'''
+replace = '''if False:'''
+
+[[mutation]]
+id = "m-frame-unread"
+why = "다른 날·다른 창의 지도가 통과한다"
+guards = ["tests/test_verify_report.py::test_m_layer_catches_a_map_of_another_day_window_or_kind"]
+file = "scripts/verify_report.py"
+find = '''if M.get("windows") != want_w or M.get("markets") != want_m or M.get("asof") != (dates[-1] if N else None):'''
+replace = '''if False:'''
+
+[[mutation]]
+id = "m-demo-mark-unread"
+why = "데모 표지가 뒤바뀐 지도가 통과한다"
+guards = ["tests/test_verify_report.py::test_m_layer_catches_a_map_of_another_day_window_or_kind"]
+file = "scripts/verify_report.py"
+find = '''if bool(M.get("demo")) != bool(P.get("demo")):'''
+replace = '''if False:'''
+
+[[mutation]]
+id = "card-bottom-shows-top"
+why = "카드의 하위 칸이 상위를 보인다"
+guards = ["tests/test_digest.py::test_card_blocks_carry_the_right_numbers_in_the_right_place"]
+file = "scripts/digest.py"
+find = '''<ol>{li(s["bottom"][:rank_n])}</ol>'''
+replace = '''<ol>{li(s["top"][:rank_n])}</ol>'''
+
+[[mutation]]
+id = "card-net-loses-its-sign"
+why = "카드가 순매도를 순매수로 보인다"
+guards = ["tests/test_digest.py::test_card_blocks_carry_the_right_numbers_in_the_right_place"]
+file = "scripts/digest.py"
+find = '''<span class="net-v">{_e(amt(v))}</span>'''
+replace = '''<span class="net-v">{_e(amt(abs(v)))}</span>'''
+
+[[mutation]]
+id = "digest-flip-reversed"
+why = "부호 바뀐 방향이 거꾸로 적힌다"
+guards = ["tests/test_digest.py::test_card_blocks_carry_the_right_numbers_in_the_right_place"]
+file = "scripts/digest.py"
+find = '''f"{n} {amt(a)}→{amt(b)}" for'''
+replace = '''f"{n} {amt(b)}→{amt(a)}" for'''
+
+[[mutation]]
+id = "serve-stale-gzip"
+why = "확정판을 게시한 뒤에도 잠정판 압축본을 준다"
+guards = ["tests/test_serve_reports.py::test_a_republished_report_is_never_served_from_the_old_copy"]
+file = "scripts/serve_reports.py"
+find = '''if hit and hit[0] == key:'''
+replace = '''if hit:'''
+
+[[mutation]]
+id = "serve-any-etag-is-current"
+why = "옛 ETag 로 물어도 바뀐 게 없다고 답한다"
+guards = ["tests/test_serve_reports.py::test_a_republished_report_is_never_served_from_the_old_copy"]
+file = "scripts/serve_reports.py"
+find = '''if self.headers.get("If-None-Match") == etag or'''
+replace = '''if self.headers.get("If-None-Match") or'''
+
+[[mutation]]
+id = "serve-any-date-is-current"
+why = "옛 수정 시각으로 물어도 바뀐 게 없다고 답한다"
+guards = ["tests/test_serve_reports.py::test_a_republished_report_is_never_served_from_the_old_copy"]
+file = "scripts/serve_reports.py"
+find = '''return int(st.st_mtime) <= parsedate_to_datetime(ims).timestamp()'''
+replace = '''return True'''
+
+[[mutation]]
+id = "trust-crashed-verify-passes"
+why = "죽은 검증이 통과로 보인다"
+guards = ["tests/test_trust_page.py::test_a_crashed_or_failed_verify_is_never_a_pass"]
+file = "scripts/trust_page.py"
+find = '''if has["VERIFY_FAILED.txt"] or v["fails"] or not v["complete"]:'''
+replace = '''if has["VERIFY_FAILED.txt"] or v["fails"]:'''
+
+[[mutation]]
+id = "trust-failed-mark-ignored"
+why = "VERIFY_FAILED 폴더가 통과로 보인다"
+guards = ["tests/test_trust_page.py::test_a_crashed_or_failed_verify_is_never_a_pass"]
+file = "scripts/trust_page.py"
+find = '''if has["VERIFY_FAILED.txt"] or v["fails"] or not v["complete"]:'''
+replace = '''if v["fails"] or not v["complete"]:'''
+
+[[mutation]]
+id = "trust-archived-crash-passes"
+why = "보관 원본의 죽은 검증이 통과로 보인다"
+guards = ["tests/test_trust_page.py::test_a_crashed_or_failed_verify_is_never_a_pass"]
+file = "scripts/trust_page.py"
+find = '''{"status": "fail" if v["fails"] or not v["complete"] else "pass"}'''
+replace = '''{"status": "fail" if v["fails"] else "pass"}'''
+
+[[mutation]]
+id = "fresh-cron-heartbeat-only-dropped"
+why = "크론 줄에 적은 하트비트 전용 설정을 무시한다"
+guards = ["tests/test_freshness_check.py::test_cron_env_values_reach_the_check"]
+file = "scripts/freshness_check.sh"
+find = ''' SECTOR_FLOW_HEARTBEAT_ONLY; do'''
+replace = '''; do'''
+
+[[mutation]]
+id = "fresh-cron-webhook-dropped"
+why = "크론의 죽은 웹훅 대신 .env 의 산 웹훅을 본다"
+guards = ["tests/test_freshness_check.py::test_cron_env_values_reach_the_check"]
+file = "scripts/freshness_check.sh"
+find = '''for k in ALERT_WEBHOOK_URL HEARTBEAT_URL'''
+replace = '''for k in HEARTBEAT_URL'''
+
+[[mutation]]
+id = "verify-provisional-calendar-blocks"
+why = "KRX 공지 전 잠정 달력의 하루가 틀려도 그 뒤 리포트가 모두 검증에 걸린다"
+guards = ["tests/test_verify_report.py::test_a_trading_day_missing_from_the_window_fails_the_report"]
+file = "scripts/verify_report.py"
+find = '''    gap = [d for d in miss if d not in maybe]'''
+replace = '''    gap = miss'''
+
+[[removed]]
+id = "broker-kiwoom-flow-window-end-is-asof"
+why = "백필의 끝날(anchor)과 기준일(asof)이 이제 같은 마감된 거래일이라 바꿔 넣어도 동작이 같다 — 끝날이 장중 오늘로 돌아가는 결함은 byo-backfill-keeps-an-open-day 가 본다"
 
 [[removed]]
 id = "ci-shard-denominator-hardcoded"
@@ -15205,7 +15619,7 @@ id = "report-stale-build-not-swept"
 why = "KILL·OOM 이 남긴 <기준일>.building.N 이 리포트 한 벌씩 reports/ 에 쌓여 디스크가 찬다"
 guards = ["tests/test_daily_report_flow.py::test_stale_build_and_replaced_folders_are_swept_under_the_lock"]
 file = "scripts/daily_report.sh"
-find = '''done < <(find "$OUT_ROOT" -mindepth 1 -maxdepth 1 -type d \( -name '*.building.*' -o -name '*.replaced.*' \) -mtime +0 2>/dev/null)'''
+find = '''done < <(find "$OUT_ROOT" -mindepth 1 -maxdepth 1 -type d \( -name '*.building.*' -mtime +0 -o -name '*.replaced.*' \) 2>/dev/null)'''
 replace = '''done < /dev/null'''
 
 [[mutation]]
@@ -15221,7 +15635,7 @@ id = "report-sweep-ignores-age"
 why = "나이를 안 보면 다른 루트 규칙으로 짓는 중인 폴더(잠금 밖 손 작업)까지 지운다"
 guards = ["tests/test_daily_report_flow.py::test_stale_build_and_replaced_folders_are_swept_under_the_lock"]
 file = "scripts/daily_report.sh"
-find = '''\( -name '*.building.*' -o -name '*.replaced.*' \) -mtime +0 2>/dev/null)'''
+find = '''\( -name '*.building.*' -mtime +0 -o -name '*.replaced.*' \) 2>/dev/null)'''
 replace = '''\( -name '*.building.*' -o -name '*.replaced.*' \) 2>/dev/null)'''
 
 [[mutation]]
@@ -16083,3 +16497,226 @@ guards = ["tests/test_schema.py::test_keys_attached_after_build_are_declared_in_
 file = "src/sectorflow/schema.py"
 find = "    revision_stats: dict[str, Any]\n    rebuilt: bool"
 replace = "    rebuilt: bool"
+
+[[mutation]]
+id = "combined-star-ignores-unpassed-window"
+why = "아무도 통과 못 한 창을 판정에서 빼면 거기서 떨어진 섹터에 종합 `*` 가 붙는다"
+guards = ["tests/test_verifier_depth.py::test_a_judged_window_nobody_passed_still_denies_the_combined_star", "tests/test_verifier_depth.py::test_combined_star_means_passed_every_judged_window"]
+file = "scripts/sector_numbers.py"
+find = '''        for B in every:'''
+replace = '''        for _, B in blocks:'''
+
+[[mutation]]
+id = "drivers-cut-before-sign-filter"
+why = "종목 수의 절반으로 먼저 자르면 작은 섹터의 기관 순매수 상위에서 산 종목이 빠진다"
+guards = ["tests/test_verifier_depth.py::test_drivers_list_every_buyer_up_to_three_in_small_sectors"]
+file = "scripts/sector_numbers.py"
+find = '''"buy": [r for r in rows if r["inst"] > 0][:k]'''
+replace = '''"buy": [r for r in rows[:len(rows) // 2] if r["inst"] > 0][:k]'''
+
+[[mutation]]
+id = "percentile-ties-broken-by-float-residue"
+why = "누적합 차의 1e-15 찌꺼기가 동률을 깨 백분위가 중간순위에서 벗어난다"
+guards = ["tests/test_verifier_depth.py::test_percentile_ties_survive_prefix_sum_residue"]
+file = "scripts/sector_numbers.py"
+find = '''    sums = [round(pre[i + win] - pre[i], 6) for'''
+replace = '''    sums = [(pre[i + win] - pre[i]) for'''
+
+[[mutation]]
+id = "caption-crashes-without-sectors"
+why = "전부 (미분류)인 BYO 페이로드에서 글 대신 ValueError 로 죽는다"
+guards = ["tests/test_caption.py::test_a_payload_without_any_sector_still_makes_a_caption"]
+file = "src/sectorflow/caption.py"
+find = ''', s), default=None)'''
+replace = ''', s))'''
+
+[[mutation]]
+id = "listing-day-return-becomes-zero"
+why = "유효한 수익률이 하루도 없는 창이 0% 가 되어 상대수익이 지어진다"
+guards = ["tests/test_sector_flow_cap.py::test_a_window_without_any_valid_return_is_missing_not_zero"]
+file = "scripts/sector_flow.py"
+find = '''["ret"].count() > 0)'''
+replace = '''["ret"].count() >= 0)'''
+
+[[mutation]]
+id = "report-orphan-waits-a-day"
+why = "그날의 유일한 사본이 하루 동안 .replaced 로 남아 latest 가 끊긴 채다"
+guards = ["tests/test_daily_report_flow.py::test_an_orphaned_edition_is_restored_right_away_and_a_rebuild_original_is_archived"]
+file = "scripts/daily_report.sh"
+find = '''-mtime +0 -o -name '*.replaced.*' \)'''
+replace = '''-mtime +0 -o -name '*.replaced.*' -mtime +0 \)'''
+
+[[mutation]]
+id = "report-rebuild-original-not-archived"
+why = "끊긴 재구성의 원본을 보관하지 않고 하루 뒤 지운다 — 다시 만들 수 없는 저녁 게시본이다"
+guards = ["tests/test_daily_report_flow.py::test_an_orphaned_edition_is_restored_right_away_and_a_rebuild_original_is_archived"]
+file = "scripts/daily_report.sh"
+find = '''          if [ ! -e "$KEEP" ]; then'''
+replace = '''          if false; then'''
+
+[[mutation]]
+id = "report-failed-swap-not-rolled-back"
+why = "새 판을 못 넣었는데 옛 판을 안 되돌려 기준일 폴더가 사라진다"
+guards = ["tests/test_daily_report_flow.py::test_a_failed_swap_puts_the_published_edition_back"]
+file = "scripts/daily_report.sh"
+find = '''mv "$BUILD" "$DEST" || { mv "$OLD" "$DEST"; exit 1; }'''
+replace = '''mv "$BUILD" "$DEST"'''
+
+[[mutation]]
+id = "report-skip-leaves-latest-behind"
+why = "latest 를 걸기 전에 끊긴 게시를 다음 실행이 0 으로 건너뛰어 옛 날짜가 남는다"
+guards = ["tests/test_daily_report_flow.py::test_a_skipping_run_repairs_a_latest_left_behind_but_never_moves_it_back"]
+file = "scripts/daily_report.sh"
+find = '''
+건너뛴다(휴장일이거나 재실행)."
+  _repair_latest
+'''
+replace = '''
+건너뛴다(휴장일이거나 재실행)."
+'''
+
+[[mutation]]
+id = "report-repair-moves-latest-back"
+why = "건너뛰는 실행이 더 새 날짜를 가리키던 latest 를 뒤로 돌린다"
+guards = ["tests/test_daily_report_flow.py::test_a_skipping_run_repairs_a_latest_left_behind_but_never_moves_it_back"]
+file = "scripts/daily_report.sh"
+find = '''[[ "$cur" < "$ASOF" ]]'''
+replace = '''[[ "$cur" != "$ASOF" ]]'''
+
+[[mutation]]
+id = "report-rebuild-demotes-a-final-day"
+why = "뒤의 확정 작업이 실패했다고 이미 확정된 날을 재구성이 잠정으로 내린다"
+guards = ["tests/test_daily_report_flow.py::test_rebuilding_a_final_day_keeps_it_final_when_a_later_finalize_failed"]
+file = "scripts/daily_report.sh"
+find = '''"$REBUILD_FINAL_RC" -eq 0 ] || [ -f "$DEST/FINAL.txt" ]; then'''
+replace = '''"$REBUILD_FINAL_RC" -eq 0 ]; then'''
+
+[[mutation]]
+id = "report-root-read-before-env"
+why = ".env 의 리포트 루트를 배치만 무시해 점검과 다른 폴더를 본다"
+guards = ["tests/test_daily_report_flow.py::test_the_report_root_in_the_env_file_is_honoured"]
+file = "scripts/daily_report.sh"
+find = '''OUT_ROOT="${KR_QUANT_REPORTS:-$REPO/reports}"'''
+replace = '''OUT_ROOT="$REPO/reports"'''
+
+[[mutation]]
+id = "memcap-write-failure-disarms-the-watcher"
+why = "로그를 못 쓰면 감시자가 죽어 트리 상한이 사라진다 — 운영 DB 를 죽인 폭주를 막는 상한이다"
+guards = ["tests/test_memcap.py::test_watcher_kills_before_it_writes_so_a_full_disk_cannot_disarm_it"]
+file = "scripts/memcap.py"
+find = '''
+                    f.write(line + "\n")
+            except OSError:'''
+replace = '''
+                    f.write(line + "\n")
+            except ValueError:'''
+
+[[mutation]]
+id = "rebuild-empty-range-succeeds"
+why = "거꾸로 적은 구간이 문제 0건·0 으로 끝난다"
+guards = ["tests/test_rebuild_history.py::test_a_range_without_weekdays_is_an_error_not_a_clean_finish"]
+file = "scripts/rebuild_history.py"
+find = '''    if not days:'''
+replace = '''    if False:'''
+
+[[mutation]]
+id = "byo-daily-missed-stock-starts-at-newest"
+why = "끊긴 백필이 못 받은 종목을 신규 상장으로 보고 마지막 며칠만 받아 섹터 합계에 구멍이 남는다"
+guards = ["tests/test_collect_daily.py::test_daily_after_a_cut_backfill_fetches_the_whole_window_of_the_missed_stocks"]
+file = "src/sectorflow/collect/run.py"
+find = '''last_by_code.get(code) or first_by_sector[listed[code]["sector"]]'''
+replace = '''last_by_code.get(code) or newest'''
+
+[[mutation]]
+id = "byo-resume-ignores-map-only"
+why = "지도 전용으로 끝낸 종목을 전체 백필이 건너뛰어 일봉이 빈다"
+guards = ["tests/test_collect_daily.py::test_resume_only_skips_stocks_whose_finished_run_covers_the_request"]
+file = "src/sectorflow/collect/write.py"
+find = '''AND (? OR map_only = 0)'''
+replace = '''AND (? OR 1)'''
+
+[[mutation]]
+id = "byo-resume-ignores-the-window"
+why = "짧은 구간으로 끝낸 종목을 긴 구간 백필이 건너뛴다"
+guards = ["tests/test_collect_daily.py::test_resume_only_skips_stocks_whose_finished_run_covers_the_request"]
+file = "src/sectorflow/collect/write.py"
+find = '''OR oldest <= ?)'''
+replace = '''OR oldest <= oldest OR ?)'''
+
+[[mutation]]
+id = "byo-daily-prices-start-at-the-last-flow"
+why = "지도 전용 백필 뒤 전체 증분이 일봉을 마지막 날부터만 받는다"
+guards = ["tests/test_collect_daily.py::test_full_daily_after_a_map_only_backfill_fills_the_price_history"]
+file = "src/sectorflow/collect/run.py"
+find = '''oldest=(lo or since).replace("-", ""), snap=end'''
+replace = '''oldest=since.replace("-", ""), snap=end'''
+
+[[mutation]]
+id = "byo-interrupt-commits-half-a-stock-backfill"
+why = "Ctrl-C 뒤 원장을 닫는 커밋이 일봉 없는 수급을 저장한다"
+guards = ["tests/test_collect_daily.py::test_an_interrupt_between_flows_and_prices_leaves_nothing_of_that_stock"]
+file = "src/sectorflow/collect/run.py"
+find = '''        con.rollback()                       # Ctrl-C'''
+replace = '''        pass                                 # Ctrl-C'''
+
+[[mutation]]
+id = "byo-interrupt-commits-half-a-stock-daily"
+why = "Ctrl-C 뒤 원장을 닫는 커밋이 일봉 없는 수급을 저장한다"
+guards = ["tests/test_collect_daily.py::test_an_interrupt_between_flows_and_prices_leaves_nothing_of_that_stock"]
+file = "src/sectorflow/collect/run.py"
+find = '''        con.rollback()                       # 끊긴'''
+replace = '''        pass                                 # 끊긴'''
+
+[[mutation]]
+id = "byo-backfill-keeps-an-open-day"
+why = "장중에 받은 오늘 값을 끝난 날로 적어 그날 저녁에도 고치지 않는다"
+guards = ["tests/test_collect_daily.py::test_full_backfill_during_the_session_stops_at_the_last_closed_day"]
+file = "src/sectorflow/collect/run.py"
+find = '''
+    asof = target_day(_now_kst())
+    anchor = asof.replace("-", "")
+    rows'''
+replace = '''
+    asof = _now_kst().date().isoformat()
+    anchor = asof.replace("-", "")
+    rows'''
+
+[[mutation]]
+id = "byo-window-counts-unknown-holidays"
+why = "달력 밖 해의 휴장일을 거래일로 세어 창이 모자란다"
+guards = ["tests/test_collect_daily.py::test_window_into_a_year_without_a_calendar_is_never_short"]
+file = "src/sectorflow/collect/run.py"
+find = '''(unsure // 12 + 4 if unsure else 0)'''
+replace = '''0'''
+
+[[mutation]]
+id = "nh-later-page-error-reads-as-history-start"
+why = "뒤쪽 쪽의 오류를 이력 끝으로 읽어 잘린 이력을 완성본으로 저장한다"
+guards = ["tests/test_collect_db_nh.py::test_an_error_on_a_later_page_is_not_the_start_of_the_history"]
+file = "src/sectorflow/collect/brokers/nh.py"
+find = '''if rows and str(data.get("rsp_cd") or "00000") in ("00000", "00218"):'''
+replace = '''if rows:'''
+
+[[mutation]]
+id = "db-later-page-error-reads-as-history-start"
+why = "200 에 실린 오류를 이력 끝으로 읽어 잘린 이력을 완성본으로 저장한다"
+guards = ["tests/test_collect_db_nh.py::test_an_error_on_a_later_page_is_not_the_start_of_the_history"]
+file = "src/sectorflow/collect/brokers/db.py"
+find = '''if status != 200 or str(data.get("rsp_cd") or "00000") != "00000":'''
+replace = '''if status != 200:'''
+
+[[mutation]]
+id = "byo-listing-drops-codes-with-letters"
+why = "영문 섞인 새 종목코드를 목록에서 빼 섹터 합계가 조용히 줄어든다"
+guards = ["tests/test_collect_sectors.py::test_csv_listing_accepts_codes_with_letters"]
+file = "src/sectorflow/collect/fetch.py"
+find = '''code.isascii() and code.isalnum()'''
+replace = '''code.isdigit()'''
+
+[[mutation]]
+id = "dart-refused-cells-count-as-success"
+why = "DART 점검 상태로만 답했는데 성공으로 끝난다"
+guards = ["tests/test_collect_dart.py::test_cells_dart_refused_to_answer_are_not_a_success"]
+file = "src/sectorflow/collect/run.py"
+find = '''        ok = not unanswered'''
+replace = '''        ok = True'''

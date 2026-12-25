@@ -22,13 +22,12 @@
 from __future__ import annotations
 
 import time
-from collections import Counter
 from typing import Any, Callable
 
 from .. import fetch
 from ..auth import load_pair
 from .base import VENUE_KRX, Capability, Settings, iso8, opt_int, sd_row, walk_back
-from .http import BrokerAuthError, BrokerError, HttpSession
+from .http import BrokerAuthError, BrokerError, HttpSession, SessionAccounting
 
 NAME = "ls"
 PROD_URL = "https://openapi.ls-sec.co.kr:8080"
@@ -114,19 +113,19 @@ def list_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         rows: LS 응답 ``t8436OutBlock`` 행들.
 
     Returns:
-        거래소·코스닥 보통주(6자리 숫자, 끝자리 0, ETF 아님)의 ``stocks`` 행 목록.
+        거래소·코스닥 보통주(6자리, 끝자리 0, ETF 아님)의 ``stocks`` 행 목록.
     """
     out = []
     for r in rows:
         code, market = str(r.get("shcode", "")).strip(), MARKETS.get(str(r.get("gubun", "")).strip())
-        if (market and len(code) == 6 and code.isdigit() and code.endswith("0")
+        if (market and fetch.is_stock_code(code) and code.endswith("0")
                 and str(r.get("etfgubun", "0")).strip() == "0"):
             out.append({"code": code, "name": str(r.get("hname", "")).strip(), "market": market, "sector": "",
                         "kind": "", "sector_source": None})
     return out
 
 
-class LsBroker:
+class LsBroker(SessionAccounting):
     """LS REST 세션 하나(토큰 하나).
 
     Attributes:
@@ -158,50 +157,6 @@ class LsBroker:
         self._wall = wall or time.time
         self._token: "str | None" = None
         self._expires: "float | None" = None
-
-    def __repr__(self) -> str:
-        """키·토큰 없이 요청 수만 적는다.
-
-        Returns:
-            ``LsBroker(calls=<수>)``.
-        """
-        return f"LsBroker(calls={self.total_calls})"
-
-    @property
-    def calls(self) -> Counter[str]:
-        """요청 칸 이름별 요청 수.
-
-        Returns:
-            HTTP 세션의 ``calls``.
-        """
-        return self.http.calls
-
-    @property
-    def retries(self) -> Counter[str]:
-        """요청 칸 이름별 재시도 수.
-
-        Returns:
-            HTTP 세션의 ``retries``.
-        """
-        return self.http.retries
-
-    @property
-    def reissues(self) -> int:
-        """토큰을 다시 받은 횟수.
-
-        Returns:
-            HTTP 세션의 ``reissues``.
-        """
-        return self.http.reissues
-
-    @property
-    def total_calls(self) -> int:
-        """이 세션의 요청 수 합(토큰 발급 포함).
-
-        Returns:
-            HTTP 세션의 ``total_calls``.
-        """
-        return self.http.total_calls
 
     def _issue(self) -> None:
         """토큰을 폼 본문으로 받아 두고 메시지에서 가리며 만료 시각(``expires_in``)을 적는다.

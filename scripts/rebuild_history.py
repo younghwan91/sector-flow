@@ -161,6 +161,8 @@ def main(argv: list[str] | None = None) -> int:
         days = weekdays(a.start, a.end)
     else:
         ap.error("--from 과 --to, 또는 --dates 가 필요하다")
+    if not days:
+        ap.error(f"{a.start} ~ {a.end} 에 평일이 없다 — --from 이 --to 보다 늦지 않은지 보라")
     rev = code_rev(a.allow_unmerged)          # 막히면 루트도 안 만든다
     root = Path(a.root).expanduser().resolve()
     logs = root / ".rebuild"

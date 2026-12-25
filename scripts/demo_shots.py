@@ -6,7 +6,7 @@
 터미널은 tmux 160×45 ``capture-pane -e`` → ANSI → HTML → Chromium(128색), 웹은 Chromium 1440·390(DPR 2, 64색 — 수급 지도는 128색).
 수급 지도 타임랩스 GIF(``map-demo.gif``)는 ``scripts/map_video.py`` 로 — ffmpeg 가 없으면 아무것도 찍기 전에 멈춘다.
 그림은 **HEAD 의 화면 코드**여야 뜻이 있다 — ``docs/SCREENSHOTS.md`` 의 감시 경로에 커밋 안 한 변경이 있으면 찍지 않는다.
-원장 sha 를 HEAD 로 고쳐 쓰고 ``tests/test_screenshots_fresh.py`` 가 그 뒤의 화면 변경을 잡는다.
+원장을 HEAD 의 git 객체 번호로 고쳐 쓰고 ``tests/test_screenshots_fresh.py`` 가 그 뒤의 화면 변경을 잡는다.
 """
 from __future__ import annotations
 
@@ -22,6 +22,7 @@ import tempfile
 import time
 import unicodedata
 from html import escape
+from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -380,7 +381,7 @@ def _git(*args: str) -> str:
     return subprocess.run(["git", "-C", str(REPO), *args], check=True, capture_output=True, text=True).stdout.strip()
 
 
-#: 원장 행 — | 이미지 | 감시 경로 | 커밋 |. 날짜 카드(``docs/images/days/``)는 ``scripts/day_cards.py`` 가 찍고 고친다.
+#: 원장 행 — | 이미지 | 감시 경로 | git 객체 |. 날짜 카드(``docs/images/days/``)는 ``scripts/day_cards.py`` 가 찍고 고친다.
 ROW = re.compile(r"^(\|\s*docs/images/(?!days/)\S+?\.(?:png|gif)\s*\|\s*(\S+?)\s*\|\s*)[0-9a-f]{40}(\s*\|)$", re.M)
 
 
@@ -396,27 +397,27 @@ def watched(text: str) -> list[str]:
     return sorted({m.group(2).rstrip("/") for m in ROW.finditer(text)})
 
 
-def stamp_manifest(text: str, sha: str) -> str:
-    """원장의 모든 행을 ``sha`` 로 — 찍을 때 체크아웃한 커밋.
+def stamp_manifest(text: str, oid: Callable[[str], str]) -> str:
+    """원장의 모든 행에 감시 경로의 git 객체 번호를 적는다 — 커밋이 아니라 내용의 번호라 스쿼시 머지 뒤에도 맞는다.
 
     Args:
         text: ``docs/SCREENSHOTS.md`` 전문.
-        sha: 적을 커밋 sha(40자).
+        oid: 감시 경로 → 찍을 때 HEAD 의 git 객체 번호(40자).
 
     Returns:
-        커밋 칸을 바꾼 원장.
+        객체 칸을 바꾼 원장.
 
     Raises:
         SystemExit: 원장 행을 하나도 못 읽으면.
     """
-    new, n = ROW.subn(lambda m: f"{m.group(1)}{sha}{m.group(3)}", text)
+    new, n = ROW.subn(lambda m: f"{m.group(1)}{oid(m.group(2).rstrip('/'))}{m.group(3)}", text)
     if not n:
         raise SystemExit("원장 행을 하나도 못 읽었다 — docs/SCREENSHOTS.md 표 형식이 바뀌었나")
     return new
 
 
 def main(argv: "list[str] | None" = None) -> int:
-    """명령행 진입점. 데모 폴더로 그림과 GIF 를 찍고 원장 sha 를 HEAD 로 고친다.
+    """명령행 진입점. 데모 폴더로 그림과 GIF 를 찍고 원장을 HEAD 의 객체 번호로 고친다.
 
     Args:
         argv: 명령행 인자. None 이면 ``sys.argv[1:]``.
@@ -449,7 +450,7 @@ def main(argv: "list[str] | None" = None) -> int:
         shoot(report, IMAGES)
         video.make(report, ffmpeg, gif=str(IMAGES / VIDEO_GIF))
         print(f"{VIDEO_GIF}: {(IMAGES / VIDEO_GIF).stat().st_size:,} bytes")
-        MANIFEST.write_text(stamp_manifest(text, _git("rev-parse", "HEAD")), "utf-8")
+        MANIFEST.write_text(stamp_manifest(text, lambda p: _git("rev-parse", f"HEAD:{p}")), "utf-8")
         print(f"wrote {MANIFEST.relative_to(REPO)}")
         return 0
     finally:

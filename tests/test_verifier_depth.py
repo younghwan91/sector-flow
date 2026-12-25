@@ -72,7 +72,7 @@ def test_combined_star_means_passed_every_judged_window():
         D = SN.build(VF._payload(seed))
         for mk, C in D["combined"].items():
             for r in C["rows"]:
-                blocks = [D["blocks"][f"{w}|{mk}"] for w in C["windows"]]
+                blocks = [B for key, B in D["blocks"].items() if key.split("|")[1] == mk]
                 rows = [next(q for q in B["rows"] if q["sector"] == r["sector"]) for B in blocks]
                 seen = sum(_judged(q) for q in rows)
                 passed = sum(q["G"] is not None for q in rows)
@@ -90,6 +90,55 @@ def test_verifier_flags_a_combined_star_on_a_partial_passer():
     VR.FAILS.clear()
     VR.layer_a2(D)
     assert any("종합 *" in f for f in VR.FAILS), VR.FAILS
+
+
+def test_a_judged_window_nobody_passed_still_denies_the_combined_star(monkeypatch):
+    """통과가 하나도 없는 창은 평균에서만 빠진다 — 거기서 떨어진 섹터에 `*`(판정된 모든 창 통과)가 붙으면 안 된다.
+
+    20일 창만 직선에 딱 붙은 표본(잔차 0 근처, 관문 통과 0)으로 바꿔 끼우지 않고, 씨앗을 훑어 그런 창이 실제로 나온 판을 쓴다.
+    """
+    hit = 0
+    for seed in range(200):
+        D = SN.build(VF._payload(seed))
+        for mk, C in D["combined"].items():
+            dropped = [B for key, B in D["blocks"].items()
+                       if key.split("|")[1] == mk and int(key.split("|")[0]) not in C["windows"]]
+            failed = {q["sector"] for B in dropped for q in B["rows"] if _judged(q)}
+            for r in C["rows"]:
+                if r["sector"] in failed:
+                    assert not r["G_pass"], (seed, mk, r)
+                    hit += r["pass_n"] > 0
+        if hit:
+            VR.FAILS.clear()
+            VR.layer_a2(D)
+            assert not [f for f in VR.FAILS if "종합 *" in f], VR.FAILS
+            return
+    raise AssertionError("빠진 창에서 떨어지고 다른 창은 통과한 섹터가 한 번은 나와야 이 검사가 뜻이 있다")
+
+
+# ── 수치표 견인주·백분위 ─────────────────────────────────────────────────────
+
+def _names(*insts):
+    return {"names": {f"{i:06d}": {"name": f"N{i}", "sector": "S", "market": "거래소", "cap": 100.0,
+                                   "win": {"20": {"inst": v, "tv": 1.0}}} for i, v in enumerate(insts)}}
+
+
+@pytest.mark.parametrize("insts,buy,sell", [
+    ((30.0, 20.0, 10.0), [30.0, 20.0, 10.0], []),
+    ((30.0, 20.0, -5.0), [30.0, 20.0], [-5.0]),
+    ((-1.0, -2.0, 0.0), [], [-2.0, -1.0]),
+    ((9.0, 8.0, 7.0, 6.0, -1.0), [9.0, 8.0, 7.0], [-1.0]),
+])
+def test_drivers_list_every_buyer_up_to_three_in_small_sectors(insts, buy, sell):
+    got = SN.drivers(_names(*insts), ["거래소"], "S", 0, 19, 20)
+    assert ([r["inst"] for r in got["buy"]], [r["inst"] for r in got["sell"]]) == (buy, sell)
+
+
+def test_percentile_ties_survive_prefix_sum_residue():
+    """같은 5일 합이 누적합 차에서 1e-15 갈려도 동률이다 — 정수로 센 값과 같아야 한다."""
+    cents = [(7 * i * i + 3 * i) % 5 for i in range(260)]
+    exact = SN.rolling_pct(cents, 5)
+    assert SN.rolling_pct([c / 100 for c in cents], 5) == exact
 
 
 # ── 검증기: G 순위의 동률 ─────────────────────────────────────────────────────

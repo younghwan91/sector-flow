@@ -67,6 +67,7 @@ class FakeDb:
             return 200, {"cont_yn": "N"}, {"rsp_cd": "00000", "Out": [
                 {"Iscd": "000120", "KorIsnm": "CJ대한통운", "MrktClsCode": "4", "MrktClsName": "거래소(코스피)"},
                 {"Iscd": "044490", "KorIsnm": "태웅로직스", "MrktClsCode": "1", "MrktClsName": "코스닥"},
+                {"Iscd": "0126Z0", "KorIsnm": "새코드", "MrktClsCode": "4", "MrktClsName": "거래소(코스피)"},
                 {"Iscd": "005935", "KorIsnm": "삼성전자우", "MrktClsCode": "4", "MrktClsName": "거래소(코스피)"}]}
         ib = body["In"]
         assert path == DB.FLOW_PATH and ib["InputCondMrktDivCode"] == "J"
@@ -101,7 +102,7 @@ def test_db_listing_keeps_common_stocks(tmp_path, monkeypatch):
     monkeypatch.setitem(BROKERS, "db", lambda s: _db(fake))
     assert R.main(["universe", "--db", str(tmp_path / "d.db"), "--broker", "db"]) == 0
     got = sqlite3.connect(tmp_path / "d.db").execute("SELECT code, market FROM stocks ORDER BY code").fetchall()
-    assert got == [("000120", "거래소"), ("044490", "코스닥")]
+    assert got == [("000120", "거래소"), ("0126Z0", "거래소"), ("044490", "코스닥")]      # 영문 섞인 코드도 보통주다
 
 
 class FakeNh:
@@ -147,6 +148,25 @@ def test_nh_reaches_back_only_through_the_cts_header():
 def test_nh_without_a_data_block_fails_with_its_message():
     with pytest.raises(BrokerError, match="00218"):
         _nh(FakeNh(TRUTH, empty=True)).investor_daily("000120", "2026-11-20", "2026-11-20", days=1)
+
+
+@pytest.mark.parametrize("name, code, fails", [("nh", "IGW40013", True), ("db", "IGW40013", True), ("nh", "00218", False)])
+def test_an_error_on_a_later_page_is_not_the_start_of_the_history(name, code, fails):
+    """첫 쪽 뒤에 200 으로 온 오류를 '이력 끝' 으로 읽으면 잘린 이력이 완성본으로 저장된다. 자료 없음(00218)만 끝이다."""
+    fake, make, path = {"nh": (FakeNh(TRUTH), _nh, NH.FLOW_PATH),
+                        "db": (FakeDb(TRUTH, server_cont=True), _db, DB.FLOW_PATH)}[name]
+
+    def broken(method, url, headers, body, timeout):
+        if url.endswith(path) and len(fake.flows()) == 1:
+            fake.seen.append((path, dict(headers), body))
+            return 200, {}, {"rsp_cd": code, "rsp_msg": "x"}
+        return fake(method, url, headers, body, timeout)
+    b = make(broken)
+    if fails:
+        with pytest.raises(BrokerError, match=code):
+            b.investor_daily("000120", "2026-08-03", "2026-11-20", days=78)
+    else:
+        assert len(b.investor_daily("000120", "2026-08-03", "2026-11-20", days=78)) == 30
 
 
 def test_nh_token_notice_and_rate(monkeypatch):

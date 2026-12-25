@@ -323,7 +323,7 @@ site/build.py ───── demo, caption, basis, sector_map.py
 | 이름 | 기본 | 읽는 곳 | 뜻 |
 |---|---|---|---|
 | `KR_QUANT_DB` | 없음(→ 빈 로컬 sqlite `data/sector_flow.db`) | `src/sectorflow/settings.py`(← `storage.db_default`·`scripts/sector_flow.py`·`scripts/sector_numbers.py`·`scripts/freshness_check.py`·`collect/equiv.py`), `scripts/daily_report.sh`, `scripts/verify_report.py` | kr_quant 접속 문자열(`postgresql://…`) 또는 sqlite 경로 |
-| `KR_QUANT_REPORTS` | `<저장소>/reports` | `scripts/daily_report.sh`, `scripts/freshness_check.py`, `src/sectorflow/settings.py`(← `scripts/ops_ledger.py`) (`scripts/rebuild_history.py` 가 넣는다) | 리포트 루트 |
+| `KR_QUANT_REPORTS` | `<저장소>/reports` | `scripts/daily_report.sh`, `scripts/freshness_check.py`, `src/sectorflow/settings.py`(← `scripts/ops_ledger.py`) (`scripts/rebuild_history.py` 가 넣는다) | 리포트 루트. `.env` 에 적지 않는다 — 웹 서버(`serve.sh`)와 크론 래퍼(`cron_run.sh`)는 늘 `<저장소>/reports` 를 본다 |
 | `KR_QUANT_REPORT_DAYS` | `260` | `scripts/daily_report.sh` | 페이로드 거래일 수(`--days`) |
 | `KR_QUANT_FORCE` | 빈 값 | `scripts/daily_report.sh` | `1` 이면 같은 기준일도 다시 짓는다. 완전성 관문은 못 끈다 |
 | `KR_QUANT_FINAL` | 빈 값 | `scripts/daily_report.sh` | 확정 모드(화~토 08:20·10:20 크론이 `1`) |

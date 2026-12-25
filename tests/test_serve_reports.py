@@ -154,6 +154,21 @@ def test_pages_are_utf8_revalidated_and_gzipped(get):
     assert get("/2026-11-06/numbers.html", {"If-None-Match": h["ETag"], "Accept-Encoding": "gzip"})[0] == 304
 
 
+def test_a_republished_report_is_never_served_from_the_old_copy(get, root):
+    """08:20 확정판이 잠정판을 덮은 뒤 — 압축 사본·옛 ETag·옛 수정 시각 어느 길로 와도 새 글을 준다."""
+    url, page = "/2026-11-06/numbers.html", root / "2026-11-06" / "numbers.html"
+    gz = {"Accept-Encoding": "gzip"}
+    _s, old, _b = get(url, gz)
+    page.write_text("<!DOCTYPE html>FINAL", "utf-8")
+    later = page.stat().st_mtime + 60
+    os.utime(page, (later, later))
+    for extra in ({}, {"If-None-Match": old["ETag"]}, {"If-Modified-Since": old["Last-Modified"]}):
+        status, h, body = get(url, gz | extra)
+        assert status == 200 and gzip.decompress(body) == b"<!DOCTYPE html>FINAL", extra
+        assert h["ETag"] != old["ETag"]
+    assert get(url, gz | {"If-Modified-Since": h["Last-Modified"]})[0] == 304
+
+
 def test_head_sends_no_body(get):
     status, h, body = get("/2026-11-06/viewer.html", method="HEAD")
     assert status == 200 and body == b"" and int(h["Content-Length"]) > 0

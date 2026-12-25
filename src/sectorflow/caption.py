@@ -83,9 +83,10 @@ def day_facts(P: dict, market: str = flowmap.ALL_MARKETS) -> dict:
         if a is None:
             out[side] = None
             continue
-        top = max(sums, key=lambda s: (sign * sums[s][a], s))
+        top = max(sums, key=lambda s: (sign * sums[s][a], s), default=None)      # 전부 (미분류)면 고를 섹터가 없다
+        v = sums[top][a] if top is not None else 0.0
         out[side] = {"actor": a, "label": flowmap.ACTOR_LABEL[a], "total": net[a],
-                     "sector": top if sign * sums[top][a] > flowmap.EPS else None, "sector_v": sums[top][a]}
+                     "sector": top if sign * v > flowmap.EPS else None, "sector_v": v}
     return out
 
 
@@ -152,6 +153,9 @@ def main(argv: "list[str] | None" = None) -> int:
         path = Path(demo.ensure()) / "payload.json"
     else:
         path = Path(a.payload)
+    if not path.is_file():
+        print(f"[caption] {path} 가 없다 — 리포트 폴더의 payload.json 을 준다(데이터 없이 보려면 --demo)", file=sys.stderr)
+        return 1
     P = json.loads(path.read_text("utf-8"))
     try:
         if a.date:

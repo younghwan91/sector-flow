@@ -618,6 +618,8 @@ def name_block(df: pd.DataFrame, dates: list[str], caps: "pd.DataFrame | None") 
         # 튄다 — 실제로 한 번 그렇게 냈고 verify_report 의 −100% 하한이 잡았다.
         rr = (sub.assign(_r=1.0 + sub["ret"].fillna(0.0) / 100.0)
                  .groupby("code")["_r"].prod() - 1.0) * 100.0
+        # 유효한 날이 하루도 없으면(상장 당일의 1일 창 등) 0% 가 아니라 모름이다 — 0 이면 상대수익이 지어진다.
+        rr = rr.where(sub.groupby("code")["ret"].count() > 0)
         for code, r in agg.iterrows():
             w = {k: round(float(r[k]), 1) for k in _WIN_KEYS}
             v = rr.get(code) if caps is not None else None
@@ -696,13 +698,16 @@ def build_payload(df: pd.DataFrame, dates: list[str], caps: pd.DataFrame,
     # 싣는다. 화면의 'KRX 지수(정규장)' 칸은 시장 지수 ``today.krx_index`` 다.
     ret: dict = {m: {s: zeros() for s in sectors} for m in markets}
     rw: dict = {m: {s: zeros() for s in sectors} for m in markets}   # 그날 유효 가중합
-    for (m, s, d), grp in df.groupby(["market", "sector", "date"], sort=False):
+    # 수익률이 없는 종목(그날 조정 종가 없음)은 가중치에서도 뺀다 — 남기면 평균이 0 쪽으로 끌린다.
+    # 한 번 거른 뒤 칸마다 위치로 더한다(칸마다 거르면 수 초) — 같은 원소·같은 순서의 numpy 합이라 값이 같다.
+    f = df.dropna(subset=["cap_lag", "ret"])
+    cap_lag = f["cap_lag"].to_numpy(dtype=float)
+    wret = f["ret"].to_numpy(dtype=float) * cap_lag
+    for (m, s, d), pos in f.groupby(["market", "sector", "date"], sort=False).indices.items():
         if m not in ret:
             continue
-        # 수익률이 없는 종목(그날 조정 종가 없음)은 가중치에서도 뺀다 — 남기면 평균이 0 쪽으로 끌린다.
-        g = grp.dropna(subset=["cap_lag", "ret"])
-        w = float(g["cap_lag"].sum())
-        ret[m][s][di[d]] = round(float((g["ret"] * g["cap_lag"]).sum() / w) if w else 0.0, 3)
+        w = float(cap_lag[pos].sum())
+        ret[m][s][di[d]] = round(float(wret[pos].sum() / w) if w else 0.0, 3)
         rw[m][s][di[d]] = round(w, 1)
 
     out = {

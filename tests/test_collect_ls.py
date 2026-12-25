@@ -53,7 +53,8 @@ class FakeLs:
         if path == LS.LIST_PATH:
             assert headers["tr_cd"] == "t8436"
             g = body["t8436InBlock"]["gubun"]
-            rows = {"1": [("000120", "CJ대한통운", "0"), ("069500", "KODEX 200", "1"), ("005935", "삼성전자우", "0")],
+            rows = {"1": [("000120", "CJ대한통운", "0"), ("069500", "KODEX 200", "1"), ("005935", "삼성전자우", "0"),
+                          ("0126Z0", "새코드", "0")],
                     "2": [("044490", "태웅로직스", "0")]}[g]
             return 200, {}, {"rsp_cd": "00000", "rsp_msg": "정상적으로 조회가 완료되었습니다.", "t8436OutBlock": [
                 {"shcode": c, "hname": n, "gubun": g, "etfgubun": e, "spac_gubun": "N"} for c, n, e in rows]}
@@ -132,6 +133,7 @@ def test_listing_keeps_common_stocks_and_leaves_sectors_to_the_stored_set(tmp_pa
     assert R.main(["universe", "--db", str(db), "--broker", "ls", "--i-understand-ls-terms"]) == 0
     got = sqlite3.connect(db).execute("SELECT code, name, market, sector, sector_source FROM stocks ORDER BY code")
     assert got.fetchall() == [("000120", "CJ대한통운", "거래소", "운송/창고", "kiwoom"),
+                              ("0126Z0", "새코드", "거래소", "", None),
                               ("044490", "태웅로직스", "코스닥", "", None)], "ETF·우선주는 빠지고 키움 업종은 남는다"
 
 

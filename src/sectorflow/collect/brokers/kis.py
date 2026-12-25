@@ -23,13 +23,12 @@
 from __future__ import annotations
 
 import time
-from collections import Counter
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
 
 from ..auth import load_pair
 from .base import VENUE_KRX, Capability, NoListing, Settings, iso8, opt_int, sd_row, walk_back
-from .http import BrokerAuthError, BrokerError, HttpSession
+from .http import BrokerAuthError, BrokerError, HttpSession, SessionAccounting
 
 NAME = "kis"
 PROD_URL = "https://openapi.koreainvestment.com:9443"
@@ -125,7 +124,7 @@ def _expiry(data: dict[str, Any], wall: float) -> "float | None":
         return None
 
 
-class KisBroker:
+class KisBroker(SessionAccounting):
     """KIS REST 세션 하나(토큰 하나).
 
     Attributes:
@@ -158,50 +157,6 @@ class KisBroker:
         self._wall = wall or time.time
         self._token: "str | None" = None
         self._expires: "float | None" = None
-
-    def __repr__(self) -> str:
-        """키·토큰 없이 요청 수만 적는다.
-
-        Returns:
-            ``KisBroker(calls=<수>)``.
-        """
-        return f"KisBroker(calls={self.total_calls})"
-
-    @property
-    def calls(self) -> Counter[str]:
-        """요청 칸 이름별 요청 수.
-
-        Returns:
-            HTTP 세션의 ``calls``.
-        """
-        return self.http.calls
-
-    @property
-    def retries(self) -> Counter[str]:
-        """요청 칸 이름별 재시도 수.
-
-        Returns:
-            HTTP 세션의 ``retries``.
-        """
-        return self.http.retries
-
-    @property
-    def reissues(self) -> int:
-        """토큰을 다시 받은 횟수.
-
-        Returns:
-            HTTP 세션의 ``reissues``.
-        """
-        return self.http.reissues
-
-    @property
-    def total_calls(self) -> int:
-        """이 세션의 요청 수 합(토큰 발급 포함).
-
-        Returns:
-            HTTP 세션의 ``total_calls``.
-        """
-        return self.http.total_calls
 
     # ── 토큰 ──────────────────────────────────────────────────────────────
     def _issue(self) -> None:

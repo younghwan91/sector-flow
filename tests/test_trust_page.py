@@ -374,6 +374,19 @@ def test_parse_verify_reads_both_summary_formats_and_a_crash():
     assert crash["complete"] is False and crash["checks"] == 2 and crash["fails"] == 1
 
 
+def test_a_crashed_or_failed_verify_is_never_a_pass(tmp_path):
+    """요약 줄 전에 죽은 검증(OK 줄만 있다)과 실패 목록을 못 읽은 VERIFY_FAILED.txt 는 통과가 아니다 — 보관 원본도 같다."""
+    crashed = LAYERS.format(d="2026-11-06")
+    for name in ("VERIFY.txt", "VERIFY_FAILED.txt"):
+        for body in ((crashed,) if name == "VERIFY.txt" else (crashed, _pass("2026-11-06"))):
+            d = tmp_path / name / str(len(body)) / "2026-11-06"
+            d.mkdir(parents=True)
+            (d / "numbers.html").write_text("<html>", "utf-8")
+            (d / name).write_text(body, "utf-8")
+            assert tp.scan_day(str(d.parent), "2026-11-06", {})["verify_status"] == "fail", (name, body[-20:])
+            assert tp._archived_verify(str(d))["status"] == "fail", (name, body[-20:])
+
+
 def test_window_limits_strip_table_and_tiles(root):
     page = tp.render(str(root), window=3)
     assert len(re.findall(r'<span class="cell ', page)) - 5 == 6     # 범례 칸 5개 + 첫 게시·지금 판 띠 각 3칸

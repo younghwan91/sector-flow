@@ -52,6 +52,8 @@ uv run sector-flow-demo --out ~/sf-demo && uv run python scripts/serve_reports.p
 
 열의 뜻과 키는 [가이드 §5](docs/guide.md#5-화면-읽는-법), 읽는 순서는 [수급 관측 읽기 가이드](docs/reading-guide.md), 낱말은 [용어집](docs/glossary.md)에 있습니다.
 
+재무제표 쪽은 [fin-checkup](https://github.com/younghwan91/fin-checkup) 이 맡습니다 — DART 키 없이 재무비율 17개를 계산식과 함께 읽는 MCP 서버입니다.
+
 ## 왜 sector-flow?
 
 - **본 것만 말합니다.** 점수를 매기거나 종목을 고르지 않습니다. 누가 어느 섹터를 얼마나 순매수했는지만 그립니다.

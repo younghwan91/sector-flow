@@ -179,7 +179,8 @@ def target_day(now: datetime) -> str:
 def window_start(end: str, days: int) -> str:
     """``end`` 에서 끝나는 ``days`` 거래일 창의 첫날(YYYY-MM-DD) — KRX 휴장 달력 정본으로 센다.
 
-    달력 밖 해의 평일은 거래일로 친다 — 창이 그만큼(휴장일 수) 앞으로 넓어질 뿐 모자라지 않는다(``_gap_days`` 와 같다).
+    달력 밖 해의 평일은 거래일인지 모른다 — 창에 든 그런 평일의 1/12 + 4일(휴장은 한 해 평일의 약 1/16, 명절 연휴가 뭉친 몫을 더해)을
+    앞으로 더 넓혀 모자라지 않게 한다.
     지도 전용 백필은 업종지수(ka20006)를 부르지 않으니 001 일봉 대신 이 달력이 하한을 정한다.
 
     Args:
@@ -195,7 +196,10 @@ def window_start(end: str, days: int) -> str:
         found, unknown = krx_calendar().trading_days(start, end)
         cal = sorted(found + unknown)
         if len(cal) >= days:
-            return cal[-days]
+            unsure = sum(d >= cal[-days] for d in unknown)
+            need = days + (unsure // 12 + 4 if unsure else 0)
+            if len(cal) >= need:
+                return cal[-need]
         span *= 2
 
 
@@ -527,7 +531,9 @@ def cmd_backfill(args: argparse.Namespace) -> int:
     con = write.open_db(args.db)
     guard_venue(con, broker)
     run_id = write.start_run(con, "backfill-map" if map_only else "backfill")
-    anchor = _today()
+    # 끝날은 늘 마감된 거래일이다 — 장중(20시 전)에 받은 오늘 값은 잠정인데 끝난 날로 적혀 그날 저녁에도 다시 받지 않는다.
+    asof = target_day(_now_kst())
+    anchor = asof.replace("-", "")
     rows: dict = {}
     failed: list = []
     notes: list = []
@@ -542,21 +548,18 @@ def cmd_backfill(args: argparse.Namespace) -> int:
         rows[table] = rows.get(table, 0) + n
 
     ok = False
-    asof = None
     interrupted = ""
     try:
         # 1) 업종 목록과 거래일 달력(코스피 종합 001 일봉) — 백필 하한(oldest)을 정한다.
         #    지도 전용은 KRX 휴장 달력 정본으로 — 업종 TR 을 부르지 않는다.
         if map_only:
-            asof = target_day(_now_kst())
-            anchor = asof.replace("-", "")
             oldest = window_start(asof, args.days).replace("-", "")
         else:
             rest = broker.api
             inds = fetch.industry_list(rest)
             names = {i["code"]: i["name"] for i in inds}
             cal_rows = fetch.industry_daily(rest, "001", anchor)
-            cal = sorted({str(r["dt"]) for r in cal_rows if r.get("dt")})
+            cal = sorted({str(r["dt"]) for r in cal_rows if r.get("dt") and str(r["dt"]) <= anchor})
             if len(cal) < args.days:
                 raise SystemExit(f"001 일봉이 {len(cal)}개뿐이다 — --days {args.days} 를 덮지 못한다")
             oldest = cal[-args.days]
@@ -586,7 +589,7 @@ def cmd_backfill(args: argparse.Namespace) -> int:
 
         # 4) 종목별: 수급(ka10059 여러 쪽) · 수정·무수정 일봉(ka10081) · 주식수(ka10001)
         snap = fetch.iso(anchor)
-        done = write.done_codes(con, asof) if args.resume else set()
+        done = write.done_codes(con, asof, map_only=map_only, oldest=fetch.iso(oldest)) if args.resume else set()
         if done:
             print(f"↪ 이어 받기: {len(done)}종목은 이미 끝났다({asof})")
         for i, s in enumerate(stocks, 1):
@@ -606,7 +609,7 @@ def cmd_backfill(args: argparse.Namespace) -> int:
                 if not map_only:
                     _collect_prices(rest, con, code, anchor, oldest=oldest, snap=snap, no_raw=args.no_raw, add=add,
                                     failed=failed)
-                write.mark_done(con, code, asof, run_id)
+                write.mark_done(con, code, asof, run_id, map_only=map_only, oldest=fetch.iso(oldest))
                 con.commit()
             except STOP_RUN:
                 con.rollback()
@@ -625,6 +628,7 @@ def cmd_backfill(args: argparse.Namespace) -> int:
         interrupted = str(e)
         print(f"⏸ {interrupted}", file=sys.stderr)
     finally:
+        con.rollback()                       # Ctrl-C 로 끊긴 종목의 반쪽(수급만 있고 일봉은 없는)을 finish_run 이 커밋하지 않게
         if interrupted:
             notes.append(["-", "busy", interrupted])
         write.finish_run(con, run_id, calls=dict(broker.calls), rows=rows, failed=failed, ok=ok, asof=asof,
@@ -642,7 +646,9 @@ def cmd_backfill(args: argparse.Namespace) -> int:
 def cmd_daily(args: argparse.Namespace) -> int:
     """마지막 저장일부터 끝날(:func:`target_day`)까지 — 종목마다 자기 마지막 저장일을 다시 받아 덮는다.
 
-    대상은 수급이 저장된 종목 중 지금 상장 목록에 있는 것 + 그 섹터의 신규 상장이다(조각으로 백필했으면 조각 그대로).
+    대상은 수급이 저장된 종목 중 지금 상장 목록에 있는 것 + 그 섹터에서 처음 받는 종목이다(조각으로 백필했으면 조각 그대로).
+    처음 받는 종목은 신규 상장일 수도, 끊긴 백필이 못 받은 것일 수도 있다 — 그 섹터에 저장된 첫날부터 받는다(신규 상장은 짧게 끝난다).
+    일봉까지 받는 실행은 수급만 있는 종목(지도 전용 백필)도 대상으로 본다.
     끝날에 이미 끝난 종목(``collect_done``)·끝날까지 찬 종목은 건너뛴다 — 다 찼으면 키움을 부르지 않는다.
 
     Args:
@@ -665,8 +671,10 @@ def cmd_daily(args: argparse.Namespace) -> int:
     if not last_by_code:
         con.close()
         raise SystemExit("저장된 수급이 없다 — 먼저 universe 로 목록을 받고 backfill 로 채운다")
-    done = write.done_codes(con, end)
-    stale = {c: d for c, d in last_by_code.items() if d < end and c not in done}
+    done = write.done_codes(con, end, map_only=args.map_only)
+    last_bar = last_by_code if args.map_only else \
+        dict(con.execute("SELECT code, max(date) FROM daily_bars GROUP BY code").fetchall())
+    stale = {c: d for c, d in last_by_code.items() if min(d, last_bar.get(c, "")) < end and c not in done}
     if not stale:
         con.close()
         print(f"✅ 이미 최신이다({end}) — 키움을 부르지 않는다")
@@ -674,6 +682,10 @@ def cmd_daily(args: argparse.Namespace) -> int:
     held = dict(con.execute("SELECT code, sector FROM stocks").fetchall())
     sectors = {held[c] for c in last_by_code if held.get(c)}
     newest = max(last_by_code.values())
+    first_by_sector: dict[str, str] = {}
+    for c, d in con.execute("SELECT code, min(date) FROM supply_demand GROUP BY code").fetchall():
+        if held.get(c):
+            first_by_sector[held[c]] = min(d, first_by_sector.get(held[c], d))
 
     broker = _broker(args, only=map_only_trs if args.map_only else None)
     guard_venue(con, broker)
@@ -699,29 +711,33 @@ def cmd_daily(args: argparse.Namespace) -> int:
         listed = {s["code"]: s for s in listing(broker, con)}
         for code in sorted(c for c in stale if c not in listed):
             notes.append([code, broker.list_label, "상장 목록에 없다(폐지·이전상장?) — 받지 않는다"])
-            write.mark_done(con, code, end, run_id)
+            write.mark_done(con, code, end, run_id, map_only=args.map_only, oldest=end)
         new = sorted(c for c, s in listed.items() if c not in last_by_code and s["sector"] in sectors)
         targets = sorted(c for c in stale if c in listed) + new
         add("stocks", write.upsert_stocks(con, [listed[c] for c in targets]))
         if not args.map_only:
+            # 지도 전용으로 받은 구간엔 업종지수가 없다(전부든 가운데 며칠이든) — 늘 수급의 첫날부터 덮어쓴다. 호출은 코드당 한 번 그대로다.
+            index_from = min(first_by_sector.values(), default=newest)
             _collect_indexes(broker.api, con, {listed[c]["sector"] for c in targets}, anchor,
-                             oldest=newest.replace("-", ""), add=add, failed=failed)
+                             oldest=index_from.replace("-", ""), add=add, failed=failed)
         con.commit()
-        print(f"📅 ~ {end} · {len(targets)}종목(신규 상장 {len(new)}){' · 지도 전용' if args.map_only else ''}")
+        print(f"📅 ~ {end} · {len(targets)}종목(처음 받는 종목 {len(new)}){' · 지도 전용' if args.map_only else ''}")
 
         for i, code in enumerate(targets, 1):
-            since = last_by_code.get(code, newest)
+            since = last_by_code.get(code) or first_by_sector[listed[code]["sector"]]
             try:
                 n_sd, first, info = collect_flows(broker, con, code, since, end, days=_gap_days(since, end) + 1)
                 if first > since and info.get("more"):
                     raise FlowTruncated(f"잘림: {info.get('pages')}쪽에서 멈춰 {first} 앞을 못 받았다(마지막 저장일 {since})")
                 add("supply_demand", n_sd)
+                lo = con.execute("SELECT min(d) FROM (SELECT min(date) d FROM daily_bars WHERE code = ? "
+                                 "UNION ALL SELECT min(date) FROM supply_demand WHERE code = ?)", (code, code)).fetchone()[0]
                 if not args.map_only:
-                    lo = con.execute("SELECT min(date) FROM daily_bars WHERE code = ?", (code,)).fetchone()[0]
-                    # 저장된 구간 전체를 한 응답으로 다시 쓴다 — 새 기업행동이 옛 수정주가를 바꿔도 이음매가 없다.
+                    # 저장된 구간 전체를 한 응답으로 다시 쓴다 — 새 기업행동이 옛 수정주가를 바꿔도 이음매가 없다. 수급의 첫날부터라
+                    # 일봉 없이 수급만 저장된 종목(지도 전용 백필)도 빈 데 없이 찬다.
                     _collect_prices(broker.api, con, code, anchor, oldest=(lo or since).replace("-", ""), snap=end,
                                     no_raw=args.no_raw, add=add, failed=failed)
-                write.mark_done(con, code, end, run_id)
+                write.mark_done(con, code, end, run_id, map_only=args.map_only, oldest=lo or since)
                 con.commit()
             except STOP_RUN:
                 con.rollback()
@@ -741,6 +757,7 @@ def cmd_daily(args: argparse.Namespace) -> int:
         notes.append(["-", "busy", interrupted])
         print(f"⏸ {interrupted}", file=sys.stderr)
     finally:
+        con.rollback()                       # 끊긴 종목의 반쪽을 finish_run 이 커밋하지 않게(cmd_backfill 과 같다)
         write.finish_run(con, run_id, calls=dict(broker.calls), rows=rows, failed=failed, ok=ok, asof=end,
                          notes=notes)
         con.close()
@@ -819,7 +836,7 @@ def read_sector_csv(path: str) -> dict[str, str]:
 
 
 def csv_listing(rows: list[dict[str, str]]) -> list[dict[str, Any]]:
-    """CSV 행 중 ``stocks`` 에 새로 넣을 수 있는 보통주 — 이름·시장(코스피·코스닥)이 있고 코드가 6자리 숫자, 끝자리 0.
+    """CSV 행 중 ``stocks`` 에 새로 넣을 수 있는 보통주 — 이름·시장(코스피·코스닥)이 있고 코드가 6자리(영문 섞인 새 코드 포함), 끝자리 0.
 
     Args:
         rows: :func:`read_stock_csv` 행.
@@ -832,7 +849,7 @@ def csv_listing(rows: list[dict[str, str]]) -> list[dict[str, Any]]:
         market = CSV_MARKETS.get(r["market"].upper() if r["market"].isascii() else r["market"])
         s = {"code": r["code"], "name": r["name"], "market": market or "", "sector": "", "kind": "",
              "sector_source": None}
-        if r["name"] and market and len(r["code"]) == 6 and r["code"].isdigit() and fetch.is_common_stock(s):
+        if r["name"] and market and fetch.is_stock_code(r["code"]) and fetch.is_common_stock(s):
             out.append(s)
     return out
 
@@ -925,7 +942,7 @@ def cmd_dart_shares(args: argparse.Namespace) -> int:
         args: 파싱한 CLI 인자(``db``·``env_file``·``codes``·``since``·``until``·``dart_rate``·``dart_max_calls``).
 
     Returns:
-        종료코드 — 다 물었으면 0, 상한·DART 오류로 멈췄으면 1(받은 칸은 반영한다).
+        종료코드 — 다 물었으면 0, 상한·DART 오류로 멈췄거나 오류 상태(점검 등)로 답한 칸이 있으면 1(받은 칸은 반영한다).
 
     Raises:
         MissingKeys: DART 인증키가 없을 때.
@@ -950,7 +967,12 @@ def cmd_dart_shares(args: argparse.Namespace) -> int:
         print(f"🗂 DART {len(codes)}종목 × {len(plan)}분기({plan[0][2]} ~ {plan[-1][2]})", file=sys.stderr)
         stats = dart.fetch_history(con, client, codes, plan,
                                    progress=lambda m: print(m, file=sys.stderr))
-        ok = True
+        # 값·자료 없음·보통주 없음 말고는 답을 못 받은 것이다(800 점검, 비JSON) — 다시 돌리면 그 칸만 묻는다.
+        unanswered = {k: n for k, n in stats["status"].items() if k not in (dart.OK, dart.NO_DATA, dart.NO_COMMON)}
+        ok = not unanswered
+        if unanswered:
+            notes.append(["-", "dart", f"답을 못 받은 칸 {sum(unanswered.values())}개(상태 {unanswered}) — 다시 돌린다"])
+            print(f"⏹ DART 가 {sum(unanswered.values())}칸에 오류 상태로 답했다({unanswered}) — 나중에 다시 돌린다", file=sys.stderr)
     except (CallBudgetExceeded, dart.DartError) as e:
         notes.append(["-", "dart", mask(str(e))])
         print(f"⏹ {mask(str(e))}", file=sys.stderr)

@@ -19,6 +19,7 @@ import subprocess
 import sys
 import tempfile
 from html import escape
+from collections.abc import Callable
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -30,7 +31,7 @@ GUIDE = REPO / "docs" / "brand" / "README.md"
 WORDMARK = REPO / "docs" / "brand" / "wordmark-dark.svg"
 OUT = REPO / "docs" / "brand" / "social-preview.png"
 MANIFEST = REPO / "docs" / "SCREENSHOTS.md"
-#: 원장의 이 그림 줄 — | docs/brand/social-preview.png | 감시 경로 | sha |. demo_shots.py 의 줄(docs/images)과 겹치지 않는다.
+#: 원장의 이 그림 줄 — | docs/brand/social-preview.png | 감시 경로 | git 객체 |. demo_shots.py 의 줄(docs/images)과 겹치지 않는다.
 ROW = re.compile(r"^(\|\s*docs/brand/social-preview\.png\s*\|\s*(\S+?)\s*\|\s*)[0-9a-f]{40}(\s*\|)$", re.M)
 W, H = 1280, 640
 _TAGLINE = re.compile(r"<!-- brand:tagline -->\s*>\s*\*\*[^*]+\*\*\s*—\s*(.+?)\s*<!-- /brand:tagline -->", re.S)
@@ -134,9 +135,9 @@ def watched(text: str) -> list[str]:
     return sorted({m.group(2).rstrip("/") for m in ROW.finditer(text)})
 
 
-def stamp_manifest(text: str, sha: str) -> str:
-    """원장의 이 그림 줄만 ``sha`` 로 — 다른 그림의 줄은 그 그림을 찍은 도구가 고친다."""
-    new, n = ROW.subn(lambda m: f"{m.group(1)}{sha}{m.group(3)}", text)
+def stamp_manifest(text: str, oid: Callable[[str], str]) -> str:
+    """원장의 이 그림 줄만 지금 git 객체 번호(``oid``: 경로 → 번호)로 — 다른 그림의 줄은 그 그림을 찍은 도구가 고친다."""
+    new, n = ROW.subn(lambda m: f"{m.group(1)}{oid(m.group(2).rstrip('/'))}{m.group(3)}", text)
     if not n:
         raise SystemExit("원장에서 docs/brand/social-preview.png 줄을 못 읽었다 — docs/SCREENSHOTS.md 표 형식이 바뀌었나")
     return new
@@ -163,7 +164,7 @@ def main(argv: "list[str] | None" = None) -> int:
     try:
         shoot(Path(a.demo_dir or demo.ensure(Path(keep) / "demo")), out)
         if stamp:                       # 다른 곳에 쓴 미리 보기는 원장을 건드리지 않는다
-            MANIFEST.write_text(stamp_manifest(text, _git("rev-parse", "HEAD")), "utf-8")
+            MANIFEST.write_text(stamp_manifest(text, lambda p: _git("rev-parse", f"HEAD:{p}")), "utf-8")
             print(f"wrote {MANIFEST.relative_to(REPO)}")
     finally:
         if keep:

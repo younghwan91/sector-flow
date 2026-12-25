@@ -325,7 +325,7 @@ const sgn=n=>(n>=0?"+":"−");
 /** 표시 반올림 — 0.5 는 0 에서 먼 쪽. 수치표 `RHU`·TUI `flow_view.rhu` 와 **같은 IEEE 연산**이다.
  *  예전 `toLocaleString`·`toFixed` 는 반올림 규칙이 달라 금속 971.4999999999999 를 +971, 금융 외국인을 −14,810 으로 적어
  *  수치표·TUI(+972·−14,811)와 갈렸다(2026-11-08 3차 리뷰 D5-M1). 금액·%p 는 전부 이 둘을 거친다. */
-const RHU=(v,nd=0)=>{const m=10**nd, q=Math.floor(Math.abs(v)*m+0.5+1e-9)/m; return v>=0?q:-q;};
+const RHU=(v,nd=0)=>{const m=10**nd, q=Math.floor(Math.abs(v)*m+0.5+1e-6)/m; return v>=0?q:-q;};
 const amt=n=>sgn(n)+Math.abs(RHU(n)).toLocaleString("ko-KR",{maximumFractionDigits:0});
 const pp =n=>sgn(n)+Math.abs(RHU(n,2)).toFixed(2);
 const mkts=()=>market==="전체"?D.markets:[market];
@@ -501,8 +501,9 @@ function drivers(sec,k){
 /* ---------- heatmap ---------- */
 const NB=26; // 시간 버킷 수
 function buckets(){
-  const n=i1-i0+1, k=Math.min(NB,n), size=n/k, out=[];
-  for(let b=0;b<k;b++){ const a=i0+Math.floor(b*size), z=i0+Math.ceil((b+1)*size)-1;
+  const n=i1-i0+1, k=Math.min(NB,n), out=[];
+  // 끝은 다음 칸의 시작 바로 앞 — 올림으로 끊으면 60·120일에서 이웃 칸이 하루씩 겹쳐 줄의 합이 구간 합을 넘는다.
+  for(let b=0;b<k;b++){ const a=i0+Math.floor(b*n/k), z=i0+Math.floor((b+1)*n/k)-1;
     out.push([a,Math.min(z,i1)]); }
   return out;
 }

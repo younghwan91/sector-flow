@@ -82,3 +82,20 @@ def test_cli_prints_only_and_warns_on_real_data(tmp_path, capsys):
 
 def test_x_weight_counts_hangul_double_and_links_flat():
     assert C.x_weight("가나 ab https://x.invalid/very/long/path") == 4 + 1 + 2 + 1 + 23
+
+
+def test_a_payload_without_any_sector_still_makes_a_caption():
+    """섹터 표가 없는 BYO 목록은 전부 (미분류)다 — 고를 섹터가 없을 뿐, 시장 합으로 말한다."""
+    P = _payload()
+    P["flows"]["거래소"] = {"(미분류)": P["flows"]["거래소"]["(미분류)"]}
+    P["sectors"] = ["(미분류)"]
+    f = C.day_facts(P)
+    assert f["gave"]["sector"] is None and f["took"]["sector"] is None
+    assert "가장 크게 순매도했고(−999억)" in C.caption(P)
+
+
+def test_a_missing_payload_says_what_to_pass(tmp_path, capsys):
+    """경로를 잘못 적으면 파이썬 추적 대신 무엇을 주어야 하는지 한 줄로 끝난다."""
+    assert C.main(["--payload", str(tmp_path / "nope.json")]) == 1
+    err = capsys.readouterr().err
+    assert "nope.json 가 없다" in err and "--demo" in err

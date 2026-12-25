@@ -2986,6 +2986,27 @@ def test_segment_flows_keeps_missing_as_missing(data):
     assert segs["120-60"] is None, "창 자체가 없어도 터지지 않고 결측"
 
 
+def test_segment_flows_without_trading_is_missing_not_zero():
+    """상장 며칠째인 종목은 긴 창에도 있는 날의 합이 실린다 — 거래대금이 안 늘어난 구간은 '0 을 샀다' 가 아니라 결측이다."""
+    from sectorflow.tui.flow_view import segment_flows
+
+    win = {w: {"invtrt": -46.0, "tv": 900.0} for w in ("20", "60", "120")}
+    win["5"] = {"invtrt": -46.0, "tv": 500.0}
+    segs = dict(segment_flows(win, "invtrt"))
+    assert segs["120-60"] is None and segs["60-20"] is None, "거래가 없던 구간이 +0 으로 보인다"
+    assert segs["20-5"] == 0.0, "거래가 있었고 순매수가 0 이면 0 이다"
+    assert segs["5"] == -46.0
+
+
+def test_missing_flow_leaves_share_of_cap_missing(data):
+    """주체 값이 결측이면 시총대비도 결측이다 — 0.00% 는 '안 샀다' 는 말이다."""
+    st = State(data)
+    row = next(r for r in st.names() if r["a"] is not None)
+    data["names"][row["code"]]["win"][st.window][st.actor] = None
+    row = next(r for r in State(data).names() if r["code"] == row["code"])
+    assert row["flow"] is None and row["a"] is None
+
+
 def test_sector_actor_win_sums_only_that_sector_and_market(data):
     """섹터 합산은 그 섹터·그 시장의 종목만 더한다.
 

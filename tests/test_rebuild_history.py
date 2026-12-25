@@ -106,10 +106,19 @@ def test_code_rev_refuses_unmerged_dirty_or_non_git_code_unless_allowed(checkout
     assert not (tmp_path / "r").exists(), "막혔는데 루트를 만들었다"
 
 
-def test_needs_a_date_range(tmp_path):
+def test_needs_a_date_range(tmp_path, capsys):
     with pytest.raises(SystemExit):
         RH.main(["--allow-unmerged", "--root", str(tmp_path / "r")])
+    assert "--dates 가 필요하다" in capsys.readouterr().err, "무엇을 주어야 하는지 말하지 않는다"
     assert not (tmp_path / "r").exists(), "날짜가 없는데 루트부터 만들었다"
+
+
+@pytest.mark.parametrize("start,end", [("2026-12-10", "2026-12-01"), ("2026-12-12", "2026-12-13")])
+def test_a_range_without_weekdays_is_an_error_not_a_clean_finish(tmp_path, start, end):
+    """거꾸로 적은 구간이 '문제 0건' 에 0 으로 끝났다 — 아무것도 안 지었는데 다 통과한 것처럼 보인다."""
+    with pytest.raises(SystemExit) as e:
+        RH.main(["--allow-unmerged", "--root", str(tmp_path / "r"), "--from", start, "--to", end])
+    assert e.value.code == 2 and not (tmp_path / "r").exists()
 
 
 # ── 가짜 리포트 스크립트로 제어 흐름 ───────────────────────────────────────

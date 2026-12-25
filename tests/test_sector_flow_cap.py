@@ -130,3 +130,21 @@ def test_recent_dates_is_ascending_and_counts_distinct_days_of_every_source():
 
 def test_recent_dates_stops_at_asof_inclusive():
     assert recent_dates(_dates_db(), 2, asof="2026-10-30") == ["2026-10-29", "2026-10-30"]
+
+
+def test_a_window_without_any_valid_return_is_missing_not_zero():
+    """상장 당일의 1일 창처럼 유효한 수익률이 하루도 없으면 모름이다. 하루라도 있으면 빈 날은 1 배로 잇는다."""
+    dates = ["2026-01-05", "2026-01-06"]
+    cols = dict.fromkeys(("inst", "forgn", "indiv", "etc", "tv", "invtrt", "penfnd_etc"), 1.0)
+    df = pd.DataFrame([dict(cols, code=c, name=c, sector="S", market="거래소", date=d, ret=r)
+                       for c, rets in (("OLD", (10.0, float("nan"))), ("NEW", (float("nan"), float("nan"))))
+                       for d, r in zip(dates, rets)])
+    caps = pd.DataFrame({"code": ["OLD", "NEW"], "date": [dates[-1]] * 2, "cap": [1.0, 1.0]})
+    orig = sf.NAME_WINDOWS
+    sf.NAME_WINDOWS = (1, 2)
+    try:
+        got = sf.name_block(df, dates, caps)
+    finally:
+        sf.NAME_WINDOWS = orig
+    assert got["NEW"]["win"]["1"]["ret"] is None and got["NEW"]["win"]["2"]["ret"] is None
+    assert got["OLD"]["win"]["1"]["ret"] is None and got["OLD"]["win"]["2"]["ret"] == 10.0

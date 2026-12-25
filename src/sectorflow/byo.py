@@ -14,8 +14,10 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
+import sqlite3
 import subprocess
 import sys
+from contextlib import closing
 from pathlib import Path
 
 from sectorflow.basis import REPORT_DAYS
@@ -116,12 +118,16 @@ def cmd_map(a: argparse.Namespace) -> int:
         종료 코드. 성공하면 0, 페이로드·지도 단계가 실패하면 그 단계의 종료 코드.
 
     Raises:
-        SystemExit: ``--db`` 파일이 없거나 ``--out`` 에 리포트 폴더가 있을 때.
+        SystemExit: ``--db`` 파일이 없거나 수급이 비었거나 ``--out`` 에 리포트 폴더가 있을 때.
     """
     out = Path(a.out).expanduser().resolve()
     db = Path(a.db).expanduser()
     if not db.is_file():
         raise SystemExit(f"{db} 가 없다 — 먼저 sector-flow-collect universe·backfill --map-only 로 채운다")
+    with closing(sqlite3.connect(f"{db.resolve().as_uri()}?mode=ro", uri=True)) as con:
+        has = con.execute("SELECT 1 FROM sqlite_master WHERE name = 'supply_demand'").fetchone()
+        if not has or not con.execute("SELECT 1 FROM supply_demand LIMIT 1").fetchone():
+            raise SystemExit(f"{db} 에 수급이 아직 없다 — 먼저 sector-flow-collect backfill --map-only 로 채운다")
     _guard_out(out)
     out.mkdir(parents=True, exist_ok=True)
     payload, html = out / "payload.json", out / "map.html"

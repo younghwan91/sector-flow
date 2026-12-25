@@ -79,7 +79,7 @@ def rig(tmp_path, monkeypatch):
     monkeypatch.setattr(D, "_git", lambda *a: "c" * 40 if a[0] == "rev-parse" else "")
     monkeypatch.setattr(D, "OUT", tmp_path / "days")
     ledger = tmp_path / "SCREENSHOTS.md"
-    ledger.write_text("# 원장\n\n<!-- day-cards -->\n| 이미지 | 감시 경로 | 찍은 커밋 |\n|---|---|---|\n"
+    ledger.write_text("# 원장\n\n<!-- day-cards -->\n| 이미지 | 감시 경로 | git 객체 |\n|---|---|---|\n"
                       f"| docs/images/days/old.png | scripts/day_cards.py | {'a' * 40} |\n\n## 다음\n", "utf-8")
     monkeypatch.setattr(D, "MANIFEST", ledger)
     demo = tmp_path / "demo"
@@ -123,4 +123,4 @@ def test_browser_trouble_is_2_and_a_bad_card_is_1_and_the_ledger_stays(rig, kind
 
 def test_stamp_refuses_a_ledger_without_the_table():
     with pytest.raises(SystemExit, match="day-cards"):
-        D.stamp("# 원장\n", ["a.png"], "c" * 40)
+        D.stamp("# 원장\n", ["a.png"], lambda _p: "c" * 40)
