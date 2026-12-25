@@ -13874,8 +13874,8 @@ id = "changelog-misses-current-version"
 why = "판을 올렸는데 CHANGELOG 에 그 판 절이 없다 — 태그를 밀면 Release 가 본문 없이 멈춘다."
 guards = ["tests/test_release.py::test_changelog_has_a_section_for_the_current_version"]
 file = "CHANGELOG.md"
-find = "## [0.2.0] - 2026-11-23"
-replace = "## [0.1.9] - 2026-11-23"
+find = "## [0.3.0] - 2026-12-25"
+replace = "## [0.2.9] - 2026-12-25"
 
 [[mutation]]
 id = "broker-missing-actor-filled-zero"

@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "sector-flow"
-version = "0.2.0"
+version = "0.3.0"
 description = "코스피·코스닥 섹터 자금흐름 일일 리포트와 터미널 화면(sw-flow·sw-ledger) — 동시기 측정이지 예측이 아니다"
 dynamic = ["readme"]   # README.md 를 PyPI 용으로 링크만 절대 주소로 바꿔 싣는다(hatch_build.py PypiReadme)
 license = "MIT"
