@@ -13134,8 +13134,8 @@ id = "flows-only-names-fill-zero-returns"
 why = "수급만 페이로드의 종목 수익률이 None 대신 0 으로 실린다(모르는 값을 0 으로 말한다)"
 guards = ["tests/test_flows_only.py::test_flows_only_names_keep_flows_and_drop_returns"]
 file = "scripts/sector_flow.py"
-find = "v = rr.get(code) if caps is not None else None"
-replace = "v = rr.get(code)"
+find = "rr = rr.where(sub.groupby(\"code\")[\"ret\"].count() > 0)"
+replace = "pass"
 
 [[mutation]]
 id = "flows-only-flag-missing"
@@ -13874,8 +13874,8 @@ id = "changelog-misses-current-version"
 why = "판을 올렸는데 CHANGELOG 에 그 판 절이 없다 — 태그를 밀면 Release 가 본문 없이 멈춘다."
 guards = ["tests/test_release.py::test_changelog_has_a_section_for_the_current_version"]
 file = "CHANGELOG.md"
-find = "## [0.2.0] - 2026-11-23"
-replace = "## [0.1.9] - 2026-11-23"
+find = "## [0.3.0] - 2026-12-25"
+replace = "## [0.2.9] - 2026-12-25"
 
 [[mutation]]
 id = "broker-missing-actor-filled-zero"
