@@ -622,7 +622,7 @@ def name_block(df: pd.DataFrame, dates: list[str], caps: "pd.DataFrame | None") 
         rr = rr.where(sub.groupby("code")["ret"].count() > 0)
         for code, r in agg.iterrows():
             w = {k: round(float(r[k]), 1) for k in _WIN_KEYS}
-            v = rr.get(code) if caps is not None else None
+            v = rr.get(code)
             w["ret"] = round(float(v), 2) if v is not None and v == v else None
             names[code]["win"][str(win)] = w
     return names
