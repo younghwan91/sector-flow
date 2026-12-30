@@ -49,6 +49,7 @@ jobs:
           uv run --no-sync python scripts/verify_merge.py --self-test 2>&1 | tee selftest.log
       # 웹 스모크 — 진짜 Chromium 으로 수치표·뷰어를 폭 1440·390 에서 연다(콘솔 오류·가로 넘침·'오늘' 패널). 카드 PNG 의 크기·넘침도 본다.
       # PR CI 에는 브라우저가 없어 세 파일의 브라우저 검사가 건너뛴다 — 여기서는 REQUIRED 로 건너뛰지 않는다.
+      # 글꼴: 러너에는 카드 CSS 가 부르는 한글 글꼴이 없고 --with-deps 도 WenQuanYi 만 준다 — 글자가 넓어져 줄이 더 꺾인다(#157).
       # 배포를 막지 않는다(위와 같은 이유) — 실패하면 아래 이슈에 같이 적힌다. tee 가 종료코드를 삼키지 않게 pipefail.
       - name: Web smoke (Playwright Chromium)
         id: smoke
@@ -60,6 +61,7 @@ jobs:
         run: |
           set -o pipefail
           uv run --no-sync --with playwright python -m playwright install --with-deps chromium
+          sudo apt-get install -y --no-install-recommends fonts-noto-cjk
           uv run --no-sync --with playwright pytest -q tests/test_web_smoke.py tests/test_map_card.py tests/test_digest.py 2>&1 | tee smoke.log
       # 이슈를 못 열어도(권한·API) 잡은 빨개지지 않는다 — 그때는 실행 로그의 경고로만 남는다.
       - name: Open an issue on failure
