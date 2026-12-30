@@ -826,6 +826,18 @@ def test_card_last_rung_fits_any_day_with_room():
     assert abs(prov - fin) <= 2 * 24.7, (prov, fin)
 
 
+def _footer_fonts(page) -> set[str]:
+    """Chromium 이 꼬리 글(한글·숫자·라틴)을 실제로 그린 글꼴 이름 — CSS 가 부른 것이 아니라 쓴 것."""
+    cdp = page.context.new_cdp_session(page)
+    cdp.send("DOM.enable")
+    cdp.send("CSS.enable")
+    root = cdp.send("DOM.getDocument")["root"]["nodeId"]
+    node = cdp.send("DOM.querySelector", {"nodeId": root, "selector": "footer"})["nodeId"]
+    fonts = cdp.send("CSS.getPlatformFontsForNode", {"nodeId": node})["fonts"]
+    cdp.detach()
+    return {f["familyName"] for f in fonts}
+
+
 def test_card_height_model_never_underestimates_chromium(tmp_path):
     """어림 모형이 실측(Chromium)보다 작지 않고 너무 크지도 않다 — 모든 판, 잠정·확정·긴 날."""
     # mutation-exempt: Chromium(Playwright)이 있을 때만 돈다 — CI·변이 하네스에는 없어 건너뛴다(모형의 정직성 검사)
@@ -848,17 +860,21 @@ def test_card_height_model_never_underestimates_chromium(tmp_path):
                     raise
                 br = p.chromium.launch(executable_path=exe)
             page = br.new_page(viewport={"width": dg.CARD_W, "height": dg.CARD_H})
-            off = []
+            off, used = [], set()
             for P in cases:
                 F = dg.collect(P)
                 for rung in dg.CARD_LADDER:
                     (tmp_path / "c.html").write_text(dg.card_html(F, *rung), "utf-8")
                     page.goto((tmp_path / "c.html").as_uri())
                     page.evaluate(dg.FONTS_READY_JS)
+                    used |= _footer_fonts(page)
                     off.append((_card_est_px(F, rung) - page.evaluate(js), rung))
             br.close()
     except Exception as e:                                   # pragma: no cover — 브라우저 사정
         _no_browser(f"Chromium 을 못 띄웠다: {e}")
+    stack = re.search(r"font-family: ([^;]+);", dg.card_html(F, *rung)).group(1)
+    assert used and all(f'"{f}"' in stack for f in used), (
+        f"카드 글꼴이 이 기계에 없어 {sorted(used)} 로 그렸다 — 높이 비교가 뜻이 없다. fonts-noto-cjk 를 깔아라(#157)")
     assert min(d for d, _r in off) >= 0, [x for x in off if x[0] < 0][:3]
     assert max(d for d, _r in off) <= 160, max(off)
 
